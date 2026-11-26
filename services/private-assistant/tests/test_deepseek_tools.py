@@ -248,6 +248,38 @@ def test_official_model_safety_returns_refusal_without_provider_text(settings, m
     assert len(sent) == 2
 
 
+@pytest.mark.parametrize(("url", "purpose", "disable_thinking"), [
+    ("https://api.deepseek.com", "index:u1:synthetic", True),
+    ("https://api.deepseek.com:443/v1", "answer:u1:r17", True),
+    ("https://api.deepseek.com:443/v1", "query:u1:synthetic", False),
+    ("https://api.deepseek.com.evil.invalid", "index:u1:synthetic", False),
+    ("https://example.invalid/v1", "answer:u1:r17", False),
+    ("https://api.deepseek.com:8443", "index:u1:synthetic", False),
+])
+def test_only_official_flash_knowledge_output_disables_thinking(settings, monkeypatch, url, purpose, disable_thinking):
+    sent = []
+
+    class Client:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            pass
+
+        async def post(self, endpoint, **request):
+            sent.append(request["json"])
+            return httpx.Response(200, json={"choices": [{"message": {"content": "structured results"}}]})
+
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kwargs: Client())
+    configured = replace(settings, llm_url=url, llm_key="synthetic-chat-key", llm_model="deepseek-flash",
+                         deepseek_safety=True)
+    assert asyncio.run(complete(configured, purpose, "synthetic extraction")) == "structured results"
+    assert sent[0].get("thinking") == ({"type": "disabled"} if disable_thinking else None)
+    if disable_thinking:
+        assert sent[0]["safety_check"] == {"level": "high"}
+    assert Journal(settings.root / "requests.sqlite3").status(0, include_calls=False)["used"] == 1
+
+
 @pytest.mark.skipif(os.environ.get("PRIVATE_INTEGRATION") != "1", reason="requires stage2 PostgreSQL and local models")
 def test_review_uses_real_pg_and_index_isolation_and_can_reopen_historical_scan(settings, monkeypatch):
     # Reuse cached local embeddings while creating fresh, synthetic user databases.

@@ -74,7 +74,7 @@ export function normalizeAiBlocks(value) {
   }
   return value
     .slice(0, 12)
-    .filter((block) => block && typeof block === 'object')
+    .filter((block) => block && typeof block === 'object' && block.type !== 'research')
     .map((block) => ({
       title: String(block.title || '查询结果'),
       columns: (Array.isArray(block.columns) ? block.columns : [])

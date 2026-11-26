@@ -31,8 +31,6 @@ const EDGE = 12;
 
 // 工作台页面自带完整对话区，右下角的圆形入口会和输入区提示文字重叠，所以这里隐藏。
 const triggerHidden = computed(() => route.path.startsWith('/ai/workbench'));
-// 私有问答页已有业务助手入口；不让悬浮圆钮遮住小屏输入区。Ctrl+K 仍可打开浮窗。
-const privateKnowledgePage = computed(() => route.path === '/ai/knowledge');
 
 // 浮窗是否真的渲染：工作台「工作台形态」下不渲染，否则会浮在输入区上面挡住发送按钮。
 // dockOpen 会被持久化，上次停在悬浮形态再回来必须靠 mode 判断兜住。
@@ -232,7 +230,7 @@ onBeforeUnmount(() => {
     <!-- 收起状态：右下角圆形入口，仅显示 bot 图标和未读提示点。
          工作台页面已经内置对话区，这里不再显示入口，避免压住底部提示文字。 -->
     <button
-      v-if="!panelVisible && !triggerHidden && !privateKnowledgePage"
+      v-if="!panelVisible && !triggerHidden"
       class="dock-trigger"
       type="button"
       aria-label="打开 AI 助手（Ctrl+K）"

@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { browseKnowledgeGraph, layoutKnowledgeGraph, routeKnowledgeGraphEdges } from '../src/utils/knowledge-graph-layout.js';
 
 await test('graph camera, zoom controls and merged graph records', async () => {
   const frontend = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -16,7 +17,7 @@ await test('graph camera, zoom controls and merged graph records', async () => {
   const { GraphChart } = await loadPackage('echarts/charts');
   const { TooltipComponent } = await loadPackage('echarts/components');
   const { SVGRenderer } = await loadPackage('echarts/renderers');
-  const { findKnowledgePath, normalizeKnowledgeGraph } = await import(
+  const { findKnowledgePath, knowledgeNeighborhood, normalizeKnowledgeGraph } = await import(
     pathToFileURL(join(frontend, 'src/utils/private-knowledge.js')).href
   );
   core.use([GraphChart, TooltipComponent, SVGRenderer]);
@@ -46,6 +47,13 @@ await test('graph camera, zoom controls and merged graph records', async () => {
     const theme = vue.ref({ key: 'blue' });
     const cleanup = [];
     const events = [];
+    const frames = new Map();
+    let nextFrame = 0;
+    const requestFrame = (callback) => {
+      frames.set(++nextFrame, callback);
+      return nextFrame;
+    };
+    const cancelFrame = (id) => frames.delete(id);
     const scope = vue.effectScope();
     const setup = [
       'const {computed,nextTick,ref,watch}=vue;',
@@ -55,15 +63,16 @@ await test('graph camera, zoom controls and merged graph records', async () => {
       'const ResizeObserver=class { observe(){} disconnect(){} };',
       'const document={documentElement:{}};',
       'const getComputedStyle=()=>({getPropertyValue:(name)=>name==="--mes-font"?"Arial":"#176fa7"});',
-      'const defineProps=()=>injectedProps;',
+      'const defineProps=()=>injectedProps;const defineExpose=()=>{};',
       'const defineEmits=()=> (...args)=>events.push(args);',
       'const onMounted=()=>{}; const onBeforeUnmount=(fn)=>cleanup.push(fn);',
       script,
-      'return {canvas,render,pick,graph,resetView,zoomBy,selected,pathFrom,pathTo,view,',
+      'return {canvas,render,pick,graph,resetView,restoreCamera,zoomBy,onGraphWheel,onGraphKeydown,selected,pathFrom,pathTo,view,',
       'roam:(action)=>chart.dispatchAction(action),',
       'setCamera:(camera)=>{chart.setOption({series:[camera]}); syncZoom();},',
       'snapshot:()=>{const option=chart.getOption().series[0]; const model=chart.getModel().getSeriesByIndex(0);',
       'return {zoom:option.zoom,center:option.center&&[...option.center],zoomPercent:zoomPercent.value,',
+      'roam:option.roam,roamTrigger:option.roamTrigger,',
       'dataIds:option.data.map((row)=>row.id),edgeIds:option.links.map((row)=>row.record.id),',
       'modelNodeCount:model.getData().count(),modelEdgeCount:model.getEdgeData().count()};}};',
     ].join('\n');
@@ -71,21 +80,33 @@ await test('graph camera, zoom controls and merged graph records', async () => {
       new Function(
         'vue',
         'findKnowledgePath',
+        'knowledgeNeighborhood',
         'normalizeKnowledgeGraph',
+        'browseKnowledgeGraph',
+        'layoutKnowledgeGraph',
+        'routeKnowledgeGraphEdges',
         'injectedProps',
         'injectedTheme',
         'actualInit',
         'cleanup',
         'events',
+        'requestAnimationFrame',
+        'cancelAnimationFrame',
         setup,
-      )(vue, findKnowledgePath, normalizeKnowledgeGraph, props, theme, core.init, cleanup, events),
+      )(vue, findKnowledgePath, knowledgeNeighborhood, normalizeKnowledgeGraph, browseKnowledgeGraph, layoutKnowledgeGraph, routeKnowledgeGraphEdges, props, theme, core.init, cleanup, events, requestFrame, cancelFrame),
     );
-    state.canvas.value = {};
+    state.canvas.value = { clientWidth: 800, clientHeight: 500 };
     return {
       state,
       props,
       theme,
       events,
+      frames,
+      flushFrames: () => {
+        const queued = [...frames.values()];
+        frames.clear();
+        queued.forEach((callback) => callback());
+      },
       dispose: () => {
         scope.stop();
         cleanup.forEach((fn) => fn());
@@ -221,7 +242,7 @@ await test('graph camera, zoom controls and merged graph records', async () => {
       assert.equal(c.pathTo.value, '');
       return after;
     });
-    await check('Zoom buttons keep finite centers, update percentage and respect limits', async () => {
+    await check('Direct zoom actions keep finite centers, update percentage and respect limits', async () => {
       c.zoomBy(1.25);
       const zoomed = camera(c.snapshot());
       finiteCamera(c.snapshot());
@@ -249,6 +270,72 @@ await test('graph camera, zoom controls and merged graph records', async () => {
       await settle();
       assert.equal(c.snapshot().zoomPercent, 100);
       return { zoomed, upper, lower, finalReset: camera(c.snapshot()) };
+    });
+    await check('Ordinary wheel stays native and modified wheel zooms once per frame at the pointer', async () => {
+      assert.equal(c.snapshot().roam, 'move', 'ECharts pan stays enabled without its native wheel zoom');
+      assert.equal(c.snapshot().roamTrigger, 'global', 'Blank spaces inside the chart remain draggable');
+      let prevented = 0;
+      const wheel = {
+        deltaY: -45,
+        deltaMode: 0,
+        clientX: 150,
+        clientY: 130,
+        currentTarget: { getBoundingClientRect: () => ({ left: 40, top: 50 }) },
+        preventDefault: () => prevented++,
+      };
+      const before = camera(c.snapshot());
+      c.onGraphWheel(wheel);
+      assert.equal(prevented, 0);
+      assert.equal(app.frames.size, 0);
+      assert.deepEqual(camera(c.snapshot()), before);
+
+      c.onGraphWheel({ ...wheel, ctrlKey: true, deltaY: -9600 });
+      c.onGraphWheel({ ...wheel, ctrlKey: true, deltaY: -9600 });
+      assert.equal(prevented, 2);
+      assert.equal(app.frames.size, 1);
+      assert.deepEqual(camera(c.snapshot()), before);
+      app.flushFrames();
+      const after = camera(c.snapshot());
+      assert.ok(after.zoom > 1 && after.zoom <= 1.045);
+      assert.notDeepEqual(after.center, before.center);
+      finiteCamera(c.snapshot());
+      c.onGraphWheel({ ...wheel, metaKey: true, deltaY: 1, deltaMode: 1 });
+      app.flushFrames();
+      const afterFine = camera(c.snapshot());
+      assert.ok(afterFine.zoom < after.zoom && afterFine.zoom > after.zoom * 0.99);
+      assert.equal(prevented, 3);
+      c.onGraphWheel({ ...wheel, ctrlKey: true });
+      assert.equal(app.frames.size, 1);
+      c.restoreCamera();
+      assert.equal(app.frames.size, 0);
+      await settle();
+      assert.deepEqual(camera(c.snapshot()), before);
+      return { after, afterFine };
+    });
+    await check('Keyboard zoom steps by ten percent and resetting the camera keeps selected evidence', async () => {
+      assert.match(sourceText, /@click="zoomBy\(zoomStep\)"/);
+      assert.match(sourceText, /@click="zoomBy\(1 \/ zoomStep\)"/);
+      let prevented = 0;
+      const key = (key, extra = {}) => c.onGraphKeydown({ key, preventDefault: () => prevented++, ...extra });
+      c.pick(c.graph.value.edges[0], 'edge');
+      await settle();
+      key('+');
+      assert.equal(c.snapshot().zoomPercent, 110);
+      assert.equal(c.snapshot().zoom, 1.1);
+      key('-');
+      assert.equal(c.snapshot().zoomPercent, 100);
+      const initial = camera(c.snapshot());
+      key('ArrowRight');
+      assert.notDeepEqual(camera(c.snapshot()).center, initial.center);
+      finiteCamera(c.snapshot());
+      key('+', { ctrlKey: true });
+      assert.equal(c.snapshot().zoomPercent, 100);
+      assert.equal(prevented, 3);
+      key('0');
+      await settle();
+      assert.deepEqual(camera(c.snapshot()), { zoom: 1, center: ['50%', '50%'], zoomPercent: 100 });
+      assert.equal(c.selected.value.id, 'ab');
+      return { handledKeys: prevented, preservedSelection: c.selected.value.id };
     });
   } finally {
     app.dispose();

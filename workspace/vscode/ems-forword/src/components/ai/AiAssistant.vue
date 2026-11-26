@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue';
 import dayjs from 'dayjs';
 import AppIcon from '@/components/common/AppIcon.vue';
 import AiResultBlocks from '@/components/ai/AiResultBlocks.vue';
+import AiResearchReply from '@/components/ai/AiResearchReply.vue';
 import { aiHistory } from '@/utils/ai-results';
 import { appName } from '@/config/branding';
 import { chatWithAi, getAiStatus } from '@/api/ai';
@@ -262,8 +263,10 @@ watch(open, (value) => {
             <AppIcon :name="message.role === 'system' ? 'alert' : 'bot'" :size="15" />
           </div>
           <div class="message-content">
-            <p>{{ message.content }}</p>
-            <AiResultBlocks v-if="message.blocks?.length" :blocks="message.blocks" />
+            <AiResearchReply v-if="message.blocks?.some((block) => block?.type === 'research')"
+              :answer="message.content" :research="message.blocks.find((block) => block?.type === 'research')" />
+            <p v-else>{{ message.content }}</p>
+            <AiResultBlocks v-if="message.blocks?.some((block) => block && block.type !== 'research')" :blocks="message.blocks" />
             <p v-if="message.dataGaps?.length" class="message-data-gaps">
               未取到：{{ message.dataGaps.join('、') }}
             </p>

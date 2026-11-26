@@ -11,9 +11,7 @@ class ContentFiltered(RuntimeError):
         super().__init__("模型内容审核未通过，本次未生成回答")
 
 
-def _official_safety(settings, endpoint):
-    if not settings.deepseek_safety or settings.llm_model != "deepseek-flash":
-        return False
+def _official_deepseek(endpoint):
     try:
         url = urlsplit(endpoint)
         return (url.scheme == "https" and url.hostname == "api.deepseek.com"
@@ -39,8 +37,12 @@ async def complete_messages(settings, purpose, messages, before_send=None):
         endpoint += "/chat/completions" if endpoint.endswith("/v1") else "/v1/chat/completions"
     body = {"model": settings.llm_model, "messages": messages, "temperature": 0.1,
             "max_tokens": 3000, "stream": False}
-    if _official_safety(settings, endpoint):
-        body["safety_check"] = {"level": "high"}
+    if settings.llm_model == "deepseek-flash" and _official_deepseek(endpoint):
+        if settings.deepseek_safety:
+            body["safety_check"] = {"level": "high"}
+        if purpose.startswith(("index:", "answer:")):
+            # Extraction and answers need visible text within the bounded output tokens.
+            body["thinking"] = {"type": "disabled"}
     # The authorization guard runs after client preparation, immediately before accepting
     # an outbound attempt. Revocation can prevent new attempts, not recall one already sent.
     async with httpx.AsyncClient(timeout=120, follow_redirects=False) as client:

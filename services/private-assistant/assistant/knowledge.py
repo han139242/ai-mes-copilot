@@ -15,6 +15,8 @@ from contextlib import contextmanager
 from psycopg.types.json import Jsonb
 
 from .answers import business_intent, excerpt_answer, generate, graph_citations, merge_citations, route
+from . import system_library
+from .graph_evidence import attach_published_graph_sources, supported_graph_context
 from .parsing import parse_file
 from .vectors import VectorIndex
 from .ontology import graph_profile, has_query_evidence, identifier_tokens, is_comparison, missing_identifiers
@@ -24,7 +26,23 @@ from .scans import image_for_ocr, inspect_scan, pdf_renderer, render_pdf_pages, 
 
 WORKERS = BoundedSemaphore(1)
 logger = logging.getLogger(__name__)
-SCOPE_REFERENCE = re.compile(r"^(?:那(?:么)?[，,\s]*)?(?:它(?!们)|(?:这[个款]|那[个款]|该|刚才(?:的|那个)|上一问的)(?:型号|部件|产品))")
+# Treat a bare demonstrative as a reference. A name following the type, such as
+# 这个驱动板「恒流调光版」, is sufficient to search as its own query.
+SCOPE_REFERENCE = re.compile(
+    r"^(?:那(?:么)?[，,\s]*)?(?:它(?!们)|"
+    r"[这那][个款块](?=\s*[呢吗？?]*$)|"
+    r"(?:(?:刚才)?[这那][个款块道台批件套项]|该|刚才的|上一问的)\s*"
+    r"(?:产品型号|型号|产品|零部件|部件|零件|驱动板|工序|物料|设备|工位|检验标准|检验规范|检验码)"
+    r"(?=\s*(?:$|[，,。？！?!的呢吗是有能可要在还按与和跟用需]|怎么|如何|为什么|哪|"
+    r"适用|关联|影响|执行|点检|验收|检验)))"
+)
+PREVIOUS_HISTORY_OMITTED = object()
+
+
+def _validate_history_id(value):
+    if value is not PREVIOUS_HISTORY_OMITTED and value is not None:
+        if type(value) is not int or not 1 <= value < 2**63:
+            raise ValueError("上一问编号无效，请重新提问")
 
 
 class Knowledge:
@@ -38,6 +56,8 @@ class Knowledge:
 
     def listing(self, uid):
         with self.dbs.connect(uid) as db:
+            # Publication updates the document, job and answer revision together.
+            db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
             docs = db.execute("""SELECT id,name,version,hash,created,vector_version,vector_state,
                 vector_error,graph_state,active_hash,active_name FROM documents WHERE NOT deleted ORDER BY created DESC""").fetchall()
             jobs = db.execute("SELECT * FROM jobs ORDER BY created DESC LIMIT 20").fetchall()
@@ -307,11 +327,16 @@ class Knowledge:
         return row
 
     def download(self, uid, document_id, version=None):
+        if isinstance(document_id, str) and document_id.startswith("sys-"):
+            return system_library.resolve(system_library.catalog(self.s, uid), document_id, version).download()
         row = self.version(uid,document_id,version)
         return {"name":row["name"],"version":row["version"],
                 "content":base64.b64encode(row["resolved_path"].read_bytes()).decode()}
 
-    def preview(self, uid, document_id, version=None, locator=None):
+    def preview(self, uid, document_id, version=None, locator=None, *, around_locator=None):
+        if isinstance(document_id, str) and document_id.startswith("sys-"):
+            return system_library.resolve(system_library.catalog(self.s, uid), document_id, version).preview(
+                locator, around_locator)
         row = self.version(uid,document_id,version)
         if row["version"] == row["current_version"]:
             pieces = row["pieces"]
@@ -321,6 +346,10 @@ class Knowledge:
             pieces = parse_file(row["name"],row["resolved_path"].read_bytes(),self.s.max_file_bytes,self.s.max_text_chars)
         if locator:
             pieces = [piece for piece in pieces if piece["locator"]==locator]
+        elif around_locator:
+            anchor = next((index for index, piece in enumerate(pieces) if piece["locator"] == around_locator), None)
+            radius = 6
+            pieces = pieces[max(0, anchor - radius):anchor + radius + 1] if anchor is not None else []
         publication = "active" if row["version"]==row["vector_version"] else (
             "pending" if row["version"]==row["current_version"] else "historical")
         return {"id":document_id,"name":row["name"],"version":row["version"],"hash":row["hash"],
@@ -609,9 +638,7 @@ class Knowledge:
                 or not re.fullmatch(r"[a-f0-9]{32}", requested["documentId"])
                 or type(requested.get("version")) is not int or not 1 <= requested["version"] <= 2147483647):
             raise ValueError("资料范围无效，请重新选择")
-        previous_id = requested.get("previousHistoryId")
-        if previous_id is not None and (type(previous_id) is not int or not 1 <= previous_id < 2**63):
-            raise ValueError("上一问编号无效，请重新提问")
+        _validate_history_id(requested.get("previousHistoryId"))
         source = db.execute("""SELECT id,active_name,vector_version,active_hash FROM documents
             WHERE id=%s AND NOT deleted AND vector_version=%s AND active_hash IS NOT NULL""",
             (requested["documentId"], requested["version"])).fetchone()
@@ -630,58 +657,96 @@ class Knowledge:
         if (not previous or not previous["valid"] or previous["revision"] != answer_revision
                 or (previous_id is not None and previous_id != previous["id"])):
             return None
+        return Knowledge.grounded_subject(previous, scope)
+
+    @staticmethod
+    def grounded_subject(previous, scope=None):
+        """Continue from one identifier with prior, still-current evidence."""
         response = previous["response"] or {}
         if response.get("filtered"):
             return None
-        previous_scope = response.get("sourceScope") or {}
-        keys = ("documentId", "version", "hash")
-        if any(previous_scope.get(key) != scope[key] for key in keys):
-            return None
+        sources = response.get("citations", [])
+        if scope is not None:
+            previous_scope = response.get("sourceScope") or {}
+            keys = ("documentId", "version", "hash")
+            if any(previous_scope.get(key) != scope[key] for key in keys):
+                return None
+            sources = [row for row in sources if all(row.get(key) == scope[key] for key in keys)]
         identifiers = {token.upper() for token in identifier_tokens(previous["question"])}
         if not identifiers and response.get("followupTarget"):
             identifiers.add(response["followupTarget"])
         if len(identifiers) != 1:
             return None
         target = identifiers.pop()
-        sources = [row for row in response.get("citations", []) if all(row.get(key) == scope[key] for key in keys)]
         return None if missing_identifiers(target, sources) else target
 
-    def ask(self, uid, question, mode, session="default", context=None, source_scope=None):
+    @staticmethod
+    def recent_history(db, session, previous_history_id):
+        if previous_history_id is PREVIOUS_HISTORY_OMITTED:
+            return db.execute("""SELECT question,response,revision,valid FROM history
+                WHERE session_id=%s ORDER BY id DESC LIMIT 3""", (session,)).fetchall()
+        if previous_history_id is None:
+            return []
+        # A newer server-side result may be invisible to a browser that stopped waiting.
+        row = db.execute("""SELECT question,response,revision,valid FROM history
+            WHERE session_id=%s AND id=%s""", (session, previous_history_id)).fetchone()
+        return [row] if row else []
+
+    def ask(self, uid, question, mode, session="default", context=None, source_scope=None,
+            *, previous_history_id=PREVIOUS_HISTORY_OMITTED, library="private"):
         if mode not in {"auto","rag","graph","fusion"} or not isinstance(question,str) or not 2<=len(question.strip())<=1000:
             raise ValueError("请输入 2～1000 字的问题，并选择有效检索模式")
         if not isinstance(session,str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,80}",session):
             raise ValueError("会话编号无效")
         if context is not None and not isinstance(context,dict):
             raise ValueError("页面上下文无效")
+        if library not in ("private", "system"):
+            raise ValueError("资料库选择无效")
+        _validate_history_id(previous_history_id)
         question = question.strip()
         business = business_intent(question)
         reference = SCOPE_REFERENCE.match(question) is not None and not identifier_tokens(question)
         target = None
         needs_subject = False
+        system_documents = system_library.catalog(self.s, uid) if library == "system" else None
         with self.dbs.connect(uid) as db:
             state = db.execute("SELECT * FROM private_state WHERE id=1").fetchone()
-            scope = self.resolve_source_scope(db, source_scope) if source_scope is not None else None
+            scope = None
+            if source_scope is not None:
+                if system_documents is None:
+                    scope = self.resolve_source_scope(db, source_scope)
+                else:
+                    if not isinstance(source_scope, dict):
+                        raise ValueError("资料范围无效，请重新选择")
+                    _validate_history_id(source_scope.get("previousHistoryId"))
+                    selected = system_library.resolve(
+                        system_documents, source_scope.get("documentId"), source_scope.get("version"))
+                    system_documents = (selected,)
+                    scope = {"documentId": selected.id, "version": 1, "hash": selected.digest, "name": selected.title}
             if scope:
                 history, docs, pending = [], [], []
                 if reference and not business:
                     target = self.scoped_followup_target(db, session, state["answer_revision"], scope, source_scope)
                     needs_subject = target is None
             else:
-                recent = db.execute("""SELECT question,response,revision,valid FROM history
-                    WHERE session_id=%s ORDER BY id DESC LIMIT 3""", (session,)).fetchall()
                 history = []
-                for previous in recent:
+                for previous in self.recent_history(db, session, previous_history_id):
                     response = previous["response"] or {}
-                    if response.get("sourceScope") or response.get("needsSubject") or response.get("filtered"):
-                        needs_subject = reference and not history
+                    if (response.get("sourceScope") or response.get("needsSubject") or response.get("filtered")
+                            or response.get("library", "private") != library):
                         break
                     if not previous["valid"] or previous["revision"] != state["answer_revision"]:
                         break
                     history.append(previous)
-                docs = db.execute("""SELECT id,active_name AS name,vector_version AS version,active_hash AS hash,
-                    active_pieces AS pieces FROM documents WHERE NOT deleted AND vector_version>0""").fetchall()
-                pending = db.execute("""SELECT name,version,vector_version FROM documents
-                    WHERE NOT deleted AND vector_version>0 AND vector_version<>version""").fetchall()
+                docs, pending = [], []
+                if system_documents is None:
+                    docs = db.execute("""SELECT id,active_name AS name,vector_version AS version,active_hash AS hash,
+                        active_pieces AS pieces FROM documents WHERE NOT deleted AND vector_version>0""").fetchall()
+                    pending = db.execute("""SELECT name,version,vector_version FROM documents
+                        WHERE NOT deleted AND vector_version>0 AND vector_version<>version""").fetchall()
+                if reference and not business:
+                    target = self.grounded_subject(history[0]) if history else None
+                    needs_subject = target is None
         if business:
             result = {"answer": "这需要读取 MES 的实时业务数据。点击下方“转到业务助手”，我会带上你的原问题。"
                       +("涉及修改时仍会先展示操作预览，确认后才执行。" if business=="write" else "资料问答不会代替当前业务记录。"),
@@ -691,21 +756,23 @@ class Knowledge:
                       "sourceRevision":state["revision"],"graphEvidence":{}}
             if scope:
                 result["sourceScope"] = scope
+            if system_documents is not None:
+                result["library"] = "system"
             return self.remember(uid,question,session,state,result)
         effective = f"{target}；{question}" if target else question
-        if history and not identifier_tokens(question) and re.match(
-                r"^(它|这个|那个|刚才|上面|那|再|详细|简短|继续|换个)",question):
+        if history and not reference and not identifier_tokens(question) and re.match(
+                r"^(它们|刚才(?![的这那])|上面|那(?:么)?[，,\s]|再|详细|简短|继续|换个)", question):
             effective = history[0]["question"]+"；后续问题："+question
         if needs_subject:
             actual, local = "rag", []
             reason = ("上一问没有在当前资料版本中确认唯一编号" if scope
                       else "当前对话没有可接续的唯一编号")
+        elif system_documents is not None:
+            actual, reason = "rag", "检索所选系统资料" if scope else "检索台灯 MES 的系统资料"
+            local = system_library.retrieve(self.s, effective, system_documents)
         elif scope:
             actual, reason = "rag", "本次仅检索所选资料的已发布版本"
             local = self.vectors.retrieve(uid, effective, source_scope=scope)
-            if target:
-                # Keep excerpts anchored to the subject, including in the local-only answer.
-                local = [row for row in local if not missing_identifiers(target, [row])]
         else:
             actual, reason = route(effective,mode,self.graph_ready(state))
             local = self.vectors.retrieve(uid,effective)
@@ -723,6 +790,9 @@ class Knowledge:
                     graph_data,remote = {},[]
             except RuntimeError:
                 actual, reason = "rag","图检索暂不可用，本次使用文档原文"
+        if target and actual == "rag":
+            # An excerpt about a different model can otherwise become the offline answer.
+            local = [row for row in local if not missing_identifiers(target, [row])]
         # Preserve the most relevant excerpts, with a slot for graph evidence.
         if actual == "fusion":
             local_documents = {row["documentId"] for row in local[:3]}
@@ -746,6 +816,7 @@ class Knowledge:
         if not scope and not needs_subject and not has_query_evidence(effective, citations):
             citations,graph_data = [],{}
             actual,reason = "rag","当前资料没有目标编号的有效依据，未改用相近编号"
+        graph_data = supported_graph_context(graph_data, remote, citations)
         @contextmanager
         def authorize():
             # This acceptance point is shared with preference/version mutations. A request already
@@ -754,6 +825,8 @@ class Knowledge:
                 latest = db.execute("SELECT * FROM private_state WHERE id=1").fetchone()
                 if not latest["model_consent"] or latest["revision"]!=state["revision"] or latest["answer_revision"]!=state["answer_revision"]:
                     raise ValueError("资料或云处理授权已变化，未发起新的模型请求")
+                if actual in {"graph", "fusion"} and latest["generation"] != state["generation"]:
+                    raise ValueError("图谱已更新，请重新提问")
                 yield
         missing = missing_identifiers(effective, citations)
         coverage_notice = "当前引用未覆盖编号：" + "、".join(missing) if missing else ""
@@ -763,6 +836,9 @@ class Knowledge:
         elif scope and not citations:
             generated = {"answer":"所选资料中没有找到足够依据。可以调整问题，或改为全部资料后再提问。",
                          "generated":False, "notice":"本次已在所选版本内完成检索。"}
+        elif system_documents is not None and not citations:
+            generated = {"answer": "系统资料中暂未找到相关依据，可以带上模块名或单据类型再问。",
+                         "generated": False, "notice": ""}
         elif citations and missing and is_comparison(effective):
             generated = {"answer": excerpt_answer(citations), "generated": False,
                          "notice": coverage_notice + "。先展示已找到的原文，暂不生成对比结论。"}
@@ -779,6 +855,8 @@ class Knowledge:
                   "graphEvidence":{} if filtered else {key:graph_data.get(key,[]) for key in ("entities","relationships")}}
         if scope:
             result["sourceScope"] = scope
+        if system_documents is not None:
+            result["library"] = "system"
         if target:
             result["followupTarget"] = target
         return self.remember(uid,question,session,state,result)
@@ -788,6 +866,8 @@ class Knowledge:
             latest = db.execute("SELECT * FROM private_state WHERE id=1").fetchone()
             if latest["revision"]!=state["revision"] or latest["answer_revision"]!=state["answer_revision"] or latest["model_consent"]!=state["model_consent"]:
                 raise ValueError("提问期间资料或处理授权已变化，请重新提问")
+            if result.get("mode") in {"graph", "fusion"} and latest["generation"] != state["generation"]:
+                raise ValueError("图谱已更新，请重新提问")
             saved = db.execute("""INSERT INTO history(question,response,generation,revision,session_id)
                 VALUES(%s,%s,%s,%s,%s) RETURNING id""",(question,Jsonb(result),state["generation"],state["answer_revision"],session)).fetchone()
         return {**result, "historyId": saved["id"]}
@@ -798,8 +878,10 @@ class Knowledge:
         if not self.graph_ready(state):
             return {"ready":False,"nodes":[],"edges":[],"reason":"图谱尚未就绪，文档问答仍可使用"}
         result = self.worker(uid,state["generation"],"graph",search=str(search)[:80])
-        with self.dbs.connect(uid) as db:
+        with self.dbs.locked(uid) as db:
             current = db.execute("SELECT * FROM private_state WHERE id=1").fetchone()
-            if current["revision"]!=state["revision"] or not self.graph_ready(current):
+            if (current["revision"] != state["revision"] or current["generation"] != state["generation"]
+                    or not self.graph_ready(current)):
                 raise ValueError("资料正在变化，请重新加载图谱")
-        return {**result,"ready":True,"revision":state["revision"]}
+            result = attach_published_graph_sources(db,current["generation"],result)
+        return {**result,"ready":True,"revision":current["revision"],"generation":current["generation"]}

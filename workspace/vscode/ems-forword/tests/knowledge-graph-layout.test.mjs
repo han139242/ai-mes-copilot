@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { browseKnowledgeGraph, layoutKnowledgeGraph, routeKnowledgeGraphEdges } from '../src/utils/knowledge-graph-layout.js';
 
 await test('actual graph symbols, labels and responsive path geometry', async () => {
   // Offline only. Execute the current component script and inspect real ECharts
@@ -18,7 +19,7 @@ await test('actual graph symbols, labels and responsive path geometry', async ()
   const { GraphChart } = await load('echarts/charts');
   const { TooltipComponent } = await load('echarts/components');
   const { SVGRenderer } = await load('echarts/renderers');
-  const { findKnowledgePath, normalizeKnowledgeGraph } = await import(
+  const { findKnowledgePath, knowledgeNeighborhood, normalizeKnowledgeGraph } = await import(
     pathToFileURL(join(frontend, 'src/utils/private-knowledge.js')).href
   );
   core.use([GraphChart, TooltipComponent, SVGRenderer]);
@@ -53,9 +54,9 @@ await test('actual graph symbols, labels and responsive path geometry', async ()
       'const setOption=c.setOption.bind(c);c.setOption=(...args)=>{bridge.setOptionCalls++;return setOption(...args);};return c;};',
       'const ResizeObserver=class{constructor(callback){bridge.onResize=callback;}observe(){}disconnect(){bridge.onResize=null;}};',
       'const document={documentElement:{}};const getComputedStyle=()=>({getPropertyValue:(name)=>name==="--mes-font"?"Arial":"#176fa7"});',
-      'const defineProps=()=>injectedProps; const defineEmits=()=>()=>{};const onMounted=()=>{};const onBeforeUnmount=(fn)=>bridge.cleanup.push(fn);',
+      'const defineProps=()=>injectedProps;const defineExpose=()=>{};const defineEmits=()=>()=>{};const onMounted=()=>{};const onBeforeUnmount=(fn)=>bridge.cleanup.push(fn);',
       script,
-      'return {canvas,render,pathFrom,pathTo,view,pick,resetView,fitInitialGraph,inlineHeight:()=>typeof orderedCanvasHeight==="undefined"?null:orderedCanvasHeight.value,',
+      'return {canvas,render,pathFrom,pathTo,view,pick,resetView,fitInitialGraph,showAll,inlineHeight:()=>orderedCanvasHeight.value,',
       'setCamera:(camera)=>{chart.setOption({series:[camera]});syncZoom();},',
       'svg:()=>chart.renderToSVGString(),',
       'snapshot:()=>{const option=chart.getOption().series[0];const model=chart.getModel().getSeriesByIndex(0);const data=model.getData();',
@@ -68,13 +69,17 @@ await test('actual graph symbols, labels and responsive path geometry', async ()
       new Function(
         'vue',
         'findKnowledgePath',
+        'knowledgeNeighborhood',
         'normalizeKnowledgeGraph',
+        'browseKnowledgeGraph',
+        'layoutKnowledgeGraph',
+        'routeKnowledgeGraphEdges',
         'injectedProps',
         'actualInit',
         'box',
         'bridge',
         setup,
-      )(vue, findKnowledgePath, normalizeKnowledgeGraph, props, core.init, box, bridge),
+      )(vue, findKnowledgePath, knowledgeNeighborhood, normalizeKnowledgeGraph, browseKnowledgeGraph, layoutKnowledgeGraph, routeKnowledgeGraphEdges, props, core.init, box, bridge),
     );
     c.canvas.value = box;
     c.pathFrom.value = '0';
@@ -109,7 +114,7 @@ await test('actual graph symbols, labels and responsive path geometry', async ()
     [1400, 600],
   ]) {
     const app = makeHarness(width, height, 6);
-    const row = { name: 'force-first-fit-' + width, errors: [] };
+    const row = { name: 'browse-first-fit-' + width, errors: [] };
     try {
       app.c.view.value = 'browse';
       await app.c.render();
@@ -129,7 +134,7 @@ await test('actual graph symbols, labels and responsive path geometry', async ()
           b.x + b.width > width + 1 ||
           b.y + b.height > height + 1
         ) {
-          row.errors.push('Initial force node clipped: ' + node.id);
+          row.errors.push('Initial browse node clipped: ' + node.id);
         }
       }
     } catch (error) {
@@ -145,6 +150,13 @@ await test('actual graph symbols, labels and responsive path geometry', async ()
   try {
     overview.c.view.value = 'browse';
     await overview.c.render();
+    await settle(overview);
+    const overviewFrame = overview.c.snapshot();
+    assert.equal(overviewFrame.nodes.length, 8, 'Default overview constrains the number of simultaneously rendered nodes');
+    assert.equal(overviewFrame.zoom, 1, 'Default overview never starts zoomed into tiny labels');
+    assert.ok(overviewFrame.nodes.every((node) => node.label && node.label.fontSize >= 12), 'Every representative entity is named');
+    overview.c.showAll.value = true;
+    await settle(overview);
     overview.c.setCamera({ zoom: 0.3, center: [360, 230] });
     await settle(overview);
     await overview.c.render();
@@ -158,14 +170,15 @@ await test('actual graph symbols, labels and responsive path geometry', async ()
     for (const zoom of [0.7, 0.745, 0.9, 0.755, 0.749, 0.7]) {
       overview.c.setCamera({ zoom, center: [360, 230] });
       await settle(overview);
-      assert.deepEqual(
-        overview.c.snapshot().nodes.find((node) => node.id === '8').symbolSize,
-        zoom >= 0.75 ? [120, 56] : 32,
-        `Detail follows the real zoom at ${zoom}, including rounded percentage boundaries`,
-      );
+      const symbol = overview.c.snapshot().nodes.find((node) => node.id === '8').symbolSize;
+      if (zoom >= 0.75) {
+        assert.ok(Array.isArray(symbol) && symbol.every((dimension) => dimension > 32), `Entity card restored at ${zoom}`);
+      } else {
+        assert.equal(symbol, 32, `Entity card condenses to a dot at ${zoom}`);
+      }
     }
     results.push({
-      name: '37 real rendered nodes keep a quiet overview and reveal the selected label',
+      name: 'Bounded named overview and complete graph with a stable low-zoom camera',
       status: 'PASS',
     });
     console.log('PASS Dense overview and selected entity label');

@@ -56,10 +56,10 @@ export function knowledgeState(value) {
 
 export function answerTokens(value) {
   return String(value || '')
-    .split(/(\[S\d+\]|\*\*[^*\n]+\*\*)/g)
+    .split(/(\[[SKWM]\d+\]|\*\*[^*\n]+\*\*)/g)
     .filter(Boolean)
     .map((text) => {
-      if (/^\[S\d+\]$/.test(text)) return { kind: 'citation', id: text.slice(1, -1), text };
+      if (/^\[[SKWM]\d+\]$/.test(text)) return { kind: 'citation', id: text.slice(1, -1), text };
       if (text.startsWith('**') && text.endsWith('**')) return { kind: 'strong', text: text.slice(2, -2) };
       return { kind: 'text', text };
     });
@@ -100,13 +100,23 @@ export function locateCitationExcerpt(value, excerpt) {
 export function answerBlocks(value) {
   const lines = String(value || '').split(/\r?\n/),
     blocks = [];
-  const cells = (line) =>
-    line
-      .trim()
-      .replace(/^\|/, '')
-      .replace(/\|$/, '')
-      .split('|')
-      .map((v) => v.trim());
+  const cells = (line) => {
+    const row = line.trim();
+    const values = [''];
+    for (let index = row.startsWith('|') ? 1 : 0; index < row.length; index++) {
+      const value = row[index];
+      const next = row[index + 1];
+      if (value === '\\' && (next === '|' || next === '\\')) {
+        values[values.length - 1] += next;
+        index++;
+      } else if (value === '|') {
+        if (index < row.length - 1) values.push('');
+      } else {
+        values[values.length - 1] += value;
+      }
+    }
+    return values.map((value) => value.trim());
+  };
   const item = (line) => line.match(/^\s*(?:(\d+)[.)、]|([-*]))\s+(.+)$/);
   for (let i = 0; i < lines.length;) {
     const line = lines[i];
@@ -168,20 +178,38 @@ export function answerBlocks(value) {
 }
 
 export function graphSources(properties, documents) {
-  const source =
-    typeof properties?.file_path === 'string' ? properties.file_path : JSON.stringify(properties?.file_path || '');
+  const filePath = properties?.file_path;
+  const paths = Array.isArray(filePath) ? filePath : (typeof filePath === 'string' ? filePath.split('<SEP>') : []);
   const result = [],
     seen = new Set();
-  for (const match of source.matchAll(/([a-f0-9]{32}):v(\d+):([a-f0-9]{64}):/g)) {
-    const doc = documents.find(
-      (item) => item.id === match[1] && Number(item.version) === Number(match[2]) && item.hash === match[3],
-    );
-    if (doc && !seen.has(doc.id)) {
-      seen.add(doc.id);
-      result.push({ documentId: doc.id, name: doc.name, version: doc.version, hash: doc.hash });
+  for (const path of paths) {
+    const found = typeof path === 'string' && /^([a-f0-9]{32}):v(\d+):([a-f0-9]{64}):/.exec(path);
+    if (!found || seen.has(found[1])) continue;
+    const source = matchingGraphDocument(documents, found[1], Number(found[2]), found[3]);
+    if (source) {
+      seen.add(source.documentId);
+      result.push(source);
     }
   }
   return result;
+}
+
+function matchingGraphDocument(documents, id, version, hash) {
+  if (typeof hash !== 'string' || !hash) return null;
+  const doc = documents.find((item) => (
+    item.id === id && Number(item.vector_version ?? item.version) === version && (item.active_hash ?? item.hash) === hash
+  ));
+  return doc ? { documentId: doc.id, name: doc.active_name || doc.name, version, hash } : null;
+}
+
+function graphOriginalLocations(record, documents) {
+  const sources = Array.isArray(record?.sources) ? record.sources : [];
+  return sources.flatMap((source) => {
+    const { documentId, version, hash, locator, text } = source || {};
+    if (typeof locator !== 'string' || !locator.trim() || typeof text !== 'string' || !text.trim()) return [];
+    const doc = matchingGraphDocument(documents, documentId, Number(version), hash);
+    return doc ? [{ ...doc, locator, text }] : [];
+  });
 }
 
 function graphDisplayText(value, separator = '\n') {
@@ -201,7 +229,8 @@ export function normalizeKnowledgeGraph(value, documents = []) {
       type: String(properties.entity_type || '其他'),
       description: graphDisplayText(properties.description),
       properties,
-      sources: graphSources(properties, documents),
+      sources: graphOriginalLocations(node, documents),
+      fileSources: graphSources(properties, documents),
     };
   });
   const identities = new Set(nodes.map((node) => node.id));
@@ -216,7 +245,8 @@ export function normalizeKnowledgeGraph(value, documents = []) {
         label: graphDisplayText(properties.keywords || properties.description || '关联', '、'),
         description: graphDisplayText(properties.description),
         properties,
-        sources: graphSources(properties, documents),
+        sources: graphOriginalLocations(edge, documents),
+        fileSources: graphSources(properties, documents),
       };
     })
     .filter((edge) => identities.has(edge.source) && identities.has(edge.target));
@@ -225,6 +255,27 @@ export function normalizeKnowledgeGraph(value, documents = []) {
     edges,
     truncated: Boolean(value?.is_truncated || value?.nodes?.length > 160 || value?.edges?.length > 600),
   };
+}
+
+export function knowledgeNeighborhood(graph, centerId) {
+  const center = graph.nodes.find((node) => node.id === centerId);
+  if (!center) return { center: null, nodes: [], edges: [], related: [], sourceCount: 0 };
+  const byId = new Map(graph.nodes.map((node) => [node.id, node]));
+  const edges = graph.edges.filter((edge) => edge.source === centerId || edge.target === centerId);
+  const related = edges
+    .map((edge) => ({
+      edge,
+      node: byId.get(edge.source === centerId ? edge.target : edge.source),
+      excluded: Boolean(edge.sources.length && /^(?:不涉及|不适用|范围外)$/.test(edge.label)),
+    }))
+    .filter(({ node }) => node && node.id !== centerId)
+    .sort((left, right) => Number(left.excluded) - Number(right.excluded)
+      || Number(Boolean(right.edge.sources.length)) - Number(Boolean(left.edge.sources.length))
+      || left.node.type.localeCompare(right.node.type, 'zh-CN')
+      || left.node.label.localeCompare(right.node.label, 'zh-CN'));
+  const neighbors = new Map(related.map(({ node }) => [node.id, node]));
+  const sourceCount = new Set(related.flatMap(({ edge }) => edge.sources.map((source) => source.documentId))).size;
+  return { center, nodes: [center, ...neighbors.values()], edges: related.map(({ edge }) => edge), related, sourceCount };
 }
 
 export function orderedAnswerCitations(answer, citations = []) {
@@ -263,18 +314,23 @@ export function findKnowledgePath(graph, from, to, maxHops = 6) {
     adjacency.get(edge.source).push({ next: edge.target, edge });
     adjacency.get(edge.target).push({ next: edge.source, edge });
   }
-  const queue = [{ id: from, depth: 0 }],
-    previous = new Map([[from, null]]);
-  for (let index = 0; index < queue.length && !previous.has(to); index += 1) {
-    const current = queue[index];
-    if (current.depth >= limit) continue;
-    for (const hop of adjacency.get(current.id)) {
-      if (previous.has(hop.next)) continue;
-      previous.set(hop.next, { id: current.id, edge: hop.edge });
-      queue.push({ id: hop.next, depth: current.depth + 1 });
+  function shortestPath(sourcedOnly) {
+    const queue = [{ id: from, depth: 0 }];
+    const previous = new Map([[from, null]]);
+    for (let index = 0; index < queue.length && !previous.has(to); index += 1) {
+      const current = queue[index];
+      if (current.depth >= limit) continue;
+      for (const hop of adjacency.get(current.id)) {
+        if (previous.has(hop.next) || (sourcedOnly && !hop.edge.sources?.length)) continue;
+        previous.set(hop.next, { id: current.id, edge: hop.edge });
+        queue.push({ id: hop.next, depth: current.depth + 1 });
+      }
     }
+    return previous.has(to) ? previous : null;
   }
-  if (!previous.has(to)) return { ...result, state: 'not_found' };
+  const sourced = shortestPath(true);
+  const previous = sourced || shortestPath(false);
+  if (!previous) return { ...result, state: 'not_found' };
   const pathNodes = [],
     pathEdges = [];
   for (let id = to; id; id = previous.get(id)?.id) {
@@ -282,8 +338,8 @@ export function findKnowledgePath(graph, from, to, maxHops = 6) {
     if (previous.get(id)) pathEdges.unshift(previous.get(id).edge);
   }
   const sources = new Map();
-  for (const item of [...pathNodes, ...pathEdges]) {
-    for (const source of item.sources || [])
+  for (const edge of pathEdges) {
+    for (const source of edge.sources || [])
       sources.set(`${source.documentId}:${source.version}:${source.hash}`, source);
   }
   return {
@@ -291,7 +347,7 @@ export function findKnowledgePath(graph, from, to, maxHops = 6) {
     nodes: pathNodes,
     edges: pathEdges,
     sources: [...sources.values()],
-    evidenceComplete: pathEdges.every((edge) => edge.sources?.length > 0),
+    evidenceComplete: Boolean(sourced),
   };
 }
 

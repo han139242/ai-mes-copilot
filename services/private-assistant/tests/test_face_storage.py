@@ -3,6 +3,8 @@ import base64
 import os
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor, TimeoutError
+from threading import Event
 
 import cv2
 import numpy as np
@@ -103,8 +105,17 @@ def test_real_detector_rejects_blank_guidance_without_storing_a_template():
 def test_new_captures_of_same_identity_are_allowed_but_exact_replay_is_rejected(monkeypatch):
     uid,dbs,faces=setup()
     vector=np.zeros(128); vector[0]=1
-    monkeypatch.setattr(faces,"extract",lambda *args:vector)
+    monkeypatch.setattr(faces,"_extract_image",lambda *args:vector)
     monkeypatch.setattr(faces,"status",lambda *args:{"enrolled":True})
+    imdecode = cv2.imdecode
+    decode_count = 0
+
+    def count_decode(*args, **kwargs):
+        nonlocal decode_count
+        decode_count += 1
+        return imdecode(*args, **kwargs)
+
+    monkeypatch.setattr(cv2, "imdecode", count_decode)
     rng=np.random.default_rng(731)
     frames=[]
     for _ in range(6):
@@ -117,6 +128,32 @@ def test_new_captures_of_same_identity_are_allowed_but_exact_replay_is_rejected(
             db.execute("UPDATE face_challenge SET expires=%s WHERE id=%s",(time.time()+40,value["challengeId"]))
         return value["challengeId"]
     assert np.allclose(faces.verify_frames(uid,"login",challenge(),frames[:3]),vector)
+    assert decode_count == 3, "Each decoded frame is reused for hashing and extracting its features"
     assert np.allclose(faces.verify_frames(uid,"login",challenge(),frames[3:]),vector)
     with pytest.raises(ValueError,match="重复使用"):
         faces.verify_frames(uid,"login",challenge(),frames[:3])
+
+
+def test_reset_waits_for_pending_enrollment_and_removes_its_template(monkeypatch):
+    uid, _, faces = setup()
+    verifying = Event()
+    complete = Event()
+
+    def verify(*_args):
+        verifying.set()
+        assert complete.wait(5)
+        return np.eye(128)[0]
+
+    monkeypatch.setattr(faces, "verify_frames", verify)
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        enrollment = executor.submit(faces.enroll, uid, {"consent": True, "challengeId": "synthetic-concurrent-enrollment"})
+        assert verifying.wait(5)
+        reset = executor.submit(faces.reset, uid, uid)
+        try:
+            with pytest.raises(TimeoutError):
+                reset.result(timeout=0.5)
+        finally:
+            complete.set()
+        assert enrollment.result(timeout=5)["enrolled"]
+        assert reset.result(timeout=5) == {"enrolled": False}
+    assert not faces.status(uid)["enrolled"]

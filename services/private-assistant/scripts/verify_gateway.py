@@ -36,11 +36,16 @@ def main():
     record("original_restricted_role_cannot_use_ai_private_api",call(restricted,"documents.list").status_code==403)
     response=call(admin,"documents.list"); record("authenticated_private_listing",response.status_code==200)
     listing=response.json()["data"]; docs=listing["documents"]
-    record("synthetic_documents_present",len(docs)==2 and all(d["name"].startswith("合成示例-") for d in docs))
+    fixture_names={"合成示例-01-product.md","合成示例-02-inspection.md"}
+    fixtures={d["name"]:d for d in docs if d["name"] in fixture_names}
+    record("synthetic_documents_present",set(fixtures)==fixture_names)
     own=call(operator,"documents.list"); record("second_user_private_listing",own.status_code==200)
     operator_docs=own.json()["data"]["documents"]
     record("separate_user_document_catalog",not set(d["id"] for d in operator_docs)&set(d["id"] for d in docs))
-    document=docs[0]
+    document=fixtures["合成示例-01-product.md"]
+    fixture=Path(__file__).resolve().parents[1]/"examples"/"lamp-demo"/"01-product.md"
+    expected_hash=hashlib.sha256(fixture.read_bytes().replace(b"\r\n",b"\n")).hexdigest()
+    record("download_target_is_the_public_synthetic_fixture",document["hash"]==expected_hash)
     response=call(admin,"documents.download",{"documentId":document["id"]})
     record("authenticated_original_download",response.status_code==200)
     raw=base64.b64decode(response.json()["data"]["content"])
@@ -67,7 +72,7 @@ def main():
     final=call(operator,"status").json()["data"]["budget"]["used"]
     record("gateway_checks_used_no_model_calls",final==used)
     report={"scope":"isolated loopback demo","total":len(results),"passed":sum(r["passed"] for r in results),
-            "modelCalls":0,"checks":results}
+            "modelCalls":0,"catalogCounts":{"admin":len(docs),"secondUser":len(operator_docs)},"checks":results}
     output=Path(args.output); output.parent.mkdir(parents=True,exist_ok=True)
     output.write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding="utf-8")
     print(json.dumps({k:v for k,v in report.items() if k!="checks"}))

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  answerBlocks,
   answerTokens,
   graphSources,
   findKnowledgePath,
@@ -9,9 +10,22 @@ import {
   knowledgePreferencesSnapshot,
   knowledgePreferencesChanged,
   locateCitationExcerpt,
+  knowledgeNeighborhood,
   normalizeKnowledgeGraph,
   validateKnowledgeFile,
 } from '../src/utils/private-knowledge.js';
+
+test('escaped worksheet citation pipes remain inside one answer table cell', () => {
+  const input = [
+    '| 物料 | 原文依据 |',
+    '| --- | --- |',
+    '| DRV-07 | BOM：\x60A5=L100 \\| F5=当前生效\x60 [S1] |',
+  ].join('\n');
+  assert.deepEqual(answerBlocks(input), [{
+    kind: 'table', headers: ['物料', '原文依据'],
+    rows: [['DRV-07', 'BOM：\x60A5=L100 | F5=当前生效\x60 [S1]']],
+  }]);
+});
 
 test('generation state supports uncapped accounting while preserving consent and model availability',()=>{
   const ready={model_consent:true,modelConfigured:true};
@@ -81,6 +95,26 @@ test('paths handle cycles, shorter alternatives and the declared hop bound', () 
   assert.equal(findKnowledgePath(graph, 'a', 'd').evidenceComplete, false);
 });
 
+test('paths prefer the shortest fully sourced route before falling back to a partial route', () => {
+  const source = { documentId: 'work-instruction', version: 2, hash: 'active' };
+  const nodeSource = { documentId: 'catalog', version: 1, hash: 'active' };
+  const nodes = ['product', 'board', 'quality'].map((id) => ({ id, sources: [nodeSource] }));
+  const edges = [
+    { id: 'shortcut', source: 'product', target: 'quality', sources: [] },
+    { id: 'installed', source: 'product', target: 'board', sources: [source] },
+    { id: 'inspected', source: 'board', target: 'quality', sources: [source] },
+  ];
+  const full = findKnowledgePath({ nodes, edges }, 'product', 'quality');
+  assert.deepEqual(full.edges.map((edge) => edge.id), ['installed', 'inspected']);
+  assert.deepEqual(full.sources, [source]);
+  assert.equal(full.evidenceComplete, true);
+
+  const bounded = findKnowledgePath({ nodes, edges }, 'product', 'quality', 1);
+  assert.deepEqual(bounded.edges.map((edge) => edge.id), ['shortcut']);
+  assert.deepEqual(bounded.sources, []);
+  assert.equal(bounded.evidenceComplete, false);
+});
+
 test('paths reject missing or identical endpoints rather than inventing a connection', () => {
   const graph = { nodes: [{ id: 'a' }], edges: [{ source: 'a', target: 'not-owned' }] };
   assert.equal(findKnowledgePath(graph, '', 'a').state, 'idle');
@@ -129,6 +163,30 @@ test('graph source links require an owned active document with matching version 
   assert.equal(graphSources({ file_path: id + ':v1:' + hash + ':标准.md' }, owned).length, 0);
   assert.equal(graphSources({ file_path: id + ':v2:' + hash + ':标准.md' }, []).length, 0);
   assert.equal(graphSources({ file_path: id + ':v2:' + 'c'.repeat(64) + ':标准.md' }, owned).length, 0);
+  assert.equal(graphSources({ file_path: 'unrelated-' + id + ':v2:' + hash + ':标准.md' }, owned).length, 0);
+});
+
+test('graph paths distinguish exact original locations from file-only legacy links', () => {
+  const id = 'a'.repeat(32);
+  const hash = 'b'.repeat(64);
+  const documents = [{ id, name: '规范.md', version: 1, hash }];
+  const file = { file_path: `${id}:v1:${hash}:规范.md` };
+  const located = { documentId: id, version: 1, hash, locator: '行 201', text: 'DRV-07 对应 QC-DIM-01。' };
+  const graph = normalizeKnowledgeGraph({
+    nodes: [{id: 'driver'}, {id: 'standard'}, {id: 'legacy'}],
+    edges: [
+      {id: 'one', source: 'driver', target: 'standard', properties: file, sources: [located]},
+      {id: 'two', source: 'driver', target: 'legacy', properties: file,
+       sources: [{ ...located, hash: 'c'.repeat(64) }, { ...located, locator: '' }, null]},
+    ],
+  }, documents);
+  const exact = findKnowledgePath(graph, 'driver', 'standard');
+  assert.equal(exact.edges[0].sources[0].locator, '行 201');
+  assert.equal(exact.evidenceComplete, true);
+  const fallback = findKnowledgePath(graph, 'driver', 'legacy');
+  assert.equal(fallback.edges[0].fileSources[0].name, '规范.md');
+  assert.equal(fallback.edges[0].sources.length, 0);
+  assert.equal(fallback.evidenceComplete, false);
 });
 
 test('graph data removes broken edges and formats SDK descriptions without changing source properties', () => {
@@ -157,6 +215,32 @@ test('graph limit is explicit rather than claiming a partial diagram is complete
   });
   assert.equal(value.nodes.length, 160);
   assert.equal(value.truncated, true);
+});
+
+test('impact view keeps direct relationships in both directions and counts verified documents once', () => {
+  const graph = {
+    nodes: [
+      { id: 'change', label: 'ECO-L100-02', type: '变更' },
+      { id: 'process', label: 'PROC-DIM', type: '工序' },
+      { id: 'standard', label: 'QC-DIM-01', type: '标准' },
+      { id: 'outside', label: 'L200', type: '产品' },
+      { id: 'unrelated', label: 'L300', type: '产品' },
+    ],
+    edges: [
+      { id: 'process-change', source: 'process', target: 'change', sources: [{ documentId: 'eco' }] },
+      { id: 'change-standard', source: 'change', target: 'standard', sources: [{ documentId: 'eco' }, { documentId: 'qc' }] },
+      { id: 'change-exclusion', source: 'change', target: 'outside', label: '不涉及', sources: [{ documentId: 'eco' }] },
+      { id: 'unrelated-standard', source: 'unrelated', target: 'standard', sources: [{ documentId: 'outside' }] },
+    ],
+  };
+  const impact = knowledgeNeighborhood(graph, 'change');
+  assert.equal(impact.center.label, 'ECO-L100-02');
+  assert.deepEqual(new Set(impact.nodes.map(({ id }) => id)), new Set(['change', 'process', 'standard', 'outside']));
+  assert.equal(impact.edges.length, 3);
+  assert.equal(impact.sourceCount, 2);
+  assert.equal(impact.related.at(-1).excluded, true);
+  assert.equal(impact.related.at(-1).node.label, 'L200');
+  assert.deepEqual(knowledgeNeighborhood(graph, 'missing').nodes, []);
 });
 
 test('history keeps separate conversations and the source validity flag', () => {

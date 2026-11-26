@@ -1,0 +1,11 @@
+{
+  "inputs": {
+    "product": "L100",
+    "defect": "FLICKER-31",
+    "work_order": "WO-DEMO-20261123-01",
+    "material_lot": "",
+    "observed_level": "中",
+    "observation": "调至中档后持续闪烁，已记录发生时间，尚未复测。",
+    "evidence": "04-调光检验规范.md@v1:7,9,11"
+  }
+}

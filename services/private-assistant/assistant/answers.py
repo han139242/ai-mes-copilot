@@ -4,6 +4,7 @@ import json
 import re
 
 from .llm import ContentFiltered, complete
+from .chunking import located_spans
 
 
 def business_intent(question):
@@ -46,12 +47,7 @@ def graph_citations(data, documents):
         doc = by_id.get(match[1])
         if not doc or doc["version"] != int(match[2]) or doc["hash"] != match[3]:
             continue
-        content = chunk.get("content", "")
-        positions = list(re.finditer(r"【来源定位：([^】]+)】", content))
-        for index, position in enumerate(positions):
-            locator = position[1]
-            end = positions[index+1].start() if index+1 < len(positions) else len(content)
-            text = content[position.end():end].strip()
+        for locator, text in located_spans(chunk.get("content", "")):
             # Each span in a packed chunk must match its own exact active source.
             if not any(piece["locator"] == locator and text and
                        re.sub(r"\s+", "", text) in re.sub(r"\s+", "", piece["text"])

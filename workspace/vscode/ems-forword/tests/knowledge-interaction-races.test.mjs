@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as vue from 'vue';
 import * as knowledge from '../src/utils/private-knowledge.js';
+import * as graphLayout from '../src/utils/knowledge-graph-layout.js';
+import { buildManufacturingView } from '../src/utils/manufacturing-graph.js';
 import { sliceUtf16 } from '../src/utils/text.js';
 import { createClientId } from '../src/utils/client-id.js';
 import { queueBusinessDraft, takeBusinessDraft } from '../src/utils/business-handoff.js';
@@ -49,11 +51,14 @@ function knowledgeHarness(graphResponses = [], responses = {}) {
       'injectedToken',
       'queueBusinessDraft',
       'createClientId',
+      'buildManufacturingView',
+      'graphExpansion',
       `
     const {computed,nextTick,reactive,ref,watch}=vue;
     const {historySessions,knowledgeModes,knowledgeGenerationState,knowledgePreferencesSnapshot,
-      knowledgePreferencesChanged,knowledgeState,locateCitationExcerpt,savePrivateDownload,validateKnowledgeFile}=knowledge;
-    const onMounted=()=>{},onBeforeUnmount=fn=>cleanup.push(fn);
+      knowledgePreferencesChanged,knowledgeState,locateCitationExcerpt,normalizeKnowledgeGraph,savePrivateDownload,validateKnowledgeFile}=knowledge;
+    const onMounted=()=>{},onBeforeUnmount=fn=>cleanup.push(fn),defineExpose=()=>{};
+    const defineProps=()=>({workbenchPanel:true}),defineEmits=()=>()=>{};
     const routeRequests=[];
     const useRouter=()=>({
       push(value){
@@ -78,9 +83,10 @@ function knowledgeHarness(graphResponses = [], responses = {}) {
     const uploadPrivateFile=()=>{throw new Error('Unexpected upload')};
     const window={addEventListener(){},removeEventListener(){},location:{reload(){}}};
     ${script}
-    return {${declaredFunctions(script).join(',')},sourcePanel,sourceError,sourceLoading,service,graph,graphLoading,graphError,thread,messages,routeRequests,question,mode,session,sending,replacedQuestion,previousConversation,canReturnPrevious,historyClearing,histories,documents,sourceScope,scopeCurrent};
+    return {${declaredFunctions(script).join(',')},tab,filter,visibleDocs,sourcePanel,sourceError,sourceLoading,service,graph,graphLoading,graphError,thread,messages,routeRequests,question,mode,session,sending,replacedQuestion,previousConversation,canReturnPrevious,historyClearing,histories,documents,sourceScope,scopeCurrent,savedShowcase};
   `,
-    )(vue, knowledge, pending, [...graphResponses], graphRequests, cleanup, sliceUtf16, responses, token, queueBusinessDraft, createClientId),
+    )(vue, knowledge, pending, [...graphResponses], graphRequests, cleanup, sliceUtf16,
+      responses, token, queueBusinessDraft, createClientId, buildManufacturingView, graphLayout.graphExpansion),
   );
   return {
     c,
@@ -129,6 +135,62 @@ test('empty knowledge conversations reset to the top while populated threads kee
     h.c.newConversation();
     await settle();
     assert.equal(positions.at(-1), 0);
+  } finally {
+    h.dispose();
+  }
+});
+
+test('new answers with a relationship button align their heading in the conversation viewport', async () => {
+  const h = knowledgeHarness();
+  const recorded = [];
+  try {
+    const answer = { getBoundingClientRect: () => ({ top: 540 }) };
+    const entry = { closest: () => answer };
+    h.c.thread.value = {
+      scrollTop: 100,
+      scrollHeight: 2000,
+      getBoundingClientRect: () => ({ top: 200 }),
+      querySelector: () => entry,
+      scrollTo: ({ top }) => recorded.push(top),
+    };
+    await h.c.scrollThread();
+    assert.deepEqual(recorded, [428]);
+  } finally {
+    h.dispose();
+  }
+});
+
+test('the example uses only an authorized saved fusion answer with current cited relationships', async () => {
+  const saved = {
+    id: 21,
+    session_id: 'showcase-live-cross-final',
+    question: '装配和检验如何关联？',
+    valid: true,
+    response: {
+      answer: '以作业指引为准。',
+      generated: true,
+      mode: 'fusion',
+      citations: [{ id: 'S1', chunkId: 'retained-chunk' }],
+      graphEvidence: { relationships: [{ source_id: 'retained-chunk' }] },
+    },
+  };
+  let authorizedRows = [];
+  const h = knowledgeHarness([], { history: async () => authorizedRows });
+  try {
+    await h.c.loadHistory(true);
+    assert.equal(h.c.savedShowcase.value, undefined);
+    authorizedRows = [{ ...saved, valid: false }];
+    await h.c.loadHistory(true);
+    assert.equal(h.c.savedShowcase.value, undefined);
+    authorizedRows = [{ ...saved, response: { ...saved.response, citations: [] } }];
+    await h.c.loadHistory(true);
+    assert.equal(h.c.savedShowcase.value, undefined);
+    authorizedRows = [saved];
+    await h.c.loadHistory(true);
+    h.c.openShowcase();
+    await settle();
+    assert.equal(h.c.session.value, saved.session_id);
+    assert.equal(h.c.relationshipCount(h.c.messages.value.at(-1)), 1);
   } finally {
     h.dispose();
   }
@@ -213,19 +275,21 @@ function graphHarness() {
     new Function(
       'vue',
       'knowledge',
+      'graphLayout',
       'injectedProps',
       'injectedEmit',
       'cleanup',
       `
     const {computed,nextTick,ref,watch}=vue;
-    const {findKnowledgePath,normalizeKnowledgeGraph}=knowledge;
+    const {findKnowledgePath,knowledgeNeighborhood,normalizeKnowledgeGraph}=knowledge;
+    const {browseKnowledgeGraph,layoutKnowledgeGraph,routeKnowledgeGraphEdges}=graphLayout;
     const onMounted=()=>{},onBeforeUnmount=fn=>cleanup.push(fn),use=()=>{};
     const GraphChart={},TooltipComponent={},CanvasRenderer={},activeTheme=ref('default');
-    const defineProps=()=>injectedProps,defineEmits=()=>injectedEmit;
+    const defineProps=()=>injectedProps,defineExpose=()=>{},defineEmits=()=>injectedEmit;
     ${script}
-    return {${declaredFunctions(script).join(',')},emit,search,visible,graph};
+    return {${declaredFunctions(script).join(',')},emit,search,visible,graph,view,pathFrom,pathTo,selected};
   `,
-    )(vue, knowledge, props, emit, cleanup),
+    )(vue, knowledge, graphLayout, props, emit, cleanup),
   );
   return {
     c,
@@ -268,6 +332,23 @@ test('restore graph view clears the server-side search range as well as local fi
     );
     assert.equal(h.c.search.value, '');
     assert.equal(h.c.visible.value.nodes.length, 4, 'nodes outside the searched two-hop range return');
+  } finally {
+    h.dispose();
+  }
+});
+
+test('changing a path endpoint reveals the new path and closes earlier details', async () => {
+  const h = graphHarness();
+  try {
+    h.c.view.value = 'path';
+    h.c.pathFrom.value = 'a';
+    h.c.pathTo.value = 'c';
+    await settle();
+    h.c.pick(h.c.graph.value.nodes.find((node) => node.id === 'b'), 'node');
+    assert.equal(h.c.selected.value.id, 'b');
+    h.c.pathTo.value = 'd';
+    await settle();
+    assert.equal(h.c.selected.value, null);
   } finally {
     h.dispose();
   }
@@ -343,6 +424,29 @@ test('duplicate graph reads share one active request', async () => {
     assert.equal(h.graphRequests.length, 1);
     assert.equal(h.c.graph.value.nodes.length, 2);
     assert.equal(h.c.graphLoading.value, false);
+  } finally {
+    h.dispose();
+  }
+});
+
+test('reading direct neighbors returns the subset without replacing the base graph', async () => {
+  const original = { ...graphFixture(['a', 'b', 'c']), ready: true, revision: 1, generation: 2 };
+  const neighbors = { ...graphFixture(['b', 'd']), ready: true, revision: 1, generation: 2 };
+  const unavailable = deferred();
+  const h = knowledgeHarness([{ promise: Promise.resolve(original) }, { promise: Promise.resolve(neighbors) }, unavailable]);
+  try {
+    h.c.service.value = { revision: 1, generation: 2 };
+    await h.c.loadGraph();
+    assert.deepEqual(await h.c.loadGraph('b', { expand: true }), neighbors);
+    assert.equal(h.c.graph.value.nodes.length, 3);
+    assert.equal(h.c.graphLoading.value, false);
+
+    const pending = h.c.loadGraph('d', { expand: true });
+    await settle();
+    unavailable.resolve({ ...neighbors, generation: 3 });
+    assert.equal(await pending, undefined);
+    assert.equal(h.c.graph.value.nodes.length, 3);
+    assert.equal(h.c.graphError.value, '');
   } finally {
     h.dispose();
   }
@@ -669,6 +773,304 @@ test('a history read started before a successful clear cannot resurrect removed 
     pending.resolve([{ id: 'old-history', question: '旧问题' }]);
     await reading;
     assert.deepEqual(h.c.histories.value, []);
+  } finally {
+    h.dispose();
+  }
+});
+
+test('published knowledge stays findable by its name and previews the exact version used for answers', async () => {
+  const requests = [];
+  const h = knowledgeHarness([], {
+    'documents.preview': async (payload) => {
+      requests.push(payload);
+      return { id: 'doc', name: '生效工艺.md', version: 1, hash: 'published', publication: 'active', pieces: [] };
+    },
+  });
+  try {
+    const pending = { id: 'doc', name: '修订草稿.md', version: 2, vector_version: 1, active_name: '生效工艺.md', active_hash: 'published' };
+    h.c.documents.value = [pending];
+    h.c.filter.value = '生效工艺';
+    assert.deepEqual(h.c.visibleDocs.value.map((doc) => doc.id), ['doc']);
+    await h.c.openPublishedSource(pending);
+    assert.equal(requests[0].version, 1);
+    assert.equal(h.c.sourcePanel.value.name, '生效工艺.md');
+    assert.equal(h.c.sourcePanel.value.publication, 'active');
+  } finally {
+    h.dispose();
+  }
+});
+
+test('a visible preview keeps pending, published and historical states in sync with indexing', async () => {
+  const h = knowledgeHarness([], {
+    'documents.preview': async () => ({ id: 'doc', version: 2, hash: 'next', active: false, publication: 'pending', pieces: [] }),
+  });
+  try {
+    const setListing = async (revision, answerRevision, version, vectorVersion) => {
+      h.c.documents.value = [{ id: 'doc', version, vector_version: vectorVersion, active_hash: vectorVersion ? 'hash' : null }];
+      h.c.service.value = { revision, answer_revision: answerRevision };
+      await settle();
+    };
+    await setListing(1, 1, 2, 1);
+    await h.c.openSource({ id: 'doc', version: 2 });
+    await setListing(2, 1, 2, 1);
+    assert.equal(h.c.sourcePanel.value.publication, 'pending');
+    await setListing(2, 2, 2, 2);
+    assert.equal(h.c.sourcePanel.value.publication, 'active');
+    assert.equal(h.c.sourcePanel.value.active, true);
+    await setListing(3, 3, 3, 3);
+    assert.equal(h.c.sourcePanel.value.publication, 'historical');
+  } finally {
+    h.dispose();
+  }
+});
+
+test('a slow preview cannot roll a newly published version back to pending', async () => {
+  const h = knowledgeHarness();
+  try {
+    h.c.documents.value = [{ id: 'doc', version: 2, vector_version: 1, active_hash: 'first' }];
+    h.c.service.value = { revision: 2, answer_revision: 1 };
+    await settle();
+    const opening = h.c.openSource({ id: 'doc', version: 2 });
+    h.c.documents.value = [{ id: 'doc', version: 2, vector_version: 2, active_hash: 'second' }];
+    h.c.service.value = { revision: 2, answer_revision: 2 };
+    await settle();
+    assert.equal(h.c.sourcePanel.value.publication, 'active');
+    h.pending.resolve({ id: 'doc', version: 2, active: false, publication: 'pending',
+      pieces: [{ locator: 'L2', text: '正在查阅的正文' }] });
+    await opening;
+    assert.equal(h.c.sourcePanel.value.publication, 'active');
+    assert.equal(h.c.sourcePanel.value.pieces[0].text, '正在查阅的正文');
+  } finally {
+    h.dispose();
+  }
+});
+
+test('nearby original text stays anchored to the same version and citation locator', async () => {
+  const requests = [];
+  const source = { documentId: 'doc', version: 2, name: '规范.md', hash: 'saved', locator: '行 201' };
+  const h = knowledgeHarness([], {
+    'documents.preview': async (payload) => {
+      requests.push(payload);
+      return { id: 'doc', version: 2, hash: 'saved', active: true, pieces: [{ locator: '行 201', text: '引用原文' }] };
+    },
+  });
+  try {
+    await h.c.openSource(source);
+    await h.c.loadSource(source, true);
+    assert.deepEqual(requests, [
+      { documentId: 'doc', version: 2, locator: '行 201' },
+      { documentId: 'doc', version: 2, aroundLocator: '行 201' },
+    ]);
+    assert.equal(h.c.sourcePanel.value.context, true);
+    assert.equal(h.c.sourcePanel.value.pieces[0].text, '引用原文');
+  } finally {
+    h.dispose();
+  }
+});
+
+test('a rebuilt graph at the same document revision replaces an outstanding previous generation', async () => {
+  const old = deferred(), next = deferred();
+  const h = knowledgeHarness([old, next]);
+  try {
+    h.c.service.value = { revision: 4, answer_revision: 4, generation: 'old', graphReady: true };
+    h.c.tab.value = 'graph';
+    await settle();
+    assert.equal(h.graphRequests.length, 1);
+    h.c.service.value = { ...h.c.service.value, generation: 'new' };
+    await settle();
+    old.resolve({ ready: true, revision: 4, generation: 'old', nodes: [{ id: 'old' }], edges: [] });
+    await settle();
+    assert.deepEqual(h.c.graph.value.nodes, []);
+    assert.equal(h.graphRequests.length, 2);
+    next.resolve({ ready: true, revision: 4, generation: 'new', nodes: [{ id: 'new' }], edges: [] });
+    await h.c.loadGraph();
+    assert.deepEqual(h.c.graph.value.nodes.map((node) => node.id), ['new']);
+  } finally {
+    h.dispose();
+  }
+});
+
+test('leaving the graph closes its original-source panel and ignores an earlier preview response', async () => {
+  const graph = deferred();
+  const h = knowledgeHarness([graph]);
+  try {
+    h.c.tab.value = 'graph';
+    await settle();
+    const read = h.c.openSource({ id: 'evidence', version: 1 });
+    assert.equal(h.c.tab.value, 'graph');
+    h.c.tab.value = 'settings';
+    await settle();
+    assert.equal(h.c.sourcePanel.value, null);
+    h.pending.resolve({ id: 'evidence', version: 1, pieces: [] });
+    graph.resolve({ ready: false, nodes: [], edges: [] });
+    await read;
+    assert.equal(h.c.sourcePanel.value, null);
+  } finally {
+    h.dispose();
+  }
+});
+
+test('unscoped followups and retries only send the last visible history anchor', async () => {
+  const requests = [];
+  const waiting = deferred();
+  const h = knowledgeHarness([], {
+    'documents.list': async () => ({ revision: 1 }),
+    status: async () => ({ budget: { limit: 0 } }),
+    history: async () => [],
+    question: async (payload) => {
+      requests.push(payload);
+      if (requests.length === 2) throw new Error('synthetic failure');
+      if (requests.length === 4) return waiting.promise;
+      return { answer: '台灯资料', historyId: 'history-' + requests.length };
+    },
+  });
+  try {
+    h.c.service.value = { revision: 1 };
+    await h.c.sendQuestion('询问 L100');
+    await h.c.sendQuestion('它的检验码是什么');
+    const failed = h.c.messages.value.at(-1);
+    await h.c.sendQuestion(failed.retry, failed.retryContext);
+    const interrupted = h.c.sendQuestion('询问 L200');
+    h.c.stopWaiting();
+    waiting.resolve({ answer: '不可见的答复', historyId: 'hidden' });
+    await interrupted;
+    await h.c.sendQuestion('它的检验码是什么');
+    assert.deepEqual(requests.map((request) => request.previousHistoryId), [
+      null, 'history-1', 'history-1', 'history-3', null,
+    ]);
+  } finally {
+    h.dispose();
+  }
+});
+
+test('workbench knowledge sends only scoped questions and same-session answer IDs', async () => {
+  const requests = [];
+  const guide = { id: 'guide', name: '装配规程', active_hash: 'guide-active', vector_version: 2 };
+  const system = { id: 'sys-manual', name: '系统资料', active_hash: 'sys-active', vector_version: 1 };
+  const listing = {
+    documents: [guide], systemDocuments: [system], revision: 4, answer_revision: 7,
+    graphReady: true, sourceScopeAvailable: true,
+  };
+  const h = knowledgeHarness([], {
+    'documents.list': async () => listing,
+    status: async () => ({}),
+    question: async (payload) => {
+      requests.push(payload);
+      const source = payload.sourceScope;
+      return {
+        answer: '按规范操作。',
+        historyId: requests.length,
+        sourceRevision: 4,
+        revision: 7,
+        library: payload.library,
+        ...(source ? {
+          sourceScope: { documentId: source.documentId, version: source.version },
+          citations: [{ documentId: source.documentId, version: source.version }],
+        } : {}),
+      };
+    },
+  });
+  try {
+    await h.c.refresh();
+    h.c.messages.value = [{ role: 'user', text: '单独工作区里的历史消息' }];
+    const ask = (sessionId, options = {}) => h.c.askFromWorkbench({
+      text: '按 L100 的作业要求怎么做？', sessionId, retrievalMode: 'fusion', ...options,
+    });
+    const first = await ask('wb_21');
+    assert.equal(first.ok, true);
+    assert.equal(first.message.role, 'assistant');
+    assert.equal(first.message.historyId, 1);
+    assert.equal((await ask('wb_22')).ok, true);
+    assert.equal((await ask('wb_21')).ok, true);
+    assert.equal((await ask('wb_21', { documentId: guide.id, documentVersion: 2 })).ok, true);
+    assert.equal((await ask('wb_21', { documentId: guide.id, documentVersion: 2 })).ok, true);
+    assert.equal((await ask('wb_21', { library: 'system', documentId: system.id, documentVersion: 1 })).ok, true);
+    assert.deepEqual(requests.map(({ mode, sessionId, library, previousHistoryId, sourceScope }) => ({
+      mode, sessionId, library, anchor: sourceScope?.previousHistoryId ?? previousHistoryId ?? null,
+      source: sourceScope?.documentId, version: sourceScope?.version,
+    })), [
+      { mode: 'fusion', sessionId: 'wb_21', library: undefined, anchor: null, source: undefined, version: undefined },
+      { mode: 'fusion', sessionId: 'wb_22', library: undefined, anchor: null, source: undefined, version: undefined },
+      { mode: 'fusion', sessionId: 'wb_21', library: undefined, anchor: 1, source: undefined, version: undefined },
+      { mode: 'rag', sessionId: 'wb_21', library: undefined, anchor: null, source: guide.id, version: 2 },
+      { mode: 'rag', sessionId: 'wb_21', library: undefined, anchor: 4, source: guide.id, version: 2 },
+      { mode: 'rag', sessionId: 'wb_21', library: 'system', anchor: null, source: system.id, version: 1 },
+    ]);
+    assert.doesNotMatch(JSON.stringify(requests), /单独工作区里的历史消息/);
+    assert.equal((await ask('wb_21', { documentId: guide.id, documentVersion: 1 })).error.code, 'scope-unavailable');
+    assert.equal((await ask('wb_21', { library: 'system', documentId: guide.id })).error.code, 'scope-unavailable');
+    assert.equal(requests.length, 6);
+  } finally {
+    h.dispose();
+  }
+});
+
+test('cancelled and signed-out workbench results cannot anchor a newer request', async () => {
+  const waiting = deferred();
+  const ownerResult = deferred();
+  const requests = [];
+  const h = knowledgeHarness([], {
+    'documents.list': async () => ({ revision: 4, answer_revision: 7 }),
+    status: async () => ({}),
+    question: async (payload) => {
+      requests.push(payload);
+      if (requests.length === 1) return waiting.promise;
+      if (requests.length === 4) return ownerResult.promise;
+      return { answer: '检验记录', historyId: requests.length, sourceRevision: 4, revision: 7 };
+    },
+  });
+  try {
+    await h.c.refresh();
+    const ask = () => h.c.askFromWorkbench({ text: '检验记录如何准备？', sessionId: 'wb_21' });
+    const stopped = ask();
+    assert.equal((await ask()).error.code, 'busy');
+    h.c.cancelWorkbenchQuestion();
+    const latest = await ask();
+    waiting.resolve({ answer: '不可见的已取消答复', historyId: 1, sourceRevision: 4, revision: 7 });
+    assert.equal((await stopped).cancelled, true);
+    assert.equal(latest.message.historyId, 2);
+    await ask();
+    const owner = ask();
+    h.token.value = 'different-synthetic-owner';
+    ownerResult.resolve({ answer: '旧用户答复', historyId: 4, sourceRevision: 4, revision: 7 });
+    assert.equal((await owner).cancelled, true);
+    assert.equal(h.c.getWorkbenchStatus().ready, false);
+    assert.deepEqual(requests.map(({ previousHistoryId }) => previousHistoryId), [null, null, 2, 3]);
+  } finally {
+    h.dispose();
+  }
+});
+
+test('workbench histories isolate the exact session and stale relationships stay closed', async () => {
+  const requests = [];
+  const created = '2026-11-20T08:30:00.000Z';
+  const cited = { answer: '检测要求 [C1]', citations: [{ id: 'C1' }],
+    revision: 7, sourceRevision: 4, graphEvidence: { relationships: [{ citationIds: ['C1'] }] } };
+  const h = knowledgeHarness([], {
+    history: async (payload) => {
+      requests.push(payload);
+      return [
+        { id: 30, session_id: 'wb_21', question: '另一个会话的问题', response: cited, valid: true },
+        { id: 31, session_id: 'wb_2', question: '本会话较新的问题', response: cited, valid: false },
+        { id: 17, session_id: 'wb_2', question: '本会话较早的问题', response: cited, valid: true, created },
+      ];
+    },
+  });
+  try {
+    h.c.service.value = { revision: 4, answer_revision: 7 };
+    const messages = await h.c.getWorkbenchHistory('wb_2');
+    assert.deepEqual(requests, [{ sessionId: 'wb_2' }]);
+    assert.deepEqual(messages.map(({ historyId, question }) => ({ historyId, question })), [
+      { historyId: 17, question: '本会话较早的问题' }, { historyId: 31, question: '本会话较新的问题' },
+    ]);
+    assert.equal(messages[0].createdAt, created);
+    assert.equal(messages[0].library, 'private');
+    assert.equal(h.c.hasWorkbenchRelationships(messages[0]), true);
+    assert.equal(h.c.hasWorkbenchRelationships(messages[1]), false);
+    assert.equal(await h.c.openWorkbenchView({ view: 'relationships', message: messages[1] }), false);
+    assert.equal(await h.c.openWorkbenchView({ view: 'answer', message: messages[1] }), true);
+    h.c.service.value = { revision: 5, answer_revision: 7 };
+    assert.equal(h.c.hasWorkbenchRelationships(messages[0]), false);
   } finally {
     h.dispose();
   }

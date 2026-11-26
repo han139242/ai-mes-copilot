@@ -147,6 +147,7 @@ public class AiServiceImpl implements AiService {
     private com.neuedu.ems.service.ai.AiKnowledgeService aiKnowledgeService;
     private com.neuedu.ems.service.ai.AiConversationService aiConversationService;
     private com.neuedu.ems.service.ai.AiReadOnlyQueryService aiReadOnlyQueryService;
+    private AiResearchService researchService;
 
     public AiServiceImpl(AiProperties properties, OkHttpClient okHttpClient, ObjectMapper objectMapper,
                          DashboardService dashboardService, MfgProductionOrderMapper productionOrderMapper,
@@ -216,6 +217,11 @@ public class AiServiceImpl implements AiService {
         this.aiReadOnlyQueryService = aiReadOnlyQueryService;
     }
 
+    @Autowired
+    public void setResearchService(AiResearchService researchService) {
+        this.researchService = researchService;
+    }
+
     private String aiState(boolean configured) {
         if (!properties.isEnabled()) {
             return "DISABLED";
@@ -266,12 +272,13 @@ public class AiServiceImpl implements AiService {
     @Override
     public Map<String, Object> agentChat(AiChatRequest request, com.neuedu.ems.common.AuthorizationContext authorization,
                                          Long userId) {
-        Map<String, Object> data = doAgentChat(request, authorization);
+        Map<String, Object> data = doAgentChat(request, authorization, userId);
         persistConversation(request, data, userId);
         return data;
     }
 
-    private Map<String, Object> doAgentChat(AiChatRequest request, com.neuedu.ems.common.AuthorizationContext authorization) {
+    private Map<String, Object> doAgentChat(AiChatRequest request, com.neuedu.ems.common.AuthorizationContext authorization,
+                                            Long userId) {
         com.neuedu.ems.service.ai.AiQueryAccessPolicy.requireIntent(authorization, "general");
         long startedAt = System.currentTimeMillis();
         if (request == null) {
@@ -285,6 +292,18 @@ public class AiServiceImpl implements AiService {
         if (question.trim().length() > 500) {
             throw new AiServiceException("问题长度不能超过500字");
         }
+        Map<String, Object> context = request.getContext() == null ? Map.of() : request.getContext();
+        if (researchService != null) {
+            Map<String, Object> research = researchService.answerIfNeeded(question, history, context, authorization, userId, startedAt,
+                    businessQuestion -> answerBusinessQuestion(businessQuestion, history, request, context, authorization, startedAt));
+            if (research != null) return research;
+        }
+        return answerBusinessQuestion(question, history, request, context, authorization, startedAt);
+    }
+
+    private Map<String, Object> answerBusinessQuestion(String question, List<AiChatMessage> history, AiChatRequest request,
+                                                       Map<String, Object> context,
+                                                       com.neuedu.ems.common.AuthorizationContext authorization, long startedAt) {
         List<String> spokenHistory = new ArrayList<>();
         for (AiChatMessage message : history) {
             if (message != null && StringUtils.hasText(message.getContent())) {
@@ -298,7 +317,6 @@ public class AiServiceImpl implements AiService {
         question = expansion.question();
         String module = normalizeModule(request.getModule());
         DateRange dateRange = resolveOptionalDateRange(request.getContext());
-        Map<String, Object> context = request.getContext() == null ? Map.of() : request.getContext();
         if (needsWorkOrderClarification(question, history, context)) {
             return buildClarifyAnswer(new com.neuedu.ems.service.ai.AiPlan("clarify", "", Map.of(), "你要查哪张工单？当前对话还没有确定工单，请提供工单号，或先查询某张订单的工单清单。", "", List.of("查看可以下达的工单"), "缺少可核实的工单目标"), startedAt);
         }

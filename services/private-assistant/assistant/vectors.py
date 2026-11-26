@@ -9,6 +9,9 @@ from .ontology import has_query_evidence, identifier_pattern, missing_identifier
 
 _MODEL_LOCK = Lock()
 _MODELS = {}
+_DENSE_POOL_SIZE = 40
+_DENSE_MIN_SCORE = 0.42
+_DOCUMENT_EXCERPT_LIMIT = 3
 
 _CANDIDATES = """SELECT c.id AS "chunkId",d.id AS "documentId",d.active_name AS name,
         d.vector_version AS version,d.active_hash AS hash,c.locator,c.content AS text,
@@ -129,8 +132,26 @@ class VectorIndex:
             parameters += (source_scope["documentId"], source_scope["version"], source_scope["hash"])
         ranked_sql = " ORDER BY c.embedding <=> %s::vector,c.id"
         with self.dbs.connect(uid) as db:
-            candidates = db.execute(candidates_sql + ranked_sql + " LIMIT 40", (*parameters, vector)).fetchall()
+            candidates = db.execute(candidates_sql + ranked_sql + " LIMIT %s",
+                                    (*parameters, vector, _DENSE_POOL_SIZE)).fetchall()
             selected = self.select_dense(candidates, question, limit)
+            if (source_scope is None and len(selected) < limit and len(candidates) == _DENSE_POOL_SIZE
+                    and float(candidates[-1]["score"]) >= _DENSE_MIN_SCORE):
+                # A long document can fill the initial pool, then leave empty slots when
+                # its excerpts are capped. Refill from a per-document pool before reranking.
+                additional = db.execute(f"""WITH candidates AS ({candidates_sql}),
+                    per_document AS (
+                        SELECT "chunkId", row_number() OVER (
+                            PARTITION BY "documentId" ORDER BY score DESC, "chunkId"
+                        ) AS document_rank
+                        FROM candidates WHERE score >= %s
+                    )
+                    SELECT candidates.* FROM candidates JOIN per_document USING ("chunkId")
+                    WHERE document_rank <= %s
+                    ORDER BY score DESC, "chunkId" LIMIT %s""",
+                    (*parameters, _DENSE_MIN_SCORE, _DOCUMENT_EXCERPT_LIMIT, _DENSE_POOL_SIZE)).fetchall()
+                unique = {row["chunkId"]: row for row in candidates + additional}
+                selected = self.select_dense(unique.values(), question, limit)
             missing = missing_identifiers(question, selected)
             if missing:
                 def find_exact(token):
@@ -143,9 +164,9 @@ class VectorIndex:
     @staticmethod
     def select_dense(candidates, question, limit):
         selected, per_document = [], {}
-        eligible = [row for row in candidates if float(row["score"]) >= 0.42]
+        eligible = [row for row in candidates if float(row["score"]) >= _DENSE_MIN_SCORE]
         for row in evidence_order(question, eligible):
-            if per_document.get(row["documentId"], 0) >= 3:
+            if per_document.get(row["documentId"], 0) >= _DOCUMENT_EXCERPT_LIMIT:
                 continue
             per_document[row["documentId"]] = per_document.get(row["documentId"],0)+1
             row["score"] = round(float(row["score"]),4)
@@ -178,7 +199,8 @@ class VectorIndex:
         result, seen, per_document = [], set(), {}
         for row in ranked:
             doc = row["documentId"]
-            if row["chunkId"] in seen or (row["chunkId"] not in reserved_ids and per_document.get(doc, 0) >= 3):
+            if (row["chunkId"] in seen
+                    or (row["chunkId"] not in reserved_ids and per_document.get(doc, 0) >= _DOCUMENT_EXCERPT_LIMIT)):
                 continue
             result.append(row)
             seen.add(row["chunkId"])

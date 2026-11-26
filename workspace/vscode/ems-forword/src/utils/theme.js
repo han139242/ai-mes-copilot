@@ -14,6 +14,13 @@ const DEFAULT_THEME = 'blue';
 export const themeOptions = [
   {
     key: 'blue',
+    name: '天蓝白',
+    mode: '明亮导航',
+    preview: { header: '#fcfdff', sidebar: '#edf3fb', content: '#f0f5fc' },
+    chart: { primary: '#0b59bc', data: '#4075aa' },
+  },
+  {
+    key: 'cream',
     name: '晴空米白',
     mode: '明亮导航',
     preview: { header: '#fffdf8', sidebar: '#fcfaf4', content: '#f7f5ee' },

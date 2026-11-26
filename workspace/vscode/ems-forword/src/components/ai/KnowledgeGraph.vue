@@ -5,7 +5,8 @@ import { GraphChart } from 'echarts/charts';
 import { TooltipComponent } from 'echarts/components';
 import { CanvasRenderer } from 'echarts/renderers';
 import AppIcon from '@/components/common/AppIcon.vue';
-import { findKnowledgePath, normalizeKnowledgeGraph } from '@/utils/private-knowledge';
+import { findKnowledgePath, knowledgeNeighborhood, normalizeKnowledgeGraph } from '@/utils/private-knowledge';
+import { browseKnowledgeGraph, extendGraphLayout, graphExpansion, layoutKnowledgeGraph, moveGraphNode, retainGraphPositions, routeKnowledgeGraphEdges } from '@/utils/knowledge-graph-layout';
 import { activeTheme } from '@/utils/theme';
 use([GraphChart, TooltipComponent, CanvasRenderer]);
 
@@ -14,22 +15,52 @@ const props = defineProps({
   documents: { type: Array, default: () => [] },
   loading: Boolean,
   usedRelationships: { type: Array, default: () => [] },
+  answerReview: Boolean,
+  loadNeighbors: Function,
 });
-const emit = defineEmits(['source', 'expand', 'search', 'question']);
+const emit = defineEmits(['source', 'search', 'question']);
 const view = ref('browse'),
   pathFrom = ref(''),
   pathTo = ref(''),
   pathOnly = ref(true);
+const focusId = ref('');
 const canvas = ref(),
   detailHeading = ref(),
+  pathStart = ref(),
+  textList = ref(),
   search = ref(''),
+  appliedSearch = ref(''),
+  showAll = ref(false),
   selectedType = ref(''),
   selected = ref(null);
+const expansionSteps = ref([]);
+const expansionNotice = ref('');
+const nodeOffsets = ref(new Map());
+const moveNotice = ref('');
+let expansionVersion = 0;
+let cameraAnchor = '';
+let currentBrowseLayout;
+let browseLayoutCache;
+let suppressNodeClickUntil = 0;
 let chart,
   observer,
-  layoutWidth = 0,
   resetCamera = true;
+let baseCanvasHeight = 0;
+let wheelFrame = null;
+let wheelInput = null;
+let lastNodeClick = null;
+let nodeClickTimer = null;
+const minZoom = 0.25;
+const maxZoom = 4;
+const zoomStep = 1.1;
+const keyboardPan = {
+  ArrowLeft: [36, 0],
+  ArrowRight: [-36, 0],
+  ArrowUp: [0, 36],
+  ArrowDown: [0, -36],
+};
 const zoomPercent = ref(100);
+const wheelZoomEnabled = ref(false);
 const detailedLabels = ref(true);
 const orderedCanvasHeight = ref(null);
 function syncZoom() {
@@ -37,20 +68,104 @@ function syncZoom() {
   zoomPercent.value = Math.round(zoom * 100);
   detailedLabels.value = zoom >= 0.75;
 }
-function zoomBy(factor) {
-  if (!chart || !visible.value.nodes.length) return;
+function zoomBy(factor, originX = chart?.getWidth() / 2, originY = chart?.getHeight() / 2) {
+  if (!chart || props.loading || !visible.value.nodes.length) return;
   chart.dispatchAction({
     type: 'graphRoam',
     zoom: factor,
-    originX: chart.getWidth() / 2,
-    originY: chart.getHeight() / 2,
+    originX,
+    originY,
   });
   syncZoom();
 }
+function clearWheelInput() {
+  if (wheelFrame === null) return;
+  cancelAnimationFrame(wheelFrame);
+  wheelFrame = null;
+  wheelInput = null;
+}
+function onGraphWheel(event) {
+  if ((!wheelZoomEnabled.value && !event.ctrlKey && !event.metaKey) ||
+    !chart || props.loading || !visible.value.nodes.length || !event.deltaY) {
+    return;
+  }
+  event.preventDefault();
+  const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? chart.getHeight() : 1;
+  const rect = event.currentTarget.getBoundingClientRect();
+  wheelInput = {
+    delta: (wheelInput?.delta || 0) + event.deltaY * unit,
+    x: event.clientX - rect.left,
+    y: event.clientY - rect.top,
+  };
+  if (wheelFrame !== null) return;
+  wheelFrame = requestAnimationFrame(() => {
+    const { delta, x, y } = wheelInput;
+    wheelFrame = null;
+    wheelInput = null;
+    // 滚轮和触控板会在同一帧发出多个事件，合并后限制单帧缩放幅度。
+    if (delta) zoomBy(Math.exp(Math.max(-0.044, Math.min(0.044, -delta / 2400))), x, y);
+  });
+}
+function onGraphKeydown(event) {
+  if (!chart || props.loading || !visible.value.nodes.length || event.ctrlKey || event.metaKey || event.altKey) return;
+  if (event.key === '+' || event.key === '=') zoomBy(zoomStep);
+  else if (event.key === '-' || event.key === '_') zoomBy(1 / zoomStep);
+  else if (event.key === '0' || event.key === 'Home') restoreCamera();
+  else if (Object.hasOwn(keyboardPan, event.key)) {
+    const [dx, dy] = keyboardPan[event.key];
+    chart.dispatchAction({ type: 'graphRoam', dx, dy });
+  } else return;
+  event.preventDefault();
+}
 const graph = computed(() => normalizeKnowledgeGraph(props.value, props.documents));
+const labels = computed(() => new Map([
+  ...graph.value.nodes, ...expansionSteps.value.flatMap(({ nodes }) => nodes),
+].map((node) => [node.id, node.label])));
+const answerGraph = computed(() => {
+  if (!props.answerReview) return null;
+  const edges = graph.value.edges.filter((edge) => {
+    const chunks = new Set(String(edge.properties.source_id || '').split('<SEP>').filter(Boolean));
+    return props.usedRelationships.some((relation) => matchesEndpoints(relation, edge)
+      && Array.isArray(relation.citationIds)
+      && relation.citationIds.length
+      && String(relation.source_id || '').split('<SEP>').some((id) => chunks.has(id)));
+  });
+  const ids = new Set(edges.flatMap(({ source, target }) => [source, target]));
+  return { nodes: graph.value.nodes.filter((node) => ids.has(node.id)), edges };
+});
+const reviewEdge = computed(() => answerGraph.value?.edges.find((edge) => edge.sources.length) || answerGraph.value?.edges[0]);
+const detail = computed(() => selected.value || (reviewEdge.value && { ...reviewEdge.value, kind: 'edge' }));
+const primarySource = computed(() => detail.value?.sources?.[0]);
+defineExpose({ primarySource });
+const changeCase = computed(() => graph.value.nodes.find((node) => node.label.toUpperCase() === 'ECO-L100-02'));
+const impact = computed(() => knowledgeNeighborhood(
+  graph.value,
+  focusId.value || changeCase.value?.id || graph.value.nodes[0]?.id,
+));
+const reviewingChange = computed(() => Boolean(changeCase.value) && impact.value.center?.id === changeCase.value.id);
+const excludedNames = computed(() => [...new Set(
+  impact.value.related.filter(({ excluded }) => excluded).map(({ node }) => node.label),
+)]);
+const casePending = computed(() => reviewingChange.value && impact.value.center.sources.some(
+  (source) => /ECO-L100-02[^\n。]*待评审[^\n。]*未批准/.test(source.text),
+));
+function relationStatus({ edge, node, excluded }) {
+  if (excluded) return { label: '范围外', tone: 'excluded', rank: 3 };
+  const hasMaterialEvidence = node.type === '物料' && edge.sources.length > 0;
+  if (hasMaterialEvidence && /候选替代|候选变更|待评审/.test(edge.label)) {
+    return { label: '候选', tone: 'candidate', rank: 1 };
+  }
+  if (hasMaterialEvidence && /当前生效|当前配置|生效配置/.test(edge.label)) {
+    return { label: '当前生效', tone: 'active', rank: 0 };
+  }
+  return { label: '', tone: '', rank: 2 };
+}
+const impactRelations = computed(() => impact.value.related
+  .map((relation) => ({ ...relation, status: relationStatus(relation) }))
+  .sort((left, right) => left.status.rank - right.status.rank));
+const impactStatus = computed(() => new Map(impactRelations.value.map(({ edge, status }) => [edge.id, status.tone])));
 const path = computed(() => findKnowledgePath(graph.value, pathFrom.value, pathTo.value));
 const pathEdges = computed(() => new Set(view.value === 'path' ? path.value.edges.map((edge) => edge.id) : []));
-const pathNodes = computed(() => new Set(view.value === 'path' ? path.value.nodes.map((node) => node.id) : []));
 function questionFromPath() {
   if (path.value.state !== 'found' || !path.value.evidenceComplete) return;
   emit(
@@ -58,56 +173,252 @@ function questionFromPath() {
     '请根据资料，逐步核对' + path.value.nodes.map((node) => node.label).join('、') + '之间的关联，每一步给出原文依据。',
   );
 }
+function showImpact(node = changeCase.value) {
+  focusId.value = node?.id || '';
+  selected.value = null;
+  view.value = 'impact';
+}
+function questionFromImpact() {
+  if (!impact.value.sourceCount) return;
+  const { center, related } = impact.value;
+  const names = [...new Set(related.filter(({ edge }) => edge.sources.length).map(({ node }) => node.label))].slice(0, 6);
+  emit('question', reviewingChange.value
+    ? 'ECO-L100-02 可以实施了吗？如果 L100 拟由 DRV-07 换为 DRV-08，哪些装配工序、工位和检验要求需要复核？请给出出处，并核对 L200 是否在本次变更范围。'
+    : '请核对' + center.label + '与' + names.join('、') + '的关系，说明适用范围、排除项和待确认事项，并给出原文依据。');
+}
 const types = computed(() => [...new Set(graph.value.nodes.map((node) => node.type))]);
+const browse = computed(() => browseKnowledgeGraph(graph.value, {
+  search: appliedSearch.value,
+  type: selectedType.value,
+  all: showAll.value,
+}));
+const browseTarget = computed(() => browse.value.scope === 'entity'
+  ? graph.value.nodes.find((node) => node.id === browse.value.focusIds[0])
+  : undefined);
+const lastExpansion = computed(() => expansionSteps.value.at(-1));
 const visible = computed(() => {
+  if (answerGraph.value) return answerGraph.value;
+  if (view.value === 'impact') return impact.value;
   if (view.value === 'path') {
     if (path.value.state === 'found' && pathOnly.value) return { nodes: path.value.nodes, edges: path.value.edges };
-    return graph.value;
+    return path.value.state === 'found' ? graph.value : { nodes: [], edges: [] };
   }
-  let nodes = graph.value.nodes.filter((node) => !selectedType.value || node.type === selectedType.value);
-  const needle = search.value.trim().toLocaleLowerCase();
-  if (needle) {
-    const matches = new Set(
-      nodes
-        .filter((node) => `${node.label} ${node.description}`.toLocaleLowerCase().includes(needle))
-        .map((node) => node.id),
-    );
-    const neighbors = new Set(matches);
-    for (const edge of graph.value.edges) {
-      if (matches.has(edge.source)) neighbors.add(edge.target);
-      if (matches.has(edge.target)) neighbors.add(edge.source);
-    }
-    nodes = nodes.filter((node) => neighbors.has(node.id));
-  }
-  const ids = new Set(nodes.map((node) => node.id));
-  return { nodes, edges: graph.value.edges.filter((edge) => ids.has(edge.source) && ids.has(edge.target)) };
+  if (!expansionSteps.value.length) return browse.value;
+  return {
+    nodes: [...browse.value.nodes, ...expansionSteps.value.flatMap(({ nodes }) => nodes)],
+    edges: [...browse.value.edges, ...expansionSteps.value.flatMap(({ edges }) => edges)],
+  };
 });
-const labels = computed(() => new Map(graph.value.nodes.map((node) => [node.id, node.label])));
-function pick(record, kind, event) {
+function clearExpansion() {
+  expansionVersion += 1;
+  cameraAnchor = '';
+  browseLayoutCache = null;
+  if (expansionSteps.value.length) expansionSteps.value = [];
+  expansionNotice.value = '';
+  if (nodeOffsets.value.size) nodeOffsets.value = new Map();
+  moveNotice.value = '';
+}
+function undoExpansion() {
+  const step = lastExpansion.value;
+  if (!step || props.loading) return;
+  cameraAnchor = step.anchorId;
+  expansionSteps.value = expansionSteps.value.slice(0, -1);
+  if (step.nodes.some(({ id }) => nodeOffsets.value.has(id))) {
+    const offsets = new Map(nodeOffsets.value);
+    step.nodes.forEach(({ id }) => offsets.delete(id));
+    nodeOffsets.value = offsets;
+  }
+  if (selected.value && ![...visible.value.nodes, ...visible.value.edges].some(({ id }) => id === selected.value.id)) {
+    selected.value = null;
+  }
+  expansionNotice.value = '已收起 ' + step.label + ' 的新增关联';
+  if (!lastExpansion.value) nextTick(() => canvas.value?.focus({ preventScroll: true }));
+}
+function applySearch() {
+  clearExpansion();
+  appliedSearch.value = search.value.trim();
+  if (!appliedSearch.value) {
+    resetView();
+    return;
+  }
+  selected.value = null;
+  resetCamera = true;
+  emit('search', appliedSearch.value);
+  render();
+}
+function pickOverview() {
+  resetView();
+  showAll.value = false;
+}
+function pickFullGraph() {
+  resetView();
+  showAll.value = true;
+}
+function openTextList() {
+  if (!textList.value) return;
+  textList.value.open = !textList.value.open;
+  if (textList.value.open) {
+    nextTick(() => textList.value?.querySelector('summary')?.focus());
+  }
+}
+function pick(record, kind) {
   selected.value = { ...record, kind };
-  if (event?.detail === 0) nextTick(() => detailHeading.value?.focus({ preventScroll: true }));
+  nextTick(() => detailHeading.value?.focus({ preventScroll: true }));
+}
+async function exploreNode(record) {
+  if (!record?.label || props.answerReview || props.loading || view.value !== 'browse' ||
+    !visible.value.nodes.some(({ id }) => id === record.id)) return;
+  moveNotice.value = '';
+  const version = expansionVersion;
+  let neighborhood = graph.value;
+  if (props.loadNeighbors && (neighborhood.truncated || appliedSearch.value)) {
+    expansionNotice.value = '正在查看 ' + record.label + ' 的直接关联…';
+    const response = await props.loadNeighbors(record.label);
+    if (version !== expansionVersion) return;
+    if (!response?.ready) {
+      expansionNotice.value = '暂时无法展开 ' + record.label + '，可以重试';
+      return;
+    }
+    neighborhood = normalizeKnowledgeGraph(response, props.documents);
+  }
+  const step = graphExpansion(visible.value, neighborhood, record.id, selectedType.value);
+  if (!step.edges.length) {
+    expansionNotice.value = step.limited ? '已达到画布容量，可先收起已展开的关联'
+      : record.label + (selectedType.value ? ' 在当前类型下没有可新增的直接关联' : ' 没有可新增的直接关联');
+    return;
+  }
+  cameraAnchor = record.id;
+  expansionSteps.value = [...expansionSteps.value, { ...step, anchorId: record.id, label: record.label }];
+  expansionNotice.value = `${record.label} · 新增 ${step.nodes.length} 个实体、${step.edges.length} 条关系`
+    + (step.limited || neighborhood.truncated ? '（部分关联）' : '');
+}
+function onGraphDoubleClick(event) {
+  if (performance.now() < suppressNodeClickUntil) return;
+  const first = lastNodeClick;
+  if (!first || event.timeStamp - first.timeStamp > 700 ||
+    Math.hypot(event.clientX - first.x, event.clientY - first.y) > 8) return;
+  clearNodeClick();
+  exploreNode(first.record);
+}
+function clearNodeClick() {
+  if (nodeClickTimer !== null) clearTimeout(nodeClickTimer);
+  nodeClickTimer = null;
+  lastNodeClick = null;
 }
 function closeDetails() {
   const id = selected.value?.id;
+  const key = selected.value?.kind === 'node' ? 'node' : 'edge';
   selected.value = null;
   nextTick(() => {
-    const targets = canvas.value?.closest('.knowledge-graph')?.querySelectorAll('[data-node-id]') || [];
-    const target = [...targets].find((node) => node.dataset.nodeId === id && node.getClientRects().length);
-    (target || canvas.value)?.focus({ preventScroll: true });
+    const targets = canvas.value?.closest('.knowledge-graph')?.querySelectorAll(`[data-${key}-id]`) || [];
+    const target = [...targets].find((element) => element.getAttribute(`data-${key}-id`) === id && element.getClientRects().length);
+    (target || canvas.value)?.focus();
   });
 }
-function relationUsed(edge) {
+function dismissDetails(event) {
+  if (props.answerReview && !selected.value) return;
+  event.stopPropagation();
+  closeDetails();
+}
+function matchesEndpoints(relation, edge) {
   const left = labels.value.get(edge.source),
     right = labels.value.get(edge.target);
-  return props.usedRelationships.some(
-    (relation) =>
-      (relation.src_id === left && relation.tgt_id === right) ||
-      (relation.src_id === right && relation.tgt_id === left),
-  );
+  return (relation?.src_id === left && relation?.tgt_id === right)
+    || (relation?.src_id === right && relation?.tgt_id === left);
 }
-let hasFittedGraph = false;
+function relationUsed(edge) {
+  return props.usedRelationships.some((relation) => matchesEndpoints(relation, edge));
+}
+function graphHoverText(event) {
+  const record = event.data?.record;
+  if (!record) return '';
+  const label = String(record.label || '').replace(/\s+/g, ' ').slice(0, 90);
+  if (event.dataType === 'edge') {
+    return label + '\n' + [labels.value.get(record.source), labels.value.get(record.target)].filter(Boolean).join(' · ');
+  }
+  return label + (record.type ? ' · ' + record.type : '');
+}
+function layoutBrowseGraph(width, height, scopeCenter) {
+  const scope = browse.value;
+  const steps = expansionSteps.value;
+  const cache = browseLayoutCache;
+  const sameScope = cache?.scope === scope && cache.width === width && cache.height === height;
+  if (sameScope && steps === cache.steps) return cache.layout;
+  const place = (layout, step, edges, offsets) => extendGraphLayout(
+    layout, new Map(step.nodes.map(({ id }) => [id, step.anchorId])), { edges, offsets },
+  );
+  let layout;
+  if (sameScope && steps.length === cache.steps.length + 1) {
+    layout = place(cache.layout, steps.at(-1), visible.value.edges);
+  } else if (sameScope && steps.length === cache.steps.length - 1) {
+    layout = retainGraphPositions(cache.layout, new Set(visible.value.nodes.map(({ id }) => id)), { minimumHeight: height });
+  } else {
+    layout = layoutKnowledgeGraph(scope, { width, height, focusId: scopeCenter });
+    const offsetsFor = (nodes) => new Map(nodes.filter(({ id }) => nodeOffsets.value.has(id))
+      .map(({ id }) => [id, nodeOffsets.value.get(id)]));
+    if (nodeOffsets.value.size) {
+      layout = extendGraphLayout(layout, new Map(), { offsets: offsetsFor(scope.nodes) });
+    }
+    const edges = [...scope.edges];
+    for (const step of steps) {
+      edges.push(...step.edges);
+      layout = place(layout, step, edges, offsetsFor(step.nodes));
+    }
+  }
+  browseLayoutCache = { scope, width, height, steps, layout };
+  return layout;
+}
+function finishNodeDrag(event) {
+  if (props.answerReview || view.value !== 'browse' || !event.target || !currentBrowseLayout) return;
+  const series = chart.getModel().getSeriesByIndex(0);
+  const data = series.getData();
+  let index = -1;
+  for (let target = event.target; target && index < 0; target = target.parent || target.__hostTarget) {
+    for (let i = 0; i < data.count(); i += 1) {
+      if (data.getItemGraphicEl(i) === target) {
+        index = i;
+        break;
+      }
+    }
+  }
+  if (index < 0) return;
+  const id = data.getId(index);
+  const start = currentBrowseLayout.positions.get(id);
+  const point = data.getItemLayout(index);
+  if (!start || !point?.every(Number.isFinite)) return;
+  const [x, y] = point;
+  const dx = x - start.x;
+  const dy = y - start.y;
+  const distance = Math.hypot(dx, dy) * (series.option.zoom || 1);
+  if (!distance) return;
+  const otherId = [...currentBrowseLayout.positions.keys()].find((key) => key !== id);
+  cameraAnchor = otherId || '';
+  if (distance >= 4) {
+    suppressNodeClickUntil = performance.now() + 250;
+    clearNodeClick();
+    chart.dispatchAction({ type: 'hideTip' });
+    const nextLayout = moveGraphNode(currentBrowseLayout, id, { x, y });
+    if (nextLayout) {
+      if (browseLayoutCache?.layout === currentBrowseLayout) browseLayoutCache.layout = nextLayout;
+      const oldOffset = nodeOffsets.value.get(id);
+      nodeOffsets.value = new Map(nodeOffsets.value).set(id, { x: (oldOffset?.x || 0) + dx, y: (oldOffset?.y || 0) + dy });
+      moveNotice.value = '';
+    } else {
+      moveNotice.value = '目标位置空间不足，节点已回到原位';
+    }
+  }
+  render();
+}
+function restoreNodePositions() {
+  cameraAnchor = visible.value.nodes.find(({ id }) => !nodeOffsets.value.has(id))?.id || '';
+  nodeOffsets.value = new Map();
+  moveNotice.value = '';
+  browseLayoutCache = null;
+  render();
+  nextTick(() => canvas.value?.focus({ preventScroll: true }));
+}
 function fitInitialGraph() {
-  // Force positions are unbounded; fit the first view without changing later user camera choices.
+  // Fit only on explicit request so selection and evidence navigation keep the camera.
   const series = chart?.getModel?.().getSeriesByIndex(0);
   const data = series?.getData();
   const coordinate = series?.coordinateSystem;
@@ -127,17 +438,44 @@ function fitInitialGraph() {
   const scale = Math.min(
     1,
     Math.max(1, chart.getWidth() - 160) / Math.max(1, right - left),
-    Math.max(1, chart.getHeight() - 120) / Math.max(1, bottom - top),
+    Math.max(1, chart.getHeight() - 150) / Math.max(1, bottom - top),
   );
   const [x0, x1] = extent(positions, 0),
     [y0, y1] = extent(positions, 1);
   const currentZoom = chart.getOption()?.series?.[0]?.zoom || 1;
-  chart.setOption({ series: [{ zoom: Math.max(0.25, currentZoom * scale), center: [(x0 + x1) / 2, (y0 + y1) / 2] }] });
-  hasFittedGraph = true;
+  const center = [(x0 + x1) / 2, (y0 + y1) / 2];
+  chart.setOption({ series: [{ zoom: Math.max(minZoom, currentZoom * scale), center }] });
+  // ECharts centers on the plotted bounds. Expanded branches can make those bounds asymmetric.
+  const [x, y] = chart.getModel().getSeriesByIndex(0).coordinateSystem.dataToPoint(center);
+  chart.dispatchAction({ type: 'graphRoam', dx: chart.getWidth() / 2 - x, dy: chart.getHeight() / 2 - y });
 }
 async function render() {
   await nextTick();
-  if (!canvas.value) return;
+  if (!canvas.value?.clientWidth || !canvas.value?.clientHeight) return;
+  if (resetCamera) clearWheelInput();
+  const width = canvas.value.clientWidth;
+  if (!orderedCanvasHeight.value || !baseCanvasHeight) baseCanvasHeight = canvas.value.clientHeight;
+  const evidence = props.answerReview;
+  const orderedPath = !evidence && view.value === 'path' && path.value.state === 'found' && pathOnly.value;
+  const impactView = !evidence && view.value === 'impact';
+  const browsing = !evidence && view.value === 'browse';
+  const branch = browsing ? lastExpansion.value : null;
+  const addedEdges = new Set(branch?.edges.map(({ id }) => id));
+  const addedNodes = new Set(branch?.nodes.map(({ id }) => id));
+  const scopeCenter = impactView ? impact.value.center?.id : view.value === 'browse' ? browseTarget.value?.id : undefined;
+  const focusIds = evidence || view.value !== 'browse' ? [] : browse.value.focusIds;
+  const verticalPath = width < Math.max(720, visible.value.nodes.length * 160);
+  const layout = orderedPath ? null : browsing
+    ? layoutBrowseGraph(width, baseCanvasHeight, scopeCenter)
+    : layoutKnowledgeGraph(visible.value, { width, height: baseCanvasHeight, focusId: scopeCenter, compactEvidence: evidence });
+  const nextHeight = orderedPath && verticalPath
+    ? Math.max(380, 145 + (visible.value.nodes.length - 1) * 88)
+    : layout?.height > baseCanvasHeight ? layout.height : null;
+  if (orderedCanvasHeight.value !== nextHeight) {
+    orderedCanvasHeight.value = nextHeight;
+    await nextTick();
+  }
+  if (!canvas.value?.clientWidth || !canvas.value?.clientHeight) return;
   const root = getComputedStyle(document.documentElement);
   const color = (name) => root.getPropertyValue(name).trim();
   const palette = ['--mes-primary', '--mes-data', '--mes-success', '--mes-warning', '--mes-accent', '--mes-info'].map(
@@ -146,22 +484,73 @@ async function render() {
   if (!chart) {
     chart = init(canvas.value, null, { renderer: 'canvas' });
     chart.on('click', (event) => {
-      if (event.data?.record) pick(event.data.record, event.dataType === 'edge' ? 'edge' : 'node');
+      if (view.value === 'browse' && performance.now() < suppressNodeClickUntil) return;
+      const pointer = event.event?.event;
+      const record = event.data?.record;
+      const kind = event.dataType === 'edge' ? 'edge' : 'node';
+      if (!record) return;
+      if (!props.answerReview && view.value === 'browse' && kind === 'node' && pointer?.detail) {
+        if (pointer.detail > 1 && lastNodeClick) return;
+        clearNodeClick();
+        lastNodeClick = { record, x: pointer.clientX, y: pointer.clientY, timeStamp: pointer.timeStamp };
+        const activeView = view.value;
+        // Give a double-click time to arrive before the details column moves the canvas.
+        nodeClickTimer = setTimeout(() => {
+          nodeClickTimer = null;
+          if (activeView === view.value && visible.value.nodes.some(({ id }) => id === record.id)) pick(record, kind);
+        }, 300);
+        return;
+      }
+      clearNodeClick();
+      pick(record, kind);
     });
+    chart.getZr().on('dragend', finishNodeDrag);
     chart.on('graphroam', syncZoom);
     observer = new ResizeObserver(() => {
-      chart?.resize();
-      if (view.value === 'path' && canvas.value?.clientWidth !== layoutWidth) render();
+      const element = canvas.value;
+      if (element?.clientWidth && element.clientHeight
+        && (element.clientWidth !== chart?.getWidth() || element.clientHeight !== chart?.getHeight())) render();
     });
     observer.observe(canvas.value);
   }
   const camera = resetCamera ? null : chart.getOption()?.series?.[0];
-  const orderedPath = view.value === 'path' && path.value.state === 'found' && pathOnly.value;
-  const overview = !orderedPath && visible.value.nodes.length > 8 && (camera?.zoom || 1) < 0.75;
-  layoutWidth = canvas.value.clientWidth || chart.getWidth();
-  const verticalPath = layoutWidth < Math.max(720, visible.value.nodes.length * 160);
-  orderedCanvasHeight.value =
-    orderedPath && verticalPath ? Math.max(380, 145 + (visible.value.nodes.length - 1) * 88) : null;
+  const anchor = camera && cameraAnchor ? cameraAnchor : '';
+  const anchorPosition = (id) => {
+    const series = chart?.getModel()?.getSeriesByIndex(0);
+    const point = series?.getGraph()?.getNodeById(id)?.getLayout();
+    return point && series.coordinateSystem.dataToPoint(point);
+  };
+  const previousAnchor = anchor ? anchorPosition(anchor) : null;
+  cameraAnchor = '';
+  if (chart.getWidth() !== canvas.value.clientWidth || chart.getHeight() !== canvas.value.clientHeight) {
+    chart.resize({ width: canvas.value.clientWidth, height: canvas.value.clientHeight });
+  }
+  const overview = !evidence && !orderedPath && (browsing ? browse.value.nodes.length : visible.value.nodes.length) > 8
+    && (camera?.zoom || 1) < 0.75;
+  const nodeWidth = layout?.nodeWidth || 120;
+  const nodeHeight = layout?.nodeHeight || 56;
+  const compactNode = nodeWidth <= 90;
+  const labelWidth = compactNode ? Math.max(1, nodeWidth - 4) : layout?.labelWidth || 108;
+  const labelFont = color('--mes-font');
+  const defaultCurveness = ({ source, target }) => !orderedPath && !impactView
+    && layout?.positions.get(source)?.y !== layout?.positions.get(target)?.y ? 0.08 : 0;
+  const candidatesForRouting = evidence || (browsing && visible.value.nodes.length <= 48)
+    ? visible.value.edges : [];
+  const routedEdges = layout && candidatesForRouting.length ? routeKnowledgeGraphEdges({
+    ...layout,
+    width: canvas.value.clientWidth,
+    height: canvas.value.clientHeight,
+    edges: candidatesForRouting,
+    defaultCurveness,
+  }) : null;
+  const inset = layout ? {
+    left: layout.left,
+    right: null,
+    top: layout.top,
+    bottom: null,
+    width: layout.plotWidth,
+    height: layout.plotHeight,
+  } : { width: null, height: null, left: 80, right: 80, top: 100, bottom: 45 };
   chart.setOption(
     {
       animation: false,
@@ -170,118 +559,187 @@ async function render() {
         trigger: 'item',
         renderMode: 'richText',
         confine: true,
-        formatter: (event) => String(event.data?.record?.label || '').slice(0, 150),
+        showDelay: 240,
+        hideDelay: 40,
+        transitionDuration: 0,
+        formatter: graphHoverText,
       },
       series: [
         {
           type: 'graph',
-          layout: orderedPath ? 'none' : 'force',
+          layout: 'none',
           preserveAspect: orderedPath ? 'contain' : null,
-          left: orderedPath ? 80 : 72,
-          right: orderedPath ? 80 : 72,
-          top: orderedPath ? 100 : 60,
-          bottom: orderedPath ? 45 : 48,
-          roam: true,
+          ...inset,
+          roam: 'move',
+          roamTrigger: 'global',
           nodeScaleRatio: 1,
           zoom: camera?.zoom || 1,
           center: camera?.center || ['50%', '50%'],
-          force: { repulsion: 1100, edgeLength: [150, 210], gravity: 0.08, layoutAnimation: false },
-          scaleLimit: { min: 0.25, max: 4 },
-          draggable: true,
+          scaleLimit: { min: minZoom, max: maxZoom },
+          draggable: browsing,
+          cursor: browsing ? 'grab' : 'pointer',
           label: {
             show: true,
             color: color('--mes-text'),
-            fontFamily: color('--mes-font'),
+            fontFamily: labelFont,
             fontSize: 12,
             position: 'inside',
-            lineHeight: 18,
-            width: 108,
+            lineHeight: 16,
+            width: labelWidth,
             overflow: 'truncate',
             formatter: (event) => `${event.data.record.label}\n${event.data.record.type}`,
           },
-          emphasis: { focus: 'adjacency', scale: true },
-          labelLayout: { hideOverlap: !orderedPath },
-          data: visible.value.nodes.map((node, index) => ({
-            id: node.id,
-            name: node.label,
-            record: node,
-            ...(orderedPath ? { x: verticalPath ? 0 : index * 180, y: verticalPath ? index * 100 : 0 } : {}),
-            symbol: overview ? 'circle' : 'roundRect',
-            symbolSize: overview
-              ? node.type === '产品'
-                ? 60
-                : node.id === selected.value?.id
-                  ? 52
-                  : 32
-              : node.id === selected.value?.id
-                ? [132, 62]
-                : [120, 56],
-            label: {
-              show:
-                !overview ||
-                node.type === '产品' ||
-                node.id === selected.value?.id ||
-                Boolean(
-                  search.value.trim() && node.label.toLocaleLowerCase() === search.value.trim().toLocaleLowerCase(),
-                ),
-              position: overview ? 'bottom' : 'inside',
-              formatter: (event) =>
-                overview ? event.data.record.label : `${event.data.record.label}\n${event.data.record.type}`,
-            },
-            itemStyle: {
-              color: color('--mes-surface'),
-              borderWidth: node.id === selected.value?.id || pathNodes.value.has(node.id) ? 3 : 1.5,
-              borderColor: palette[types.value.indexOf(node.type) % palette.length],
-            },
-          })),
-          links: visible.value.edges.map((edge) => ({
-            source: edge.source,
-            target: edge.target,
-            record: edge,
-            lineStyle: {
-              width: relationUsed(edge) || pathEdges.value.has(edge.id) ? 3 : 1.5,
-              opacity: 1,
-              color:
-                relationUsed(edge) || pathEdges.value.has(edge.id) ? color('--mes-primary') : color('--mes-text-muted'),
-              curveness: orderedPath ? 0 : 0.07,
-            },
-          })),
+          emphasis: { focus: 'adjacency', scale: false },
+          blur: { itemStyle: { opacity: 0.55 }, lineStyle: { opacity: 0.18 } },
+          labelLayout: { hideOverlap: !evidence && !orderedPath },
+          edgeLabel: {
+            show: false,
+            color: color('--mes-text-secondary'),
+            fontFamily: color('--mes-font'),
+            fontSize: 11,
+            padding: [3, 5],
+            backgroundColor: color('--mes-surface'),
+            borderColor: color('--mes-border'),
+            borderWidth: 1,
+            borderRadius: 4,
+            width: 84,
+            overflow: 'truncate',
+            formatter: (event) => event.data.record.label,
+          },
+          data: visible.value.nodes.map((node, index) => {
+            const highlighted = node.id === selected.value?.id || focusIds.includes(node.id)
+              || node.id === scopeCenter || node.id === branch?.anchorId;
+            const added = addedNodes.has(node.id);
+            return {
+              id: node.id,
+              name: node.label,
+              record: node,
+              ...(layout?.positions.get(node.id) || {}),
+              ...(orderedPath ? { x: verticalPath ? 0 : index * 180, y: verticalPath ? index * 100 : 0 } : {}),
+              symbol: overview ? 'circle' : 'roundRect',
+              symbolSize: overview
+                ? node.type === '产品' ? 60 : node.id === selected.value?.id ? 52 : 32
+                : [nodeWidth, nodeHeight],
+              label: {
+                show: !overview || node.type === '产品' || highlighted || added,
+                position: overview ? 'bottom' : 'inside',
+                fontFamily: compactNode && /^[A-Za-z\d][A-Za-z\d._/-]*$/.test(node.label)
+                  ? `"Segoe UI", ${labelFont}` : labelFont,
+                rich: {
+                  id: { fontWeight: 650, lineHeight: 16 },
+                  kind: { fontSize: 10, lineHeight: 14, color: color('--mes-text-secondary') },
+                },
+                formatter: () => overview ? node.label
+                  : `{id|${node.label.replace(/[{}]/g, '')}}\n{kind|${node.type.replace(/[{}]/g, '')}}`,
+              },
+              itemStyle: {
+                color: color(highlighted || added ? '--mes-primary-soft' : '--mes-surface'),
+                borderWidth: highlighted ? 3 : added ? 2 : 1.5,
+                borderColor: highlighted || added
+                  ? color('--mes-primary')
+                  : evidence ? color('--mes-primary-border') : palette[Math.max(0, types.value.indexOf(node.type)) % palette.length],
+              },
+            };
+          }),
+          links: visible.value.edges.map((edge) => {
+            const inspected = detail.value?.kind === 'edge' && detail.value.id === edge.id;
+            const status = impactView && impactStatus.value.get(edge.id);
+            const supported = addedEdges.has(edge.id) || relationUsed(edge) || pathEdges.value.has(edge.id) || (impactView && edge.sources.length);
+            const lineColor = inspected || evidence ? '--mes-primary'
+              : status === 'active' ? '--mes-success'
+                : status === 'candidate' ? '--mes-warning'
+                  : supported && status !== 'excluded' ? '--mes-primary' : '--mes-text-muted';
+            return {
+              source: edge.source,
+              target: edge.target,
+              record: edge,
+              lineStyle: {
+                width: inspected ? 3 : supported ? 1.9 : 1.35,
+                opacity: detail.value?.kind === 'edge' && !inspected ? 0.35 : supported ? 0.9 : 0.58,
+                color: color(lineColor),
+                type: status === 'excluded' ? 'dotted' : status === 'candidate' || (impactView && !edge.sources.length) ? 'dashed' : 'solid',
+                curveness: routedEdges?.get(edge.id) ?? defaultCurveness(edge),
+              },
+              emphasis: { focus: 'adjacency', lineStyle: { width: 2.7, opacity: 1 } },
+            };
+          }),
         },
       ],
     },
     false,
   );
-  if (!orderedPath && !hasFittedGraph) fitInitialGraph();
+  currentBrowseLayout = browsing ? layout : null;
+  // The graph's data bounds can grow as we place new nodes. Keep the clicked node's screen position.
+  if (previousAnchor) {
+    const nextAnchor = anchorPosition(anchor);
+    if (nextAnchor) chart.dispatchAction({
+      type: 'graphRoam', dx: previousAnchor[0] - nextAnchor[0], dy: previousAnchor[1] - nextAnchor[1],
+    });
+  }
   resetCamera = false;
   syncZoom();
 }
-function resetView() {
+function restoreCamera() {
   resetCamera = true;
+  clearWheelInput();
+  render();
+}
+function resetView() {
+  if (props.answerReview) return restoreCamera();
+  clearExpansion();
   search.value = '';
+  appliedSearch.value = '';
   selectedType.value = '';
   selected.value = null;
   pathFrom.value = '';
   pathTo.value = '';
   emit('search', '');
-  render();
+  restoreCamera();
 }
+function clearPath() {
+  resetView();
+  nextTick(() => pathStart.value?.focus());
+}
+watch([() => props.value, selectedType, view], clearExpansion, { flush: 'sync' });
 watch([() => props.value, () => props.documents, visible, () => props.usedRelationships], () => {
   if (selected.value) {
     const kind = selected.value.kind;
-    const current = (kind === 'node' ? graph.value.nodes : graph.value.edges).find(
-      (row) => row.id === selected.value.id,
-    );
+    const records = props.answerReview ? visible.value : graph.value;
+    const rows = kind === 'node' ? 'nodes' : 'edges';
+    const matches = (row) => row.id === selected.value.id;
+    const current = visible.value[rows].find(matches) || records[rows].find(matches);
     selected.value = current ? { ...current, kind } : null;
   }
   if (pathFrom.value && !graph.value.nodes.some((node) => node.id === pathFrom.value)) pathFrom.value = '';
   if (pathTo.value && !graph.value.nodes.some((node) => node.id === pathTo.value)) pathTo.value = '';
+  if (focusId.value && !graph.value.nodes.some((node) => node.id === focusId.value)) focusId.value = '';
   render();
 });
-watch([pathEdges, pathNodes], render);
+watch([() => props.answerReview, () => props.usedRelationships], () => {
+  if (props.answerReview) {
+    selected.value = null;
+    resetCamera = true;
+    render();
+  }
+});
+watch(pathEdges, render);
+watch([view, pathFrom, pathTo, focusId], () => {
+  selected.value = null;
+  resetCamera = true;
+  render();
+});
+watch(selectedType, () => {
+  selected.value = null;
+  resetCamera = true;
+  render();
+});
 watch([selected, activeTheme], render, { flush: 'post' });
 watch(detailedLabels, render);
 onMounted(render);
 onBeforeUnmount(() => {
+  expansionVersion += 1;
+  clearWheelInput();
+  clearNodeClick();
   observer?.disconnect();
   chart?.dispose();
   chart = null;
@@ -289,25 +747,32 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section class="knowledge-graph" :aria-busy="loading">
-    <div class="graph-explore-mode" role="group" aria-label="图谱探索方式">
+  <section class="knowledge-graph" :class="{ 'answer-review': answerReview }" :aria-busy="loading">
+    <div v-if="!answerReview" class="graph-explore-mode" role="group" aria-label="图谱探索方式">
       <button type="button" :aria-pressed="view === 'browse'" @click="view = 'browse'">
         <AppIcon name="workflow" :size="16" />自由探索
       </button>
       <button type="button" :aria-pressed="view === 'path'" @click="view = 'path'">
         <AppIcon name="route" :size="16" />关联路径
       </button>
+      <button v-if="graph.nodes.length" type="button" :aria-pressed="view === 'impact'" @click="showImpact()">
+        <AppIcon name="search" :size="16" />影响研判
+      </button>
+      <button v-if="changeCase && view !== 'impact'" class="graph-case-entry" type="button" @click="showImpact(changeCase)">
+        评审 L100 驱动板变更<AppIcon name="arrow" :size="15" />
+      </button>
     </div>
-    <div v-if="view === 'browse'" class="graph-tools">
+    <div v-if="!answerReview && view === 'browse'" class="graph-tools">
       <el-input
         v-model="search"
         clearable
         placeholder="输入实体名，回车定位"
         aria-label="搜索知识图谱"
-        @keyup.enter="emit('search', search)"
+        @keyup.enter="applySearch()"
         @clear="resetView"
         ><template #prefix><AppIcon name="search" :size="16" /></template
       ></el-input>
+      <el-button type="primary" :disabled="!search.trim()" @click="applySearch()">定位</el-button>
       <el-select v-model="selectedType" clearable placeholder="全部类型" aria-label="实体类型"
         ><el-option v-for="type in types" :key="type" :label="type" :value="type"
       /></el-select>
@@ -318,15 +783,16 @@ onBeforeUnmount(() => {
         "
         >适应窗口</el-button
       >
-      <el-button title="清除筛选并恢复 100% 缩放" @click="resetView">还原视图</el-button>
-      <span v-if="value.ready && !loading" class="graph-count" role="status">
-        {{ visible.nodes.length }} 节点 · {{ visible.edges.length }} 关系
-      </span>
+      <el-button title="清除筛选并恢复默认视图" @click="pickOverview">还原视图</el-button>
+      <div class="graph-range" role="group" aria-label="图谱范围">
+        <button type="button" :aria-pressed="!showAll && !appliedSearch" @click="pickOverview">概览</button>
+        <button type="button" :aria-pressed="showAll && !appliedSearch" @click="pickFullGraph">显示全图</button>
+      </div>
     </div>
-    <div v-else class="path-explorer">
+    <div v-else-if="!answerReview && view === 'path'" class="path-explorer">
       <div class="path-inputs">
         <label
-          >从哪个实体<el-select v-model="pathFrom" filterable clearable placeholder="选择起点" aria-label="路径起点"
+          >起点<el-select ref="pathStart" v-model="pathFrom" filterable clearable placeholder="选择起点" aria-label="路径起点"
             ><el-option
               v-for="node in graph.nodes"
               :key="node.id"
@@ -335,14 +801,14 @@ onBeforeUnmount(() => {
         ></label>
         <AppIcon name="route" :size="21" />
         <label
-          >追查到哪里<el-select v-model="pathTo" filterable clearable placeholder="选择终点" aria-label="路径终点"
+          >终点<el-select v-model="pathTo" filterable clearable placeholder="选择终点" aria-label="路径终点"
             ><el-option
               v-for="node in graph.nodes"
               :key="node.id"
               :value="node.id"
               :label="node.label + ' · ' + node.type" /></el-select
         ></label>
-        <el-button @click="resetView">清除选择</el-button>
+        <el-button v-if="pathFrom || pathTo" @click="clearPath">清除选择</el-button>
       </div>
       <p v-if="path.state !== 'found'" class="path-instruction" role="status">
         {{
@@ -350,129 +816,256 @@ onBeforeUnmount(() => {
             ? '请选择两个不同的实体。'
             : path.state === 'not_found'
               ? '当前图中六段以内没有找到连通路径。可扩大图谱范围后再试。'
-              : '选择两个实体，即可查看当前图中六段以内的最短关联路径。无需调用模型。'
+              : '选择起点和终点。六段以内优先展示每段都能核对来源的最短路径。'
         }}
       </p>
     </div>
-    <p v-if="value.is_truncated || graph.truncated" class="graph-hint">
+    <div v-else-if="!answerReview" class="graph-impact-tools">
+      <label>
+        <span>研判对象</span>
+        <el-select :model-value="impact.center?.id" filterable aria-label="研判对象"
+          @change="(id) => { focusId = id; }">
+          <el-option v-for="node in graph.nodes" :key="node.id" :value="node.id" :label="node.label + ' · ' + node.type" />
+        </el-select>
+      </label>
+      <span v-if="impact.center" class="graph-count" role="status">
+        {{ impact.nodes.length - 1 }} 个相邻对象 · {{ impact.edges.length }} 条直接关系 · {{ impact.sourceCount }} 份原文来源
+      </span>
+    </div>
+    <p v-if="!answerReview && (value.is_truncated || graph.truncated)" class="graph-hint">
       当前展示局部关系。输入完整实体名称可定位更多内容。
     </p>
-    <div class="graph-workspace" :class="{ 'has-selection': selected || (view === 'path' && path.state === 'found') }">
-      <div class="graph-stage">
-        <div
-          ref="canvas"
-          class="graph-canvas"
-          :style="orderedCanvasHeight ? { height: orderedCanvasHeight + 'px' } : null"
-          role="img"
-          tabindex="0"
-          aria-label="私有知识关系图，文字列表在下方可展开"
-        />
-        <div class="graph-view-controls" role="group" aria-label="图谱缩放">
-          <button
-            type="button"
-            aria-label="缩小关系图"
-            :disabled="loading || !visible.nodes.length"
-            @click="zoomBy(0.8)"
-          >
-            <AppIcon name="zoom-out" :size="17" />
-          </button>
-          <span :aria-label="'当前缩放 ' + zoomPercent + '%'">{{ zoomPercent }}%</span>
-          <button
-            type="button"
-            aria-label="放大关系图"
-            :disabled="loading || !visible.nodes.length"
-            @click="zoomBy(1.25)"
-          >
-            <AppIcon name="zoom-in" :size="17" />
-          </button>
-        </div>
-        <div v-if="!visible.nodes.length" class="graph-empty" role="status">
-          <AppIcon name="workflow" :size="36" />
-          <h3>{{ loading ? '正在读取图谱' : '没有可展示的关系' }}</h3>
-          <p>
-            {{
-              search || selectedType
-                ? '更换搜索内容或清除筛选后重试。'
-                : '完成图谱构建后，可在这里查看资料中的实体、关系和来源。'
-            }}
-          </p>
-        </div>
-        <p class="graph-help">滚轮缩放，拖动画布；点击节点或连线查看来源。也可使用下方文字列表。</p>
-      </div>
+    <div class="graph-workspace" :class="{ 'has-selection': answerReview ? detail : selected || (view === 'path' && path.state === 'found') || (view === 'impact' && impact.center) }">
+      <aside v-if="!answerReview && view === 'impact' && impact.center && !selected" class="impact-panel" aria-label="影响范围">
+        <header>
+          <div class="impact-heading">
+            <h3>{{ reviewingChange ? 'L100 驱动板变更' : impact.center.label }}</h3>
+            <span v-if="casePending" class="impact-status">待评审</span>
+          </div>
+          <p v-if="reviewingChange">从变更单查到物料、装配、工位和检验依据。</p>
+          <p v-else>逐项打开关联，核对适用范围和原文。</p>
+        </header>
+        <p v-if="excludedNames.length" class="impact-exclusions">
+          范围外 <strong>{{ excludedNames.join('、') }}</strong>
+        </p>
+        <el-button v-if="impact.sourceCount" type="primary" @click="questionFromImpact">
+          带依据做融合问答<AppIcon name="arrow" :size="16" />
+        </el-button>
+        <ul v-if="impactRelations.length" class="impact-relations">
+          <li v-for="{ edge, node, status } in impactRelations" :key="edge.id">
+            <button type="button" class="path-relation" :data-edge-id="edge.id" @click="pick(edge, 'edge')">
+              <span>
+                <strong>{{ node.label }}</strong>
+                <small>{{ node.type }} · {{ edge.sources.length ? edge.sources.length + ' 处原文' : '待核对出处' }}</small>
+              </span>
+              <strong v-if="status.label" class="impact-relation-state" :class="'is-' + status.tone">{{ status.label }}</strong>
+              <AppIcon name="chevron" :size="14" />
+            </button>
+          </li>
+        </ul>
+        <p v-else class="path-instruction">当前子图未读到直接关系。可从自由探索定位更多关系。</p>
+      </aside>
       <aside
-        v-if="view === 'path' && path.state === 'found' && !selected"
+        v-if="!answerReview && view === 'path' && path.state === 'found' && !selected"
         class="path-result"
         aria-label="关联路径结果"
       >
         <div class="path-result-heading">
-          <strong>找到 {{ path.edges.length }} 段关联</strong><span>{{ path.sources.length }} 份当前来源</span
+          <strong role="status">找到 {{ path.edges.length }} 段关联</strong><span>{{ path.sources.length }} 份关系来源</span
           ><el-switch v-model="pathOnly" active-text="只看此路径" />
         </div>
         <ol class="path-sequence">
           <li v-for="(node, index) in path.nodes" :key="node.id">
-            <button type="button" :data-node-id="node.id" @click="pick(node, 'node', $event)">
+            <button type="button" class="path-node" :data-node-id="node.id" @click="pick(node, 'node')">
               <span>{{ index + 1 }}</span
               ><strong>{{ node.label }}</strong
-              ><small>{{ node.type }}</small></button
-            ><span v-if="path.edges[index]" class="path-relation">{{ path.edges[index].label }}</span>
+              ><small>{{ node.type }}</small>
+            </button>
+            <button
+              v-if="path.edges[index]"
+              type="button"
+              class="path-relation"
+              :data-edge-id="path.edges[index].id"
+              :aria-label="`核对第 ${index + 1} 段关系 ${path.edges[index].label}`"
+              @click="pick(path.edges[index], 'edge')"
+            >
+              <span>
+                <strong>{{ path.edges[index].label }}</strong>
+                <small>{{
+                  path.edges[index].sources.length
+                    ? `${path.edges[index].sources.length} 处原文`
+                    : path.edges[index].fileSources.length ? '仅定位到文件' : '来源待核对'
+                }}</small>
+              </span>
+              <AppIcon name="chevron" :size="14" />
+            </button>
           </li>
         </ol>
         <div class="path-result-footer">
-          <span>{{
-            path.evidenceComplete ? '关联不代表因果；点击实体可核对原文。' : '部分关系没有可打开的有效来源，请先核对。'
-          }}</span
-          ><el-button type="primary" :disabled="!path.evidenceComplete" @click="questionFromPath"
+          <span v-if="!path.evidenceComplete">部分关系尚未定位原文，请逐段核对。</span>
+          <el-button type="primary" :disabled="!path.evidenceComplete" @click="questionFromPath"
             >带着这条线索提问<AppIcon name="arrow" :size="16"
           /></el-button>
         </div>
       </aside>
-      <aside v-if="selected" class="graph-detail" aria-label="选中的关系详情">
+      <aside v-if="detail" class="graph-detail" aria-label="图谱详情" @keydown.esc="dismissDetails">
         <div class="detail-heading">
-          <h3 ref="detailHeading" tabindex="-1">{{ selected.kind === 'node' ? '节点详情' : '关系详情' }}</h3>
-          <button type="button" aria-label="关闭图谱详情" @click="closeDetails">
+          <h3 ref="detailHeading" tabindex="-1">{{ answerReview ? '证据详情' : detail.kind === 'node' ? '节点详情' : '关系详情' }}</h3>
+          <span v-if="answerReview" class="review-detail-entity">
+            {{ detail.kind === 'node' ? detail.label : `${labels.get(detail.source)} · ${labels.get(detail.target)}` }}
+          </span>
+          <button v-if="answerReview && selected" type="button" aria-label="清除选中关系" @click="closeDetails">
+            <AppIcon name="close" :size="16" />
+          </button>
+          <button v-else-if="!answerReview && view === 'impact'" type="button" @click="closeDetails">
+            <AppIcon name="left" :size="15" />返回影响范围
+          </button>
+          <button v-else-if="!answerReview && view === 'path' && path.state === 'found'" type="button" @click="closeDetails">
+            <AppIcon name="left" :size="15" />返回路径
+          </button>
+          <button v-else-if="!answerReview" type="button" aria-label="关闭图谱详情" @click="closeDetails">
             <AppIcon name="close" :size="17" />
           </button>
         </div>
-        <strong>{{
-          selected.kind === 'node' ? selected.label : `${labels.get(selected.source)} / ${labels.get(selected.target)}`
+        <p v-if="answerReview && detail.kind === 'edge'" class="review-edge-label">{{ detail.label }}</p>
+        <strong v-if="!answerReview">{{
+          detail.kind === 'node' ? detail.label : `${labels.get(detail.source)} / ${labels.get(detail.target)}`
         }}</strong>
-        <span v-if="selected.kind === 'node'" class="detail-type">{{ selected.type }}</span>
-        <p class="detail-description">{{ selected.description || selected.label }}</p>
+        <span v-if="!answerReview && detail.kind === 'node'" class="detail-type">{{ detail.type }}</span>
+        <p v-if="!answerReview" class="detail-description">{{ detail.description || detail.label }}</p>
         <el-button
-          v-if="selected.kind === 'node'"
+          v-if="!answerReview && view === 'browse' && detail.kind === 'node' && visible.nodes.some(({ id }) => id === detail.id)"
           size="small"
           :loading="loading"
-          @click="emit('expand', selected.label)"
-          >展开相邻两跳</el-button
+          @click="exploreNode(detail)"
+          >展开直接关联</el-button
         >
-        <h4>原文来源</h4>
+        <el-button v-if="!answerReview && detail.kind === 'node' && (view !== 'impact' || detail.id !== impact.center?.id)" size="small"
+          @click="showImpact(detail)">查看影响范围</el-button>
+        <h4 v-if="!answerReview">{{ detail.sources.length ? '原文出处' : '文件线索' }}</h4>
         <button
-          v-for="source in selected.sources"
-          :key="source.documentId"
+          v-for="source in detail.sources.length ? detail.sources : detail.fileSources"
+          :key="`${source.documentId}:${source.locator || ''}`"
           type="button"
           class="graph-source"
           @click="emit('source', source)"
         >
-          <AppIcon name="clipboard" :size="15" /><span
-            >{{ source.name }}<small>版本 {{ source.version }}</small></span
-          ><AppIcon name="chevron" :size="14" />
+          <span v-if="answerReview" class="graph-source-content">
+            <span class="graph-source-title"><AppIcon name="clipboard" :size="15" /><span>{{ source.name }}</span>
+              <small>版本 {{ source.version }}<template v-if="source.locator"> · {{ source.locator }}</template></small>
+            </span>
+            <span v-if="source.text" class="graph-source-excerpt">{{ source.text }}</span>
+          </span>
+          <template v-else>
+            <AppIcon name="clipboard" :size="15" /><span>
+              {{ source.name }}
+              <small>版本 {{ source.version }}<template v-if="source.locator"> · {{ source.locator }}</template></small>
+            </span>
+          </template>
+          <AppIcon name="chevron" :size="14" />
         </button>
-        <p v-if="!selected.sources.length" class="detail-empty">这条线索尚无可打开的有效原文，请结合文档问答核对。</p>
+        <p v-if="!detail.sources.length" class="detail-empty">{{
+          detail.fileSources.length ? '仅关联到文件，具体位置尚未确认。' : '这条线索缺少可打开的来源。'
+        }}</p>
       </aside>
+      <div class="graph-stage">
+        <div v-if="visible.nodes.length" class="graph-stage-head">
+          <div class="graph-stage-caption">
+            <strong v-if="answerReview">答复关联</strong>
+            <strong v-else-if="view === 'path'">{{ pathOnly ? '当前路径' : '路径与相关实体' }}</strong>
+            <strong v-else-if="view === 'impact'">{{ impact.center?.label }} 的直接关系</strong>
+            <strong v-else-if="appliedSearch && browseTarget">定位 {{ browseTarget.label }}</strong>
+            <strong v-else-if="appliedSearch">匹配实体</strong>
+            <strong v-else>{{ browse.scope === 'overview' ? '主要实体' : selectedType || '当前图谱' }}</strong>
+            <span class="graph-count" role="status">
+              {{ visible.nodes.length }} 个实体 · {{ visible.edges.length }} 条关系
+              <template v-if="!answerReview && view === 'browse' && browse.scope === 'overview' && !appliedSearch">
+                ｜图谱 {{ graph.nodes.length }} 个实体 · {{ graph.edges.length }} 条关系
+              </template>
+            </span>
+          </div>
+          <div class="graph-stage-actions">
+            <button type="button" class="graph-list-link" @click="openTextList">关系列表</button>
+            <button type="button" class="graph-list-link graph-wheel-toggle"
+              :aria-pressed="wheelZoomEnabled"
+              title="开启后，指针位于画布内时慢速缩放"
+              @click="wheelZoomEnabled = !wheelZoomEnabled">滚轮缩放</button>
+            <div class="graph-view-controls" role="group" aria-label="图谱缩放">
+              <button type="button" aria-label="缩小关系图" title="缩小（−）"
+                :disabled="loading || zoomPercent <= minZoom * 100" @click="zoomBy(1 / zoomStep)">
+                <AppIcon name="zoom-out" :size="17" />
+              </button>
+              <span :aria-label="'当前缩放 ' + zoomPercent + '%'">{{ zoomPercent }}%</span>
+              <button type="button" aria-label="放大关系图" title="放大（+）"
+                :disabled="loading || zoomPercent >= maxZoom * 100" @click="zoomBy(zoomStep)">
+                <AppIcon name="zoom-in" :size="17" />
+              </button>
+              <button type="button" title="恢复初始视图（0）" aria-label="恢复初始视图" :disabled="loading" @click="restoreCamera">
+                <AppIcon name="fullscreen" :size="16" />
+              </button>
+            </div>
+          </div>
+        </div>
+        <div class="graph-viewport">
+          <div
+            ref="canvas"
+            class="graph-canvas"
+            :style="orderedCanvasHeight ? { height: orderedCanvasHeight + 'px' } : null"
+            role="img"
+            :tabindex="visible.nodes.length ? 0 : -1"
+            :aria-label="answerReview ? '本次答复所用关系，文字列表在下方可展开' : '私有知识关系图，文字列表在下方可展开'"
+            aria-description="方向键平移，加减键缩放，0 恢复初始视图。可用关系列表选择出处。"
+            @wheel="onGraphWheel"
+            @keydown="onGraphKeydown"
+            @dblclick="onGraphDoubleClick"
+          />
+          <div v-if="!answerReview && view === 'browse' && (expansionNotice || moveNotice || nodeOffsets.size)" class="graph-expansion-feedback">
+            <span v-if="moveNotice || expansionNotice" role="status">{{ moveNotice || expansionNotice }}</span>
+            <button v-if="lastExpansion" type="button" class="graph-list-link" :disabled="loading" @click="undoExpansion">
+              收起上一步
+            </button>
+            <button v-if="nodeOffsets.size" type="button" class="graph-list-link" @click="restoreNodePositions">
+              恢复布局
+            </button>
+          </div>
+        </div>
+        <div v-if="!visible.nodes.length" class="graph-empty" role="status">
+          <AppIcon name="workflow" :size="36" />
+          <h3>{{
+            loading ? '正在读取图谱' : answerReview ? '尚未定位到所用关系'
+              : view === 'path' ? '待查询的路径' : appliedSearch ? '没有匹配的实体' : '没有可展示的关系'
+          }}</h3>
+          <p v-if="answerReview">{{
+            loading ? '正在从图谱核对本次答复的关系依据。' : '当前图谱未找到可对应的关系。仍可从答复中的引用打开资料原文。'
+          }}</p>
+          <p v-else>
+            {{
+              view === 'path' ? '选择起点和终点，关系路径将在此处显示。'
+                : appliedSearch || selectedType ? '更换实体编号或名称，或点击还原视图。'
+                : '完成图谱构建后，可在这里查看资料中的实体、关系和来源。'
+            }}
+          </p>
+        </div>
+        <p v-if="visible.nodes.length" class="graph-help">
+          <template v-if="!answerReview && view === 'browse'">点选看出处 · 双击展开 · 拖节点挪动 · 拖空白处平移</template>
+          <template v-else>拖动画布 · 点实体或连线看出处</template>
+          <span class="graph-wheel-help"> · Ctrl / ⌘ + 滚轮缩放</span>
+        </p>
+      </div>
     </div>
-    <details class="graph-text-list">
-      <summary>查看节点与关系的文字列表</summary>
+    <details v-if="visible.nodes.length" ref="textList" class="graph-text-list">
+      <summary>实体与关系明细</summary>
       <div class="graph-text-columns">
         <ul>
           <li v-for="node in visible.nodes" :key="node.id">
-            <button type="button" :data-node-id="node.id" @click="pick(node, 'node', $event)">
+            <button type="button" :data-node-id="node.id" @click="pick(node, 'node')">
               {{ node.label }}<small>{{ node.type }}</small>
             </button>
           </li>
         </ul>
         <ul>
           <li v-for="edge in visible.edges" :key="edge.id">
-            <button type="button" @click="pick(edge, 'edge', $event)">
+            <button type="button" :data-edge-id="edge.id" @click="pick(edge, 'edge')">
               {{ labels.get(edge.source) }} / {{ labels.get(edge.target) }}<small>{{ edge.label }}</small>
             </button>
           </li>
@@ -483,22 +1076,21 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.knowledge-graph {
+  container-type: inline-size;
+}
 .graph-view-controls {
-  position: absolute;
-  top: 12px;
-  right: 12px;
   display: flex;
   align-items: center;
   border: 1px solid var(--mes-border);
   border-radius: var(--mes-radius-sm);
   background: var(--mes-surface);
-  z-index: 2;
 }
 .graph-view-controls button {
   display: grid;
   place-items: center;
-  width: 44px;
-  height: 44px;
+  width: 34px;
+  height: 34px;
   background: transparent;
   border: 0;
   color: var(--mes-text-secondary);
@@ -513,7 +1105,7 @@ onBeforeUnmount(() => {
   cursor: default;
 }
 .graph-view-controls span {
-  min-width: 48px;
+  min-width: 39px;
   text-align: center;
   color: var(--mes-text-secondary);
   font-size: 12px;
@@ -524,14 +1116,14 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;
-  margin-bottom: 22px;
+  margin-bottom: 16px;
 }
 .graph-explore-mode button {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  min-height: 44px;
-  padding: 10px 15px;
+  min-height: 41px;
+  padding: 8px 13px;
   background: transparent;
   border: 1px solid transparent;
   border-radius: var(--mes-radius-sm);
@@ -547,6 +1139,110 @@ onBeforeUnmount(() => {
 }
 .path-explorer {
   margin-bottom: 20px;
+}
+.graph-explore-mode .graph-case-entry {
+  margin-inline-start: auto;
+  border-color: var(--mes-primary-border);
+  color: var(--mes-primary);
+  background: var(--mes-surface);
+  font-weight: 600;
+}
+.graph-impact-tools,
+.graph-impact-tools label {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.graph-impact-tools {
+  margin-bottom: 16px;
+}
+.graph-impact-tools .el-select {
+  width: min(245px, 100%);
+}
+.impact-panel {
+  grid-area: detail;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid var(--mes-border);
+  border-radius: var(--mes-radius-sm);
+  background: var(--mes-surface);
+}
+.impact-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.impact-heading h3 {
+  margin: 0;
+  font-size: 17px;
+}
+.impact-status {
+  padding: 3px 7px;
+  border-radius: var(--mes-radius-sm);
+  background: var(--mes-primary-soft);
+  color: var(--mes-text);
+  font-size: 12px;
+}
+.impact-exclusions {
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px dashed var(--mes-border);
+  border-radius: var(--mes-radius-sm);
+  color: var(--mes-text-secondary);
+  font-size: 13px;
+}
+.impact-exclusions strong {
+  margin-left: 6px;
+  color: var(--mes-text);
+}
+.impact-panel header p {
+  margin: 0;
+  line-height: 1.5;
+  font-size: 13px;
+  color: var(--mes-text-secondary);
+}
+.impact-relations {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0 2px 0 0;
+  max-height: 350px;
+  overflow: auto;
+  list-style: none;
+}
+.impact-relations .path-relation {
+  width: 100%;
+  margin: 0;
+  min-height: 44px;
+}
+.impact-relation-state {
+  flex: none;
+  border-radius: var(--mes-radius-sm);
+  padding: 4px 7px;
+  color: var(--mes-text-secondary);
+  background: var(--mes-surface-muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.impact-relation-state.is-active {
+  color: var(--mes-success);
+  background: var(--mes-success-soft);
+}
+.impact-relation-state.is-candidate {
+  color: var(--mes-warning);
+  background: var(--mes-warning-soft);
+}
+.impact-relations strong {
+  overflow-wrap: anywhere;
+}
+.impact-panel > .el-button {
+  width: 100%;
 }
 .path-inputs {
   display: flex;
@@ -577,9 +1273,10 @@ onBeforeUnmount(() => {
   margin: 16px 0;
 }
 .path-result {
-  padding: 18px 0 12px 22px;
-  margin: 0 0 0 22px;
-  border-left: 1px solid var(--mes-border);
+  padding: 16px;
+  border: 1px solid var(--mes-border);
+  border-radius: var(--mes-radius-sm);
+  background: var(--mes-surface);
   min-width: 0;
 }
 .path-result-heading {
@@ -614,7 +1311,7 @@ onBeforeUnmount(() => {
   gap: 12px;
   min-width: 0;
 }
-.path-sequence button {
+.path-node {
   display: grid;
   grid-template-columns: 26px auto;
   column-gap: 10px;
@@ -628,7 +1325,7 @@ onBeforeUnmount(() => {
   color: var(--mes-text);
   cursor: pointer;
 }
-.path-sequence button > span {
+.path-node > span {
   grid-row: span 2;
   display: grid;
   place-items: center;
@@ -639,19 +1336,49 @@ onBeforeUnmount(() => {
   background: var(--mes-surface);
   font-size: 12px;
 }
-.path-sequence button strong {
+.path-node strong {
   font-size: 14px;
   overflow-wrap: anywhere;
 }
-.path-sequence button small {
+.path-node small {
   font-size: 12px;
   color: var(--mes-text-secondary);
 }
 .path-relation {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  text-align: left;
+  gap: 8px;
+  min-height: 44px;
+  margin-inline-start: 12px;
+  padding: 7px 10px;
+  border: 1px solid var(--mes-border);
+  border-radius: var(--mes-radius-sm);
+  background: var(--mes-surface);
+  color: var(--mes-text);
+  cursor: pointer;
+}
+.path-relation:hover {
+  border-color: var(--mes-primary-border);
+  background: var(--mes-primary-soft);
+}
+.path-relation span {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.path-relation strong {
+  font-size: 13px;
+}
+.path-relation small {
   font-size: 12px;
   color: var(--mes-text-secondary);
-  padding-left: 24px;
-  overflow-wrap: anywhere;
+}
+.path-relation svg {
+  flex: none;
+  color: var(--mes-text-secondary);
 }
 .path-result-footer {
   display: flex;
@@ -677,15 +1404,19 @@ onBeforeUnmount(() => {
     line-height: 1.7;
   }
   .path-inputs {
-    gap: 12px;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px 10px;
   }
   .path-inputs label {
     min-width: 0;
-    width: 100%;
-    flex-basis: 100%;
   }
   .path-inputs > svg {
     display: none;
+  }
+  .path-inputs > .el-button {
+    grid-column: 1 / -1;
+    justify-self: end;
   }
   .path-result-heading .el-switch {
     margin-left: 0;
@@ -699,20 +1430,17 @@ onBeforeUnmount(() => {
     align-items: stretch;
     gap: 7px;
   }
-  .path-relation {
-    padding-left: 24px;
-    max-width: none;
-  }
 }
 .graph-tools {
   display: flex;
-  gap: 12px;
+  gap: 8px;
   align-items: center;
   flex-wrap: wrap;
   padding: 10px 12px;
   border: 1px solid var(--mes-border);
   border-radius: var(--mes-radius);
   background: var(--mes-surface-muted);
+  margin-bottom: 16px;
 }
 .graph-tools .el-input {
   width: 280px;
@@ -724,6 +1452,38 @@ onBeforeUnmount(() => {
 .graph-tools :deep(.el-button + .el-button) {
   margin: 0;
 }
+.graph-range {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  margin-inline-start: auto;
+  padding: 3px;
+  border: 1px solid var(--mes-border);
+  border-radius: var(--mes-radius-sm);
+  background: var(--mes-surface);
+}
+.graph-range button,
+.graph-list-link {
+  min-height: 34px;
+  padding: 5px 9px;
+  border: 0;
+  border-radius: var(--mes-radius-sm);
+  color: var(--mes-text-secondary);
+  background: transparent;
+  font: inherit;
+  font-size: 13px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.graph-range button[aria-pressed='true'],
+.graph-range button:hover,
+.graph-list-link:hover {
+  color: var(--mes-primary);
+  background: var(--mes-primary-soft);
+}
+.graph-range button[aria-pressed='true'] {
+  font-weight: 650;
+}
 .graph-count {
   margin-left: auto;
   color: var(--mes-text-secondary);
@@ -733,18 +1493,78 @@ onBeforeUnmount(() => {
 .graph-workspace {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: 'canvas';
+  gap: 16px;
+  align-items: start;
 }
 .graph-workspace.has-selection {
-  grid-template-columns: minmax(0, 1fr) 290px;
+  grid-template-columns: minmax(0, 1fr) minmax(245px, 27%);
+  grid-template-areas: 'canvas detail';
 }
 .graph-stage {
+  grid-area: canvas;
   min-width: 0;
   position: relative;
-  margin-top: 10px;
+  isolation: isolate;
+  border: 1px solid var(--mes-border);
+  border-radius: var(--mes-radius);
+  background: var(--mes-surface);
+  overflow: hidden;
+}
+.graph-stage-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  min-height: 52px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--mes-border);
+}
+.graph-stage-caption,
+.graph-stage-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px 10px;
+  flex-wrap: wrap;
+}
+.graph-stage-caption strong {
+  color: var(--mes-text);
+  font-size: 14px;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+.graph-wheel-toggle[aria-pressed='true'] {
+  color: var(--mes-primary);
+  background: var(--mes-primary-soft);
+}
+@media (max-width: 800px), (pointer: coarse) {
+  .graph-wheel-toggle {
+    display: none;
+  }
+}
+.graph-viewport {
+  position: relative;
+  width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  background-color: var(--mes-surface-muted);
+  background-image: radial-gradient(circle, var(--mes-border) 0.7px, transparent 0.8px);
+  background-size: 18px 18px;
 }
 .graph-canvas {
-  height: clamp(380px, 46vh, 600px);
+  height: clamp(320px, 40vh, 445px);
   width: 100%;
+}
+.graph-canvas[tabindex="0"] {
+  cursor: grab;
+}
+.graph-canvas[tabindex="0"]:active {
+  cursor: grabbing;
+}
+.graph-canvas:focus-visible {
+  outline: 2px solid var(--mes-primary);
+  outline-offset: -2px;
 }
 .graph-help,
 .graph-hint {
@@ -752,6 +1572,36 @@ onBeforeUnmount(() => {
   font-size: 12px;
   line-height: 1.8;
   margin: 12px 0 0;
+}
+.graph-help {
+  margin: 0;
+  padding: 8px 12px;
+  border-top: 1px solid var(--mes-border);
+}
+.graph-expansion-feedback {
+  position: absolute;
+  top: 8px;
+  right: 10px;
+  max-width: calc(100% - 20px);
+  display: flex;
+  align-items: center;
+  gap: 0 8px;
+  flex-wrap: wrap;
+  padding: 2px 8px;
+  border: 1px solid var(--mes-border);
+  border-radius: var(--mes-radius-sm);
+  background: var(--mes-surface);
+  color: var(--mes-text);
+  font-size: 12px;
+  line-height: 24px;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+.graph-expansion-feedback button {
+  pointer-events: auto;
+}
+.graph-hint {
+  margin: 8px 0 12px;
 }
 .graph-empty {
   position: absolute;
@@ -774,9 +1624,11 @@ onBeforeUnmount(() => {
   margin: auto;
 }
 .graph-detail {
-  padding: 24px 0 24px 24px;
-  margin-left: 12px;
-  border-left: 1px solid var(--mes-border);
+  grid-area: detail;
+  padding: 16px;
+  border: 1px solid var(--mes-border);
+  border-radius: var(--mes-radius-sm);
+  background: var(--mes-surface);
   min-width: 0;
 }
 .detail-heading {
@@ -790,15 +1642,21 @@ onBeforeUnmount(() => {
   font-size: 14px;
 }
 .detail-heading button {
-  display: grid;
-  place-items: center;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  gap: 4px;
   border: 0;
   background: none;
   color: var(--mes-text-secondary);
   cursor: pointer;
-  width: 32px;
-  height: 32px;
+  min-width: 34px;
+  min-height: 34px;
+  padding: 0 8px;
   border-radius: 6px;
+  font: inherit;
+  font-size: 12px;
 }
 .detail-heading button:hover {
   background: var(--mes-primary-soft);
@@ -825,6 +1683,9 @@ onBeforeUnmount(() => {
 .graph-detail h4 {
   font-size: 13px;
   margin: 26px 0 10px;
+}
+.graph-source-title svg {
+  flex: none;
 }
 .graph-source {
   display: flex;
@@ -897,21 +1758,125 @@ onBeforeUnmount(() => {
   outline: 2px solid var(--mes-primary);
   outline-offset: 3px;
 }
-@media (max-width: 1050px) {
+.path-result {
+  grid-area: detail;
+}
+.answer-review .graph-workspace.has-selection {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: 'canvas' 'detail';
+}
+.answer-review .graph-stage {
+  margin-top: 0;
+}
+.answer-review .graph-canvas {
+  height: clamp(270px, 36vh, 380px);
+}
+.answer-review .graph-view-controls button {
+  width: 36px;
+  height: 36px;
+}
+.answer-review .graph-detail {
+  margin: 0;
+  padding: 12px;
+}
+.answer-review .detail-heading {
+  align-items: baseline;
+  gap: 8px 16px;
+  flex-wrap: wrap;
+  margin-bottom: 9px;
+}
+.review-detail-entity {
+  color: var(--mes-text-secondary);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.review-edge-label {
+  color: var(--mes-text-secondary);
+  font-size: 12px;
+  line-height: 1.5;
+  margin: 0 0 8px;
+  overflow-wrap: anywhere;
+}
+.answer-review .graph-source {
+  margin: 0 0 7px;
+  padding: 10px 12px;
+  border: 1px solid var(--mes-border);
+  border-radius: var(--mes-radius-sm);
+  background: var(--mes-surface-muted);
+  font-size: 13px;
+}
+.answer-review .graph-source:hover {
+  border-color: var(--mes-primary-border);
+  background: var(--mes-primary-soft);
+}
+.answer-review .graph-source-title {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  font-weight: 650;
+}
+.answer-review .graph-source-title svg {
+  align-self: center;
+}
+.answer-review .graph-source-title small {
+  margin: 0;
+  font-weight: 400;
+}
+.answer-review .graph-source-excerpt {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  margin-top: 5px;
+  color: var(--mes-text);
+}
+.answer-review .graph-text-list {
+  margin-top: 7px;
+  padding-top: 5px;
+  border-top: 0;
+}
+@container (max-width: 720px) {
   .graph-workspace.has-selection {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: 'canvas' 'detail';
   }
-  .graph-detail {
-    border-left: 0;
-    border-top: 1px solid var(--mes-border);
-    padding: 20px 0 0;
-    margin: 16px 0 0;
+}
+@media (max-height: 820px) and (min-width: 801px) {
+  .graph-explore-mode,
+  .graph-tools {
+    margin-bottom: 10px;
   }
-  .path-result {
-    border-left: 0;
-    border-top: 1px solid var(--mes-border);
-    padding: 20px 0 0;
-    margin: 16px 0 0;
+  .graph-tools {
+    padding-block: 6px;
+  }
+  .graph-stage-head {
+    min-height: 44px;
+    padding-block: 5px;
+  }
+  .knowledge-graph:not(.answer-review) .graph-canvas {
+    height: clamp(220px, calc(100dvh - 514px), 305px);
+  }
+}
+@media (max-width: 800px), (pointer: coarse) {
+  .graph-wheel-help,
+  .answer-review .graph-help {
+    display: none;
+  }
+  .graph-canvas[tabindex="0"] {
+    touch-action: none;
+  }
+  .detail-heading button,
+  .path-inputs :deep(.el-select__wrapper) {
+    min-height: var(--mes-touch-target);
+  }
+  .answer-review .graph-view-controls button {
+    width: var(--mes-touch-target);
+    height: var(--mes-touch-target);
+  }
+  .graph-list-link,
+  .graph-range button {
+    min-height: var(--mes-touch-target);
   }
 }
 @media (max-width: 640px) {
@@ -920,6 +1885,9 @@ onBeforeUnmount(() => {
   }
   .graph-count {
     margin-left: 0;
+  }
+  .graph-range {
+    margin-inline-start: 0;
   }
   .graph-text-columns {
     grid-template-columns: 1fr;

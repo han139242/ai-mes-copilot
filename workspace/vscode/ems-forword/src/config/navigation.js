@@ -131,10 +131,9 @@ moduleCatalog.ai = {
   title: 'AI 工作台',
   icon: 'bot',
   tone: 'blue',
-  description: '业务问答、看板解读、风险分析与智能写作',
+  description: '业务办理、指标问答与生产资料检索',
   entries: [
     { label: '进入 AI 工作台', path: '/ai/workbench', icon: 'bot', permission: 'ai:assistant:use' },
-    { label: '我的知识', path: '/ai/knowledge', icon: 'database', permission: 'ai:assistant:use' },
     { label: '执行监控', path: '/ai/agent-monitor', icon: 'monitor', permission: 'ai:assistant:use' },
     { label: '自动化规则', path: '/ai/automation', icon: 'workflow', permission: 'ai:assistant:use' },
     { label: '自动化任务', path: '/ai/tasks', icon: 'workflow', permission: 'ai:assistant:use' },
@@ -149,7 +148,6 @@ export const navigationGroups = [
     label: '重点能力',
     items: [
       { label: 'AI 工作台', icon: 'bot', path: '/ai/workbench', featured: true, permission: 'ai:assistant:use' },
-      { label: '我的知识', icon: 'database', path: '/ai/knowledge', permission: 'ai:assistant:use' },
       // 预警中心要在侧边栏能直接点到：它的"改限度"就在页面里的规则页签，
       // 只放在模块目录里等于没有入口。
       { label: '预警中心', icon: 'bell', path: '/ai/alert', permission: 'ai:assistant:use' },

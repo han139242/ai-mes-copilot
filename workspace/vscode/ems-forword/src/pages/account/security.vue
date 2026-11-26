@@ -50,7 +50,7 @@ async function loadStatus() {
 async function reset() {
   if (!password.value || loading.value) return;
   try {
-    await ElMessageBox.confirm('解绑后需要使用密码登录。你保存的人脸特征和认证记录将被删除。', '解绑本人人脸', {
+    await ElMessageBox.confirm('解绑后请使用密码登录。系统会删除你的人脸特征、采集及验证挑战记录，并保留解绑操作审计。', '解绑本人人脸', {
       confirmButtonText: '确认解绑',
       cancelButtonText: '保留',
       type: 'warning',

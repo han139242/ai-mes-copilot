@@ -28,6 +28,25 @@ class PrivateAssistantControllerTest {
         controller.dispatch(12L, new PrivateAssistantController.Dispatch("question",payload));
         verify(client).call(12L,"question",payload);
     }
+
+    @Test void questionDispatchPreservesTheVisibleHistoryIdAndExplicitNull() throws Exception {
+        PrivateAssistantClient client = mock(PrivateAssistantClient.class);
+        PrivateAssistantController controller = new PrivateAssistantController(client, mapper);
+        var anchored = mapper.readValue("""
+                {"action":"question","payload":{"sessionId":"session","previousHistoryId":17}}
+                """, PrivateAssistantController.Dispatch.class);
+        var withoutAnchor = mapper.readValue("""
+                {"action":"question","payload":{"sessionId":"session","previousHistoryId":null}}
+                """, PrivateAssistantController.Dispatch.class);
+
+        controller.dispatch(12L, anchored);
+        controller.dispatch(12L, withoutAnchor);
+
+        verify(client).call(12L, "question", Map.of("sessionId", "session", "previousHistoryId", 17));
+        verify(client).call(eq(12L), eq("question"), argThat(payload -> "session".equals(payload.get("sessionId"))
+                && payload.containsKey("previousHistoryId") && payload.get("previousHistoryId") == null));
+    }
+
     @Test void knowledgeDispatchCannotCallFaceVerificationOrEnrollment() {
         PrivateAssistantClient client=mock(PrivateAssistantClient.class);
         PrivateAssistantController controller=new PrivateAssistantController(client, mapper);

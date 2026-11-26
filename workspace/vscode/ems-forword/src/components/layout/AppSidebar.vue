@@ -2,7 +2,7 @@
 import { computed, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import AppIcon from '@/components/common/AppIcon.vue';
-import { appName, appShortName, appLogo } from '@/config/branding';
+import { appName, appLogo, sidebarBrandName } from '@/config/branding';
 import { getNavigationGroups, getNavigationItems } from '@/config/navigation';
 import { openAiAssistant } from '@/utils/app-events';
 import { backendConnection, backendConnectionLabel } from '@/utils/service-connection';
@@ -23,6 +23,8 @@ const navigationItems = computed(() => getNavigationItems());
 const navigationGroups = computed(() => getNavigationGroups());
 // 当前路由路径交给Element Plus高亮正在访问的菜单项。
 const activePath = computed(() => route.path);
+const sidebarBrandTitle = sidebarBrandName.replace(/\s+MES$/i, '');
+const sidebarBrandSuffix = sidebarBrandName.slice(sidebarBrandTitle.length).trim();
 // 移动端始终显示完整抽屉菜单，只有桌面端collapsed才折叠为图标栏。
 const menuCollapsed = computed(() => props.collapsed && !props.mobile);
 const searchKeyword = ref('');
@@ -94,7 +96,8 @@ function openFirstSearchResult() {
         <img :src="appLogo" alt="" width="26" height="26" />
       </span>
       <div v-show="!menuCollapsed" class="brand-copy">
-        <strong>{{ appShortName }}</strong>
+        <strong>{{ sidebarBrandTitle }}</strong>
+        <span v-if="sidebarBrandSuffix">{{ sidebarBrandSuffix }}</span>
       </div>
     </div>
 
@@ -301,30 +304,43 @@ function openFirstSearchResult() {
   flex: none;
   align-items: center;
   justify-content: center;
-  border: 1px solid var(--mes-sidebar-featured-border);
-  border-radius: 7px;
-  background: var(--mes-sidebar-raised);
 }
 
 .sidebar-logo img {
   display: block;
   object-fit: contain;
+  filter: hue-rotate(58deg) saturate(1.7) brightness(0.88);
+}
+
+:root[data-theme='dark'] .sidebar-logo img {
+  filter: brightness(0) invert(0.93);
 }
 
 .brand-copy {
   display: flex;
   min-width: 0;
-  flex-direction: column;
+  align-items: baseline;
+  gap: 7px;
 }
 
 .brand-copy strong {
   overflow: hidden;
-  color: var(--mes-sidebar-active-text);
-  font-size: 14px;
-  font-weight: 600;
-  letter-spacing: 0.2px;
+  color: var(--mes-header-text);
+  font-family: 'Noto Serif SC', 'Songti SC', 'SimSun', serif;
+  font-size: 20px;
+  font-weight: 750;
+  letter-spacing: 0.03em;
   line-height: 1.25;
+  text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.brand-copy > span {
+  flex: none;
+  color: var(--mes-sidebar-active-text);
+  font-size: 10px;
+  font-weight: 750;
+  letter-spacing: 0.13em;
 }
 
 .sidebar-scroll {

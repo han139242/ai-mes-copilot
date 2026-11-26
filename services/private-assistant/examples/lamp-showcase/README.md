@@ -28,12 +28,43 @@ $env:PYTHONPATH=(Join-Path (Get-Location) 'services\private-assistant')
 
 真实建图/生成须明确授权。`activate_showcase.py`只支持预置`lamp_quality`演示账号，须先经MES登录和私有知识权限检查，且目标库必须为空或仅包含本套完全相同的文件。必须显式传`--allow-model`；2026-11-10起按维护者要求，`--max-new-calls`默认0表示不设本地次数上限，正整数可选，不再固定最多20次。每个上传任务在提交前签名绑定完整来源清单和调用策略，后台接手仍验证；部分导入不外发。旧的有限授权任务不被重跑扩大。原持久调用记录保留，仍受模型平台的余额、限流和资料处理同意约束；不支持替换其他原件、清空文件、修改本人模板或绕过MES权限。
 
+## 在隔离管理员账号发布图谱
+
+[管理员演练导入脚本](../../scripts/activate_showcase_admin.py)适用于 Windows 阶段 2 独立环境。使用前确认以下条件。 [部署说明](../../README.md)
+
+- 前端代理为 `http://127.0.0.1:5181`，私有数据目录为 `D:\AI-MES-Stage2\data`，专用 PostgreSQL 为 `127.0.0.1:55432`。脚本通过 MES 登录验证演练管理员 `admin`（用户 ID 1），请使用此实例的演练口令。
+- 管理员资料库已保留两份准确的 v1 合成原件。将 [01-product.md](../lamp-demo/01-product.md) 和 [02-inspection.md](../lamp-demo/02-inspection.md) 分别按原字节复制为 `合成示例-01-product.md`、`合成示例-02-inspection.md` 后上传。已有文件时先核对名称、版本与内容。脚本允许库中有同一构建包的既有文件，遇到其他文件、重名或哈希不同时会停止。
+- 模型已配置，且管理员已在资料偏好里同意模型处理并开启自动建图。将 `--bundle` 指向构建输出根目录，该目录应含 `manifest.json` 和 `上传这10份` 子目录。脚本会核对十份合成资料的哈希。
+
+在仓库根目录运行以下预检。管理员口令仅在运行期间由进程环境提供。脚本要求显式传 `--allow-model` 和正整数 `--max-new-calls`，预检只核验环境及资料，不上传或发起模型调用。
+
+```powershell
+. .\scripts\load-stage2-environment.ps1
+$env:PYTHONPATH = Join-Path (Get-Location) 'services\private-assistant'
+$python = 'D:\AI-MES-Stage2\.venv\Scripts\python.exe'
+$bundle = Read-Host '输入合成资料构建输出根目录'
+$report = Join-Path 'D:\AI-MES-Stage2\evidence' ('showcase-admin-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+$limit = [int](Read-Host '输入本轮获准的新增模型调用上限')
+$check = @('--check-only')
+$password = Read-Host '输入隔离演练的管理员口令' -AsSecureString
+$env:MES_GATEWAY_TEST_PASSWORD = [pscredential]::new('admin', $password).GetNetworkCredential().Password
+try {
+    & $python .\services\private-assistant\scripts\activate_showcase_admin.py --bundle $bundle --output $report --allow-model --max-new-calls $limit @check
+    if ($LASTEXITCODE -ne 0) { throw '管理员演练核验失败' }
+} finally {
+    Remove-Item Env:MES_GATEWAY_TEST_PASSWORD -ErrorAction SilentlyContinue
+    $password.Dispose()
+}
+```
+
+预检通过且已授权本轮调用后，将 `$check` 改为 `@()` 再运行。同一构建包可重跑，脚本只补缺失资料，保留原件和历史。核验报告写入指定目录的 `live-results.json`，可检查 `graphReady`、`sourceVersionsVerifiedInGraph`、`nodes`、`edges` 和 `newModelCalls`。本机管理员使用两份原样例及十份合成资料实测读取 **39 个实体、82 条关系**。新环境的数量以实际报告为准。 [课堂验收记录](../../../../docs/STAGE2_FINAL_REVIEW_20261125.md)
+
 ## 推荐展示顺序
 
-1. 登录“质检员”演示账号，打开“我的知识”，展示10份资料及五种格式；管理员原库作为另一用户的隔离对照。
+1. 登录已按上节准备的管理员演练账号，在 AI 工作台打开「资料库」展示合成资料及格式。预置质检员演练账号也可按前述激活脚本使用自己的资料库。
 2. 提问“L100当前生效的驱动板是什么”，打开引用，核对文件、版本与原文位置。
 3. 选择融合，提问“L100的驱动板、装配工序和检验规范怎样关联”，查看多个原文来源和实际关系线索。
-4. 图谱中搜索L100，展开关系，打开节点/边来源，再还原完整图谱。
+4. 从 AI 工作台打开「知识图谱 → 产品全景」，在图中定位 L100，点选节点或连线查看原文。展开直接关联后，用「收起上一步」回到原范围。切换「变更研判」核对 ECO-L100-02。
 5. 提问“ECO-L100-02批准了吗，现在能换DRV-08吗”，核对“未批准”和“当前DRV-07”两个条件。
 6. 提问“L100的色温误差合格限值是多少”，核对系统没有补造阈值；查询实时库存应转原业务助手。
 7. 用单独临时文件演示上传、更新、下载和删除，不覆盖这套基线。切换账号，核对目录与历史隔离。

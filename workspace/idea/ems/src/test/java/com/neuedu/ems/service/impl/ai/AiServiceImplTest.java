@@ -52,6 +52,38 @@ import static org.mockito.Mockito.when;
 
 class AiServiceImplTest {
     @Test
+    void enablingWebKeepsTheWorkOrderQueryAndAddsPublicEvidenceWhenAsked() {
+        var service = createService(new AiProperties(), new OkHttpClient(), mock(DashboardService.class));
+        var router = mock(AiIntentRouter.class);
+        var assistant = mock(PrivateAssistantClient.class);
+        service.setIntentRouter(router);
+        service.setResearchService(new AiResearchService(null, null, null, assistant, objectMapper));
+        var route = new AiIntentRouter.RouteResult("work_order_detail", Map.of("workOrderNo", "WO-20261121-005"), true);
+        when(router.route(any(), any(), any())).thenReturn(route);
+        when(router.execute(route)).thenReturn(queryResult("这张工单尚未下达。", "LAMP-M05"));
+        var context = Map.<String, Object>of("source", "ai-workbench", "webSearch", true);
+        var request = chatRequest("查 WO-20261121-005 工单当前状态");
+        request.setContext(context);
+        var plain = service.agentChat(request, admin(), 7L);
+        assertEquals("work_order_detail", plain.get("intent"));
+        assertEquals("这张工单尚未下达。", plain.get("answer"));
+        verifyNoInteractions(assistant);
+
+        when(assistant.call(any(), any(), any())).thenReturn(Map.of(
+                "publicSources", List.of(Map.of("id", "W1", "title", "工单开工准备", "url", "https://example.org/prepare",
+                        "site", "Example", "excerpt", "开工前核对工单用料。", "date", "", "readable", false)),
+                "privateSources", List.of(), "checks", List.of(), "notices", List.of()));
+        request.setQuestion(request.getQuestion() + "，参考行业做法给开工准备建议");
+        var mixed = service.agentChat(request, admin(), 7L);
+        assertEquals("work_order_detail", mixed.get("intent"));
+        assertTrue(mixed.get("answer").toString().contains("这张工单尚未下达。"));
+        assertTrue(mixed.get("answer").toString().contains("[W1]"));
+        assertTrue(mixed.get("blocks").toString().contains("LAMP-M05"));
+        verify(assistant).call(7L, "research.evidence", Map.of(
+                "topic", "public", "publicQuery", "制造业 工单 参考行业做法给开工准备建议", "localQuery", ""));
+    }
+
+    @Test
     void mixedActionAndStatusRequestKeepsTheRequestedAction() {
         var service = createService(enabledProperties(), new OkHttpClient(), mock(DashboardService.class));
         var router = mock(AiIntentRouter.class);

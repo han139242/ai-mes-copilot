@@ -65,6 +65,47 @@ def test_exact_identifier_recovers_past_dense_limit_and_excludes_stale_chunks(mo
     assert "所选资料中没有找到" in missed["answer"]
 
 
+@pytest.mark.skipif(os.environ.get("PRIVATE_INTEGRATION") != "1", reason="requires dedicated PostgreSQL")
+def test_deeper_document_candidates_fill_the_pool_without_leaving_the_active_version(monkeypatch):
+    import numpy as np
+    from assistant import vectors
+
+    settings = Settings(llm_url="", llm_key="", llm_model="")
+    dbs = Databases(settings)
+    uid = 216_000_000_000 + int(uuid.uuid4().hex[:8], 16)
+    dbs.ensure(uid)
+    kb = Knowledge(settings, dbs)
+    monkeypatch.setattr(vectors, "embed", lambda *args, **kwargs: np.eye(1, settings.embedding_dim))
+    examples = (
+        ("重复点检记录.txt", "检查工位夹具的外观", 41, (1, 0), 1),
+        ("检验规范.txt", "规范要求先检查绝缘，再测亮度", 1, (0.8, 0.6), 1),
+        ("停用规范.txt", "已经停用的检查规则", 1, (0.9, 0.44), 0),
+    )
+    document_ids = [kb.upload(uid, name, content.encode())["id"] for name, content, *_ in examples]
+    with dbs.connect(uid) as db:
+        for document_id, (_, content, count, coordinates, version) in zip(document_ids, examples):
+            row = db.execute("SELECT hash FROM documents WHERE id=%s", (document_id,)).fetchone()
+            db.execute("UPDATE documents SET vector_version=1,active_hash=hash,active_name=name WHERE id=%s",
+                       (document_id,))
+            vector = str([*coordinates, *([0] * (settings.embedding_dim - 2))])
+            for i in range(count):
+                db.execute("""INSERT INTO knowledge_chunks
+                    (id,document_id,document_version,document_hash,locator,content,embedding,model)
+                    VALUES (%s,%s,%s,%s,%s,%s,%s::vector,%s)""",
+                    (f"{document_id}-{i:02}", document_id, version, row["hash"], f"行 {i + 1}",
+                     content, vector, settings.embedding_model))
+    dominant, relevant, stale = document_ids
+    result = kb.vectors.retrieve(uid, "台灯检验规范有哪些？")
+    assert len([row for row in result if row["documentId"] == dominant]) == 3
+    assert relevant in {row["documentId"] for row in result}
+    assert stale not in {row["documentId"] for row in result}
+
+    with dbs.connect(uid) as db:
+        scope = kb.resolve_source_scope(db, {"documentId": dominant, "version": 1})
+    scoped = kb.vectors.retrieve(uid, "台灯检验规范有哪些？", source_scope=scope)
+    assert len(scoped) == 3 and {row["documentId"] for row in scoped} == {dominant}
+
+
 @pytest.mark.skipif(os.environ.get("PRIVATE_INTEGRATION") != "1", reason="requires dedicated PostgreSQL and local models")
 def test_scoped_followup_stays_with_visible_subject_and_published_version():
     settings = Settings(llm_url="", llm_key="", llm_model="")
@@ -119,6 +160,129 @@ def test_scoped_followup_stays_with_visible_subject_and_published_version():
     assert result["followupTarget"] == "L100"
     assert any("SKY-742" in citation["text"] for citation in result["citations"])
     assert all(citation["version"] == 2 and "SKY-731" not in citation["text"] for citation in result["citations"])
+
+
+@pytest.mark.skipif(os.environ.get("PRIVATE_INTEGRATION") != "1", reason="requires dedicated PostgreSQL and local models")
+def test_all_sources_followup_requires_one_current_grounded_subject(monkeypatch):
+    settings = Settings(llm_url="", llm_key="", llm_model="")
+    dbs = Databases(settings)
+    uid = 221_000_000_000 + int(uuid.uuid4().hex[:8], 16)
+    dbs.ensure(uid)
+    kb = Knowledge(settings, dbs)
+    content = "L100 的示例检验码为 SKY-731。\nL200 的示例检验码为 CLOUD-928。"
+    document = kb.upload(uid, "合成全库检验码.txt", content.encode())
+    kb.rebuild(uid, document["jobId"])
+    queries = []
+    retrieve = kb.vectors.retrieve
+
+    def capture_query(uid, question, **kwargs):
+        queries.append(question)
+        return retrieve(uid, question, **kwargs)
+
+    monkeypatch.setattr(kb.vectors, "retrieve", capture_query)
+    reference = "它的示例检验码是什么？"
+
+    def check_clarification(session):
+        before = len(queries)
+        result = kb.ask(uid, reference, "rag", session=session)
+        assert result.get("needsSubject") and not result["citations"] and not result["generated"]
+        assert len(queries) == before
+
+    check_clarification("empty")
+    compare = kb.ask(uid, "比较 L100 和 L200 的检验码", "rag", session="multi")
+    assert compare["citations"]
+    check_clarification("multi")
+    assert kb.ask(uid, "L100 的示例检验码是什么？", "rag", session="valid")["citations"]
+    following = kb.ask(uid, reference, "rag", session="valid")
+    assert following["followupTarget"] == "L100" and queries[-1] == f"L100；{reference}"
+    assert any("SKY-731" in row["text"] for row in following["citations"])
+    assert all("CLOUD-928" not in row["text"] for row in following["citations"])
+    assert kb.ask(uid, "L200 的示例检验码是什么？", "rag", session="stale")["citations"]
+    updated = kb.upload(uid, "合成全库检验码.txt", content.replace("CLOUD-928", "CLOUD-929").encode(),
+                        document["id"])
+    kb.rebuild(uid, updated["jobId"])
+    check_clarification("stale")
+    fresh = kb.ask(uid, "L200 的示例检验码是什么？", "rag", session="stale")
+    assert any("CLOUD-929" in row["text"] and row["version"] == 2 for row in fresh["citations"])
+
+
+@pytest.mark.skipif(os.environ.get("PRIVATE_INTEGRATION") != "1", reason="requires dedicated PostgreSQL and local models")
+def test_domain_references_clarify_without_one_subject_but_named_questions_retrieve(monkeypatch):
+    settings = Settings(llm_url="", llm_key="", llm_model="")
+    dbs = Databases(settings)
+    uid = 221_500_000_000 + int(uuid.uuid4().hex[:8], 16)
+    dbs.ensure(uid)
+    kb = Knowledge(settings, dbs)
+    document = kb.upload(uid, "合成驱动板检验规范.txt", (
+        "DRV-07 恒流调光版驱动板的检验规范：高档亮度 315 到 345 勒克斯。\n"
+        "DRV-08 线性调光版驱动板的检验规范：高档亮度 290 到 320 勒克斯。"
+    ).encode())
+    kb.rebuild(uid, document["jobId"])
+    queries = []
+    retrieve = kb.vectors.retrieve
+
+    def track_query(uid, question, **kwargs):
+        queries.append(question)
+        return retrieve(uid, question, **kwargs)
+
+    monkeypatch.setattr(kb.vectors, "retrieve", track_query)
+    comparison = kb.ask(uid, "比较 DRV-07 和 DRV-08 的检验规范", "rag", session="comparison")
+    assert comparison["citations"] and not comparison["missingIdentifiers"]
+    wrong = []
+    for question in ("这个驱动板的检验规范是什么？", "这块驱动板呢？", "这道工序有什么要求？",
+                     "这批物料需要复检吗？", "这台设备如何点检？", "刚才那个部件的规格是什么？"):
+        for session, previous_id in (("empty", None), ("comparison", comparison["historyId"])):
+            before = len(queries)
+            answer = kb.ask(uid, question, "rag", session=session, previous_history_id=previous_id)
+            if not answer.get("needsSubject") or answer["citations"] or len(queries) != before:
+                wrong.append((question, session, len(answer["citations"])))
+    assert not wrong
+
+    for question in ("这块驱动板 DRV-07 的检验规范是什么？", "恒流调光版驱动板的检验规范是什么？",
+                     "这个恒流调光版驱动板有什么检验要求？", "这个驱动板「恒流调光版」的检验规范是什么？"):
+        answer = kb.ask(uid, question, "rag", session="comparison", previous_history_id=comparison["historyId"])
+        assert queries[-1] == question and not answer.get("needsSubject")
+        assert any("DRV-07" in row["text"] and "315 到 345" in row["text"] for row in answer["citations"])
+    anchored = kb.ask(uid, "DRV-07 的检验规范是什么？", "rag", session="single")
+    followed = kb.ask(uid, "这块驱动板呢？", "rag", session="single", previous_history_id=anchored["historyId"])
+    assert followed["followupTarget"] == "DRV-07" and followed["citations"]
+    assert all("DRV-08" not in row["text"] for row in followed["citations"])
+
+
+@pytest.mark.skipif(os.environ.get("PRIVATE_INTEGRATION") != "1", reason="requires dedicated PostgreSQL and local models")
+def test_dispatch_preserves_the_visible_all_sources_followup_anchor(monkeypatch):
+    from assistant import app as private_app
+
+    settings = Settings(llm_url="", llm_key="", llm_model="")
+    dbs = Databases(settings)
+    uid = 222_000_000_000 + int(uuid.uuid4().hex[:8], 16)
+    dbs.ensure(uid)
+    kb = Knowledge(settings, dbs)
+    document = kb.upload(uid, "合成检验对照.txt",
+                         "L100 示例检验码是 SKY-731。\nL200 示例检验码是 CLOUD-928。".encode())
+    kb.rebuild(uid, document["jobId"])
+    monkeypatch.setattr(private_app, "databases", dbs)
+    monkeypatch.setattr(private_app, "knowledge", kb)
+
+    def ask(question, session="visible", **payload):
+        return private_app.dispatch(uid, "question", {"question": question, "mode": "rag", "sessionId": session,
+                                                       **payload})
+
+    visible = ask("L100 的示例检验码是什么？")
+    hidden = ask("L200 的示例检验码是什么？")
+    reference = "它的示例检验码呢？"
+    assert visible["historyId"] < hidden["historyId"]
+    assert ask(reference, previousHistoryId=None).get("needsSubject")
+    result = ask(reference, previousHistoryId=visible["historyId"])
+    assert result.get("followupTarget") == "L100"
+    assert any("SKY-731" in row["text"] for row in result["citations"])
+    assert all("CLOUD-928" not in row["text"] for row in result["citations"])
+    assert ask(reference, session="another", previousHistoryId=visible["historyId"]).get("needsSubject")
+    with pytest.raises(ValueError, match="上一问编号无效"):
+        ask(reference, previousHistoryId=True)
+
+    legacy = ask("L200 的示例检验码是什么？", session="legacy")
+    assert legacy["citations"] and ask(reference, session="legacy").get("followupTarget") == "L200"
 
 
 @pytest.mark.skipif(os.environ.get("PRIVATE_INTEGRATION") != "1", reason="requires dedicated PostgreSQL and local models")
@@ -318,3 +482,56 @@ def test_task_lock_contention_is_retryable_instead_of_stuck_running(monkeypatch)
         assert db.execute("SELECT state FROM jobs WHERE id=%s",(job,)).fetchone()["state"]=="failed"
     kb.retry(uid,job); kb.rebuild(uid,job)
     assert kb.listing(uid)["ragReady"]
+
+
+@pytest.mark.skipif(os.environ.get("PRIVATE_INTEGRATION") != "1", reason="requires dedicated PostgreSQL")
+def test_a_graph_answer_cannot_be_saved_after_its_generation_changes():
+    settings = Settings(llm_url="", llm_key="", llm_model="")
+    databases = Databases(settings)
+    uid = 225_000_000_000 + int(uuid.uuid4().hex[:8], 16)
+    databases.ensure(uid)
+    knowledge = Knowledge(settings, databases)
+    with databases.locked(uid) as db:
+        state = db.execute(
+            "UPDATE private_state SET generation='old' WHERE id=1 RETURNING *"
+        ).fetchone()
+        db.execute("UPDATE private_state SET generation='new' WHERE id=1")
+
+    with pytest.raises(ValueError, match="图谱已更新"):
+        knowledge.remember(uid, "L100 的工序关系", "graph-session", state, {"mode": "fusion"})
+    assert knowledge.remember(uid, "L100 的检验规范", "rag-session", state, {"mode": "rag"})["historyId"]
+
+
+@pytest.mark.skipif(os.environ.get("PRIVATE_INTEGRATION") != "1", reason="requires dedicated PostgreSQL")
+def test_listing_reads_document_publication_and_catalog_revision_from_the_same_snapshot(monkeypatch):
+    settings = Settings(llm_url="", llm_key="", llm_model="")
+    databases = Databases(settings)
+    uid = 226_000_000_000 + int(uuid.uuid4().hex[:8], 16)
+    databases.ensure(uid)
+    knowledge = Knowledge(settings, databases)
+    first = knowledge.upload(uid, "图纸.txt", "当前版本".encode())
+    with databases.locked(uid) as db:
+        db.execute("UPDATE documents SET vector_version=1,active_hash=hash,active_name=name")
+        db.execute("UPDATE private_state SET answer_revision=1 WHERE id=1")
+    knowledge.upload(uid, "图纸.txt", "待发布版本".encode(), first["id"])
+    connect = databases.connect
+
+    @contextmanager
+    def publish_during_listing(user):
+        with connect(user) as db:
+            class Reader:
+                def execute(self, sql, *args):
+                    rows = db.execute(sql, *args)
+                    if "FROM documents WHERE NOT deleted ORDER BY created DESC" in sql:
+                        with connect(user) as writer:
+                            writer.execute("UPDATE documents SET vector_version=2,active_hash=hash")
+                            writer.execute("UPDATE private_state SET answer_revision=2 WHERE id=1")
+                    return rows
+            yield Reader()
+
+    with monkeypatch.context() as patch:
+        patch.setattr(databases, "connect", publish_during_listing)
+        before = knowledge.listing(uid)
+    assert before["documents"][0]["vector_version"] == before["answer_revision"] == 1
+    after = knowledge.listing(uid)
+    assert after["documents"][0]["vector_version"] == after["answer_revision"] == 2

@@ -6,6 +6,7 @@ against the current document versions whenever a sheet is returned.
 import re
 import uuid
 from psycopg.types.json import Jsonb
+from .system_library import catalog
 
 
 def source_status(citations, documents):
@@ -38,9 +39,9 @@ class ReviewNotes:
                 version INTEGER NOT NULL DEFAULT 1,
                 created TIMESTAMPTZ NOT NULL DEFAULT now(), updated TIMESTAMPTZ NOT NULL DEFAULT now())''')
 
-    @staticmethod
-    def documents(db):
-        return db.execute('SELECT id,version,vector_version,hash,active_hash,deleted FROM documents').fetchall()
+    def documents(self, db, uid):
+        private = db.execute('SELECT id,version,vector_version,hash,active_hash,deleted FROM documents').fetchall()
+        return [*private, *(doc.metadata() for doc in catalog(self.dbs.s, uid))]
 
     @staticmethod
     def present(row, documents):
@@ -50,7 +51,7 @@ class ReviewNotes:
         with self.dbs.locked(uid) as db:
             self.ensure(db)
             rows = db.execute('SELECT * FROM review_notes ORDER BY updated DESC,id LIMIT 50').fetchall()
-            docs = self.documents(db)
+            docs = self.documents(db, uid)
         return [self.present(row, docs) for row in rows]
 
     def add(self, uid, payload):
@@ -61,13 +62,13 @@ class ReviewNotes:
             self.ensure(db)
             existing = db.execute('SELECT * FROM review_notes WHERE history_id=%s', (identity,)).fetchone()
             if existing:
-                return self.present(existing, self.documents(db))
+                return self.present(existing, self.documents(db, uid))
             history = db.execute('SELECT question,response,valid FROM history WHERE id=%s', (identity,)).fetchone()
             if not history or not history['valid']:
                 raise ValueError('该答复不存在或依据已变化，请重新核对后保存')
             answer = history['response']
             citations = answer.get('citations') or []
-            docs = self.documents(db)
+            docs = self.documents(db, uid)
             if not source_status(citations, docs)['fresh']:
                 raise ValueError('该答复没有当前有效的资料来源，不能建立研判工作单')
             if db.execute('SELECT count(*) AS n FROM review_notes').fetchone()['n'] >= 50:
@@ -108,7 +109,7 @@ class ReviewNotes:
                 (title.strip(), comment, Jsonb(cleaned), identity, version)).fetchone()
             if not row:
                 raise ValueError('工作单已在别处更新或删除，请刷新后重新编辑；当前草稿仍保留')
-            docs = self.documents(db)
+            docs = self.documents(db, uid)
         return self.present(row, docs)
 
     def delete(self, uid, payload):

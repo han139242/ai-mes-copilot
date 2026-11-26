@@ -103,7 +103,55 @@
   --el-fill-color-blank: var(--mes-surface);
 }
 
-/* Alternate navigation retains the same content surfaces and component geometry. */
+/* The default palette carries the login's blue into the sidebar and workspace. */
+:root[data-theme='blue'] {
+  --mes-primary: #0b59bc;
+  --mes-primary-hover: #094b9e;
+  --mes-primary-active: #083b78;
+  --mes-primary-soft: #e4effe;
+  --mes-primary-border: #c3d7f2;
+  --mes-primary-rgb: 11 89 188;
+  --mes-accent: #4075aa;
+  --mes-accent-hover: #0b59bc;
+  --mes-accent-soft: #eaf2fc;
+  --mes-accent-border: #cbdcf0;
+  --mes-accent-rgb: 64 117 170;
+  --mes-header-bg: #fcfdff;
+  --mes-header-hover: #edf4ff;
+  --mes-header-text: #162e4a;
+  --mes-header-muted: #506782;
+  --mes-header-border: #d5e1ef;
+  --mes-header-control-bg: #f2f6fb;
+  --mes-header-control-text: #415a76;
+  --mes-header-divider: #d5e1ef;
+  --mes-brand-bg: #edf3fb;
+  --mes-sidebar: #edf3fb;
+  --mes-sidebar-raised: #f7faff;
+  --mes-sidebar-text: #304862;
+  --mes-sidebar-muted: #536b86;
+  --mes-sidebar-border: #d0deee;
+  --mes-sidebar-active: #dfeafe;
+  --mes-sidebar-active-text: #064b9e;
+  --mes-sidebar-featured: #e9f1fc;
+  --mes-sidebar-featured-border: #cadbf1;
+  --mes-sidebar-group: #506880;
+  --mes-command-border: #d5e1ef;
+  --mes-command-accent: #0b59bc;
+  --mes-data: #4075aa;
+  --mes-data-soft: #eaf2fc;
+  --mes-bg: #f0f5fc;
+  --mes-surface: #ffffff;
+  --mes-surface-muted: #f6f9fd;
+  --mes-tabs-bg: #fcfdff;
+  --mes-tab-surface: #e5effd;
+  --mes-border: #d5e1ef;
+  --mes-border-strong: #b9cde4;
+  --mes-text: #172f4b;
+  --mes-text-secondary: #3d5470;
+  --mes-text-muted: #526b86;
+}
+
+/* Alternate navigation retains the same component geometry. */
 :root[data-theme='dark'] {
   --mes-header-bg: #223544;
   --mes-header-hover: #314959;

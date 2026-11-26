@@ -46,6 +46,9 @@ def authorize_model(settings, payload):
 
 
 async def run(payload):
+    if payload['action'] == 'graph':
+        return await browse_graph(payload['generation'], payload.get('search') or '*')
+
     from fastembed import TextEmbedding
     from lightrag import LightRAG, QueryParam
     from lightrag.utils import EmbeddingFunc
@@ -107,9 +110,6 @@ async def run(payload):
             return {"indexed": len(docs), "generation": generation,"normalizedAliases":aliases}
         if payload["action"] == "normalize":
             return {"normalizedAliases":await normalize_graph(rag)}
-        if payload["action"] == "graph":
-            graph = await rag.get_knowledge_graph(node_label=payload.get("search") or "*", max_depth=2, max_nodes=160)
-            return graph.model_dump() if hasattr(graph, "model_dump") else vars(graph)
         if payload["action"] == "probe":
             return {"ready": True, "generation": generation}
         modes = {"rag": "naive", "graph": "hybrid", "fusion": "mix"}
@@ -133,6 +133,32 @@ async def run(payload):
         return {"answer": answer, "data": data, "mode": mode}
     finally:
         await rag.finalize_storages()
+
+
+async def browse_graph(generation, search):
+    # Reading a published graph only needs the same AGE storage used for indexing.
+    from lightrag.constants import DEFAULT_MAX_GRAPH_NODES
+    from lightrag.kg.postgres_impl import PGGraphStorage
+    from lightrag.kg.shared_storage import initialize_share_data
+    from lightrag.namespace import NameSpace
+    from lightrag.utils import get_env_value
+
+    initialize_share_data()
+    storage = PGGraphStorage(
+        namespace=NameSpace.GRAPH_STORE_CHUNK_ENTITY_RELATION,
+        workspace=generation,
+        global_config={
+            'max_graph_nodes': get_env_value('MAX_GRAPH_NODES', DEFAULT_MAX_GRAPH_NODES, int),
+            'vector_storage': 'PGVectorStorage',
+        },
+        embedding_func=None,
+    )
+    try:
+        await storage.initialize()
+        graph = await storage.get_knowledge_graph(node_label=search, max_depth=2, max_nodes=160)
+        return graph.model_dump()
+    finally:
+        await storage.finalize()
 
 
 if __name__ == "__main__":

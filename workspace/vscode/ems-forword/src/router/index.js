@@ -53,8 +53,11 @@ const routes = [
       {
         path: 'ai/knowledge',
         name: 'PrivateKnowledge',
-        component: () => import('@/pages/ai/private-knowledge.vue'),
-        meta: { title: '我的知识', icon: 'database', permission: 'ai:assistant:use' },
+        redirect: ({ query, hash }) => ({
+          name: 'AiWorkbench',
+          query: { ...query, scope: 'knowledge' },
+          hash,
+        }),
       },
       {
         path: 'mdm/manufacturing-preparation',

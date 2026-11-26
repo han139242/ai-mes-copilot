@@ -11,11 +11,11 @@ DeepSeek 将应用侧的联网搜索、网页读取、文件处理、语音与�
 | 能力 | AI-MES 的实现与依据 |
 |---|---|
 | 独立 OCR | 选择 PDF、PNG 或 JPEG，先本机检查页码。混合 PDF 默认建议无文字层的页，用户可手动补选。确认后只发送所选页的渲染图，保留本机文字；OCR 截断、缺页或重复页会阻止进入校对。核对型号、批次号、数字与单位后才创建版本和索引任务。相同原件局部重做时保留其他已校对页。点击引用可查看对应版本的扫描原页。 [OCR API](https://api-docs.deepseek.com/guides/ocr/) |
-| 独立 Search / Fetch | “公开资料”只提交当前输入的公开关键词或明确选择的链接。显示标题、域名、原网页和摘要，允许在应用内读取已配置的 HTTPS 站点正文。正文以文本展示，查阅结果不自动入库，也不进入业务计划。 [Search / Fetch API](https://api-docs.deepseek.com/guides/search/) |
-| 独立 ASR | 浏览器可录 30 秒，或选择合规 WAV。用户点击转写才发送，核对后填入问答草稿，保留既有文本。车间编号和数值须人工核对。浏览器录音需要 HTTPS 或本机访问。 [ASR API](https://api-docs.deepseek.com/guides/asr/) · [W3C 媒体采集规范](https://www.w3.org/TR/mediacapture-streams/) |
+| 独立 Search / Fetch | AI 工作台在业务问答里开启“联网搜索”，按问题补充公开依据。库存、订单等查询仍读业务记录。涉及公开资料的复合提问把业务结果、补充建议和出处放在同一条答复中。我的知识可直接搜索并查阅网页来源。 [Search / Fetch API](https://api-docs.deepseek.com/guides/search/) |
+| 独立 ASR | 点击“语音输入”开始录音，点“完成并转写”后将文字追加到输入框。编号和数值可在发送问题前核对。麦克风不可用时可导入录音文件。 [ASR API](https://api-docs.deepseek.com/guides/asr/) · [W3C 媒体采集规范](https://www.w3.org/TR/mediacapture-streams/) |
 | 独立 TTS | 用户看到待发送文本后点击合成，最长 600 字。WebSocket 收到成功终帧后才生成可播放的 WAV，页面由用户手动播放。私有知识答复在发出文字前再次检查本人历史、版本、可见答复和模型处理同意。 [TTS API](https://api-docs.deepseek.com/guides/tts/) |
 | 模型内容审核 | 连接官方 `deepseek-flash` 时可配置 `safety_check=high`。识别提供方的内容拒绝后返回安全提示；业务计划拒绝时不生成执行命令。Spring Boot 仍负责账号权限和业务确认。 [安全审核指南](https://api-docs.deepseek.com/guides/safety/) |
-| 云 Files 与模型自动联网 | 云文件解析依赖平台账户下的 `file_id`，对话可携带解析全文。本项目的普通文件解析、版本、授权和原文回读留在本机。模型内置联网可由模型发起多次搜索，适合开放式对话；本项目选择由用户单独提交搜索词或链接，便于核对每次外发。 [文件解析指南](https://api-docs.deepseek.com/guides/document_parsing/) · [模型内置联网](https://api-docs.deepseek.com/guides/web_tools/) |
+| 云 Files 与模型自动联网 | 普通文件解析、版本和原文回读留在本机。工作台用独立 Search 接口发送公开检索词，以网页摘要生成带出处的核对建议。业务数据和本人资料独立读取，内部原文在当前账号的知识库查阅。 [文件解析指南](https://api-docs.deepseek.com/guides/document_parsing/) · [模型内置联网](https://api-docs.deepseek.com/guides/web_tools/) |
 | 会话标题与用户环境 | 保留 MES 已有的会话命名、账号权限、语言和业务时间解析，省去模型生成标题和上传位置或语言标记。 [会话标题](https://api-docs.deepseek.com/guides/conversation_title/) · [用户环境标记](https://api-docs.deepseek.com/guides/latest_reminder/) |
 | 开源对话前端 | 官方 MIT 演示用于参考工具交互，包含浏览器 Key 设置与历史导入。AI-MES 的密钥留在 Python 服务，继续按 MES 账号管理会话。 [官方 Chat Demo](https://github.com/deepseek-ai/chat-demo) |
 
@@ -45,7 +45,7 @@ flowchart LR
 
 ## 复验
 
-后端代码从 [DeepSeek 工具适配](../services/private-assistant/assistant/deepseek.py)、[扫描件处理](../services/private-assistant/assistant/scans.py)、[签名分发](../services/private-assistant/assistant/app.py) 与 [Java 鉴权网关](../workspace/idea/ems/src/main/java/com/neuedu/ems/controller/ai/PrivateAssistantController.java) 进入。界面入口在[扫描件对话框](../workspace/vscode/ems-forword/src/components/ai/ScanImportDialog.vue)和[公开资料与语音对话框](../workspace/vscode/ems-forword/src/components/ai/DeepSeekToolsDialog.vue)。
+后端代码从 [DeepSeek 工具适配](../services/private-assistant/assistant/deepseek.py)、[扫描件处理](../services/private-assistant/assistant/scans.py)、[签名分发](../services/private-assistant/assistant/app.py) 与 [Java 鉴权网关](../workspace/idea/ems/src/main/java/com/neuedu/ems/controller/ai/PrivateAssistantController.java) 进入。前端复用[联网搜索与语音输入](../workspace/vscode/ems-forword/src/components/ai/DeepSeekComposeTools.vue)、[扫描件对话框](../workspace/vscode/ems-forword/src/components/ai/ScanImportDialog.vue)和[朗读对话框](../workspace/vscode/ems-forword/src/components/ai/DeepSeekToolsDialog.vue)。
 
 - Python 运行 `python -m pytest tests/test_deepseek_tools.py`。启用 `PRIVATE_INTEGRATION=1` 并配置独立 PostgreSQL 和本地模型缓存，可检查扫描校对入库、向量召回、历史原页和跨账号隔离。带共享资源的合成 PDF 验证只发选中页像素；缺少 Poppler 时该专项测试会跳过。
 - 在 `workspace/vscode/ems-forword` 运行 `npm test` 和 `npm run build`，分别检查前端逻辑与产物，构建会单独打包录音工作线程。

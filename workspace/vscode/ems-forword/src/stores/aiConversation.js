@@ -133,7 +133,7 @@ function loadLocalConversations() {
   // 空会话只保留一个草稿，避免反复点「新建对话」堆出一串空记录。
   let draftKept = false;
   const compacted = valid.filter((item) => {
-    if (item.messages.length) {
+    if (item.messages.length || item.remoteId) {
       return true;
     }
     if (item.archived || draftKept) {
@@ -249,7 +249,7 @@ export const sessionGroups = computed(() => {
 
 export const archivedConversations = computed(() =>
   conversations.value
-    .filter((item) => item.archived && (item.messages.length || conversationDraft(item).trim()))
+    .filter((item) => item.archived && (item.messages.length || item.remoteId || conversationDraft(item).trim()))
     .sort((left, right) => dayjs(right.updatedAt).valueOf() - dayjs(left.updatedAt).valueOf()),
 );
 
@@ -550,6 +550,21 @@ async function ensureRemoteConversation(conversation) {
   return null;
 }
 
+// Publish the session identity only. Private questions and evidence stay in the knowledge service.
+export async function ensureKnowledgeConversation() {
+  const conversation = ensureActiveConversation();
+  if (conversation.remoteId) return conversation.remoteId;
+  const revision = sessionRevision;
+  messageRevision += 1;
+  const originalTitle = conversation.title;
+  if (originalTitle === '新对话') conversation.title = '资料问答';
+  const remoteId = await ensureRemoteConversation(conversation);
+  if (revision !== sessionRevision || activeConversationId.value !== conversation.id) return null;
+  if (!remoteId) conversation.title = originalTitle;
+  else persistConversations();
+  return remoteId;
+}
+
 function historyPayload(messages) {
   return messages
     .filter((item) => ['user', 'assistant'].includes(item.role) && item.content)
@@ -579,7 +594,7 @@ function resolveErrorMessage(error) {
   return '本次分析未完成，请稍后重试。';
 }
 
-function appendUserMessage(conversation, text, clientMessageId, requestContext) {
+function appendUserMessage(conversation, text, clientMessageId, requestContext, requestSource, requestWebSearch) {
   messageRevision += 1;
   const sentAt = dayjs();
   conversation.messages.push({
@@ -589,6 +604,9 @@ function appendUserMessage(conversation, text, clientMessageId, requestContext) 
     // 后端按这个标识判重：同一条提问重试时复用同一个值，历史里就不会出现两条一样的提问。
     clientMessageId,
     requestContext,
+    requestSource,
+    requestWebSearch,
+    queryTime: sentAt.toISOString(),
     time: sentAt.format('HH:mm'),
   });
   if (conversation.title === '新对话') {
@@ -632,6 +650,7 @@ function appendFailure(conversation, error, text, clientMessageId) {
     return;
   }
   messageRevision += 1;
+  const failedAt = dayjs();
   conversation.messages.push({
     id: newId('message'),
     role: 'system',
@@ -639,7 +658,8 @@ function appendFailure(conversation, error, text, clientMessageId) {
     retryQuestion: text,
     // 重试要复用提问的标识，后端才知道这是同一条提问的再次尝试。
     retryClientMessageId: clientMessageId,
-    time: dayjs().format('HH:mm'),
+    queryTime: failedAt.toISOString(),
+    time: failedAt.format('HH:mm'),
   });
 }
 
@@ -692,7 +712,9 @@ export async function sendMessage(content, options = {}) {
         .find((item) => item.role === 'user' && item.clientMessageId === clientMessageId)
     : null;
   const requestContext = sanitizeAiPageContext(previousRequest?.requestContext ?? options.context);
-  appendUserMessage(conversation, text, clientMessageId, requestContext);
+  const requestSource = previousRequest?.requestSource || options.source || 'ai-workbench';
+  const requestWebSearch = previousRequest?.requestWebSearch ?? (options.webSearch === true);
+  appendUserMessage(conversation, text, clientMessageId, requestContext, requestSource, requestWebSearch);
   sending.value = true;
   persistConversations();
 
@@ -708,7 +730,12 @@ export async function sendMessage(content, options = {}) {
         module: options.module || 'general',
         conversationId: remoteId || undefined,
         clientMessageId,
-        context: { ...requestContext, source: options.source || 'ai-workbench', capability: capabilityId },
+        context: {
+          ...requestContext,
+          source: requestSource,
+          capability: capabilityId,
+          ...(requestWebSearch ? { webSearch: true } : {}),
+        },
       },
       controller.signal,
     );

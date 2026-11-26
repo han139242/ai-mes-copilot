@@ -1,0 +1,268 @@
+app:
+  name: 台灯质检异常证据核对
+  description: 核对 L100 闪烁异常的登记信息及教学原文，输出质检复核清单或待补资料。
+  icon: 🔍
+  icon_type: emoji
+  icon_background: '#DBEAFE'
+  mode: workflow
+  use_icon_as_answer_icon: false
+dependencies: []
+kind: app
+version: 0.7.0
+workflow:
+  conversation_variables: []
+  environment_variables: []
+  features:
+    file_upload:
+      enabled: false
+    opening_statement: ''
+    suggested_questions: []
+    suggested_questions_after_answer: {enabled: false}
+    speech_to_text: {enabled: false}
+    retriever_resource: {enabled: false}
+    sensitive_word_avoidance: {enabled: false}
+    text_to_speech: {enabled: false}
+  graph:
+    edges:
+    - data: {sourceType: start, targetType: code, isInIteration: false, isInLoop: false}
+      id: '1000000000001-source-1000000000002-target'
+      source: '1000000000001'
+      sourceHandle: 'source'
+      target: '1000000000002'
+      targetHandle: target
+      type: custom
+    - data: {sourceType: code, targetType: if-else, isInIteration: false, isInLoop: false}
+      id: '1000000000002-source-1000000000003-target'
+      source: '1000000000002'
+      sourceHandle: 'source'
+      target: '1000000000003'
+      targetHandle: target
+      type: custom
+    - data: {sourceType: if-else, targetType: template-transform, isInIteration: false, isInLoop: false}
+      id: '1000000000003-true-1000000000004-target'
+      source: '1000000000003'
+      sourceHandle: 'true'
+      target: '1000000000004'
+      targetHandle: target
+      type: custom
+    - data: {sourceType: if-else, targetType: template-transform, isInIteration: false, isInLoop: false}
+      id: '1000000000003-false-1000000000005-target'
+      source: '1000000000003'
+      sourceHandle: 'false'
+      target: '1000000000005'
+      targetHandle: target
+      type: custom
+    - data: {sourceType: template-transform, targetType: variable-aggregator, isInIteration: false, isInLoop: false}
+      id: '1000000000004-source-1000000000006-target'
+      source: '1000000000004'
+      sourceHandle: 'source'
+      target: '1000000000006'
+      targetHandle: target
+      type: custom
+    - data: {sourceType: template-transform, targetType: variable-aggregator, isInIteration: false, isInLoop: false}
+      id: '1000000000005-source-1000000000006-target'
+      source: '1000000000005'
+      sourceHandle: 'source'
+      target: '1000000000006'
+      targetHandle: target
+      type: custom
+    - data: {sourceType: variable-aggregator, targetType: end, isInIteration: false, isInLoop: false}
+      id: '1000000000006-source-1000000000007-target'
+      source: '1000000000006'
+      sourceHandle: 'source'
+      target: '1000000000007'
+      targetHandle: target
+      type: custom
+    nodes:
+    - data:
+        type: start
+        title: 填写异常与原文依据
+        desc: ''
+        selected: false
+        variables:
+        - {variable: product, label: 产品型号, type: select, required: true, options: [L100, L200]}
+        - {variable: defect, label: 异常编号, type: text-input, required: true, max_length: 32, options: []}
+        - {variable: work_order, label: 工单号, type: text-input, required: false, max_length: 64, options: []}
+        - {variable: material_lot, label: 物料批次, type: text-input, required: false, max_length: 64, options: []}
+        - {variable: observed_level, label: 发生档位, type: select, required: false, options: [低, 中, 高, 未记录]}
+        - {variable: observation, label: 实际观察, type: paragraph, required: false, max_length: 500, options: []}
+        - {variable: evidence, label: "已核对的引用（每行一个，文件名@版本:行号）", type: paragraph, required: false, max_length: 800, options: []}
+      id: '1000000000001'
+      position: {x: 40, y: 210}
+      positionAbsolute: {x: 40, y: 210}
+      sourcePosition: right
+      targetPosition: left
+      type: custom
+      width: 244
+    - data:
+        type: code
+        title: 校验范围、登记项和引用
+        desc: ''
+        selected: false
+        code_language: python3
+        variables:
+        - {variable: product, value_selector: ['1000000000001', product]}
+        - {variable: defect, value_selector: ['1000000000001', defect]}
+        - {variable: work_order, value_selector: ['1000000000001', work_order]}
+        - {variable: material_lot, value_selector: ['1000000000001', material_lot]}
+        - {variable: observed_level, value_selector: ['1000000000001', observed_level]}
+        - {variable: observation, value_selector: ['1000000000001', observation]}
+        - {variable: evidence, value_selector: ['1000000000001', evidence]}
+        outputs:
+          status: {type: string, children: null}
+          missing_evidence: {type: string, children: null}
+          work_order: {type: string, children: null}
+          material_lot: {type: string, children: null}
+          observed_level: {type: string, children: null}
+          observation: {type: string, children: null}
+        code: |
+          def main(product: str, defect: str, work_order: str = "", material_lot: str = "",
+                       observed_level: str = "", observation: str = "", evidence: str = "") -> dict:
+              product = (product or "").strip().upper()
+              defect = (defect or "").strip().upper()
+              work_order = (work_order or "").strip()
+              material_lot = (material_lot or "").strip()
+              observed_level = (observed_level or "").strip()
+              observation = (observation or "").strip()
+
+              inspection = "04-调光检验规范.md@v1:7,9,11"
+              troubleshooting = "05-闪烁故障排查.md@v1:7,9"
+              submitted_refs = {line.strip() for line in (evidence or "").splitlines() if line.strip()}
+
+              missing = []
+              if product != "L100" or defect != "FLICKER-31":
+                  missing.append("确认适用范围：本流程只处理 L100 的 FLICKER-31，请按实际型号和异常重新选取规范。")
+              for value, label in ((work_order, "工单号"), (material_lot, "物料批次"), (observation, "实际观察描述")):
+                  if not value:
+                      missing.append(label)
+              if observed_level not in ("低", "中", "高"):
+                  missing.append("发生档位（低、中或高）")
+              for ref in (inspection, troubleshooting):
+                  if ref not in submitted_refs:
+                      missing.append("核对并补录来源 " + ref)
+
+              return {
+                  "status": "NEEDS_EVIDENCE" if missing else "READY_FOR_REVIEW",
+                  "missing_evidence": "\n".join("- " + item for item in missing),
+                  "work_order": work_order,
+                  "material_lot": material_lot,
+                  "observed_level": observed_level,
+                  "observation": observation,
+              }
+      id: '1000000000002'
+      position: {x: 350, y: 210}
+      positionAbsolute: {x: 350, y: 210}
+      sourcePosition: right
+      targetPosition: left
+      type: custom
+      width: 244
+    - data:
+        type: if-else
+        title: 资料齐全？
+        desc: ''
+        selected: false
+        _targetBranches:
+        - {id: 'true', name: IF}
+        - {id: 'false', name: ELSE}
+        logical_operator: and
+        cases:
+        - case_id: 'true'
+          logical_operator: and
+          conditions:
+          - id: evidence_complete
+            variable_selector: ['1000000000002', status]
+            varType: string
+            comparison_operator: is
+            value: READY_FOR_REVIEW
+      id: '1000000000003'
+      position: {x: 660, y: 210}
+      positionAbsolute: {x: 660, y: 210}
+      sourcePosition: right
+      targetPosition: left
+      type: custom
+      width: 244
+    - data:
+        type: template-transform
+        title: 生成质检复核清单
+        desc: ''
+        selected: false
+        variables:
+        - {variable: work_order, value_selector: ['1000000000002', work_order]}
+        - {variable: material_lot, value_selector: ['1000000000002', material_lot]}
+        - {variable: observed_level, value_selector: ['1000000000002', observed_level]}
+        - {variable: observation, value_selector: ['1000000000002', observation]}
+        template: |
+          ## 资料齐全 · 交质检复核
+
+          工单 **{{ work_order }}** · 物料批次 **{{ material_lot }}**
+
+          L100 在 **{{ observed_level }}档**记录 FLICKER-31。
+
+          现场观察：{{ observation }}
+
+          1. 核对工单与物料批次关联，按原文确认当前生效件为 DRV-07。
+          2. 由质检员按正式规程核对接线标识，记录低、中、高档观察及复测结果。
+          3. 复测和质检确认完成前，保留异常。不要把持续闪烁直接判定为驱动板损坏。
+
+          依据：04-调光检验规范.md v1 第 7、9、11 行；05-闪烁故障排查.md v1 第 7、9 行。
+          本结果用于教学演练交接，放行结论由质检员在 MES 中确认。
+      id: '1000000000004'
+      position: {x: 970, y: 70}
+      positionAbsolute: {x: 970, y: 70}
+      sourcePosition: right
+      targetPosition: left
+      type: custom
+      width: 244
+    - data:
+        type: template-transform
+        title: 列出待补资料
+        desc: ''
+        selected: false
+        variables:
+        - {variable: missing_evidence, value_selector: ['1000000000002', missing_evidence]}
+        template: |
+          ## 待补资料 · 保留异常
+
+          {{ missing_evidence }}
+
+          请先按实际型号核对原文版本，再补齐登记项后重新运行。保留当前异常状态，交由质检员核对。
+      id: '1000000000005'
+      position: {x: 970, y: 340}
+      positionAbsolute: {x: 970, y: 340}
+      sourcePosition: right
+      targetPosition: left
+      type: custom
+      width: 244
+    - data:
+        type: variable-aggregator
+        title: 汇合交接结果
+        desc: ''
+        selected: false
+        output_type: string
+        variables:
+        - ['1000000000004', output]
+        - ['1000000000005', output]
+      id: '1000000000006'
+      position: {x: 1280, y: 210}
+      positionAbsolute: {x: 1280, y: 210}
+      sourcePosition: right
+      targetPosition: left
+      type: custom
+      width: 244
+    - data:
+        type: end
+        title: 输出复核状态与报告
+        desc: ''
+        selected: false
+        outputs:
+        - {variable: status, value_selector: ['1000000000002', status]}
+        - {variable: report, value_selector: ['1000000000006', output]}
+        - {variable: missing_evidence, value_selector: ['1000000000002', missing_evidence]}
+      id: '1000000000007'
+      position: {x: 1590, y: 210}
+      positionAbsolute: {x: 1590, y: 210}
+      sourcePosition: right
+      targetPosition: left
+      type: custom
+      width: 244
+    viewport: {x: 28, y: 20, zoom: 0.68}

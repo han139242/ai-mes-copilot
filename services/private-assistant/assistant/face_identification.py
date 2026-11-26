@@ -171,29 +171,29 @@ class FaceIdentification:
             raise ValueError("采集步骤无效，请重新开始。")
         row = self.read(payload)
         sequence = json.loads(row["sequence"])
+        if step > 0 and not self._reference_matches(row, payload.get("referenceFrame")):
+            raise ValueError("正面采集已变化，请重新开始。")
         answer, vector = self.faces.guidance_vectors(payload, sequence)
-        if not answer["ready"]:
-            return answer
-        if step > 0:
-            # A side capture is tied to the exact frontal frame accepted for this nonce.
-            # Recheck pose/quality/consistency above, all candidates again on final submission.
-            reference = payload.get("referenceFrame")
-            if (row['candidate'] is None or not isinstance(reference, str) or
-                    row['reference_digest'] != hashlib.sha256(reference.encode()).hexdigest()):
-                raise ValueError("正面采集已变化，请重新开始。")
+        if step > 0 or not answer["ready"]:
             return answer
         uid = self.match(vector, row)
         if uid is None:
             return {"ready": False, "message": self.FAILURE}
-        if step == 0:
-            with self.connect() as db:
-                result = db.execute("UPDATE challenges SET candidate=?,reference_digest=? WHERE id=? AND used=0 AND expires>?",
-                                    (uid, hashlib.sha256(payload['frame'].encode()).hexdigest(), row["id"], time.time()))
-                if result.rowcount != 1:
-                    raise ValueError("认证步骤已过期，请重新开始。")
-            if row["candidate"] not in (None, uid):
-                return {"ready": False, "message": "请同一人正对摄像头并保持片刻。"}
+        same_candidate = row["candidate"] in (None, uid)
+        digest = hashlib.sha256(payload["frame"].encode()).hexdigest() if same_candidate else None
+        with self.connect() as db:
+            result = db.execute("UPDATE challenges SET candidate=?,reference_digest=? WHERE id=? AND used=0 AND expires>?",
+                                (uid, digest, row["id"], time.time()))
+            if result.rowcount != 1:
+                raise ValueError("认证步骤已过期，请重新开始。")
+        if not same_candidate:
+            return {"ready": False, "message": "请同一人正对摄像头并保持片刻。"}
         return answer
+
+    @staticmethod
+    def _reference_matches(row, frame):
+        return (row["candidate"] is not None and isinstance(frame, str) and len(frame) <= 1_400_000
+                and row["reference_digest"] == hashlib.sha256(frame.encode()).hexdigest())
 
     def verify(self, payload):
         with self.faces.template_guard() as control:
@@ -203,12 +203,17 @@ class FaceIdentification:
         row = self.read(payload, consume=True)
         if self.roster(payload) != json.loads(row["roster"]) or row["candidate"] is None:
             raise ValueError(self.FAILURE)
+        frames = payload.get("frames")
+        if not isinstance(frames, list) or len(frames) != 3:
+            raise ValueError("请完成三个不同的动作画面")
+        if not self._reference_matches(row, frames[0]):
+            raise ValueError("正面采集已变化，请重新开始。")
         uid = row["candidate"]
         # Reuse the exact sequence, expiry, single-use, pixel replay and cross-pose checks.
         with self.dbs.connect(uid) as db:
             db.execute("INSERT INTO face_challenge(id,purpose,sequence,expires) VALUES(%s,'login',%s,%s)",
                        (row["id"], Jsonb(json.loads(row["sequence"])), row["expires"]))
-        vector = self.faces.verify_frames(uid, "login", row["id"], payload.get("frames", []))
+        vector = self.faces.verify_frames(uid, "login", row["id"], frames)
         # The same final aggregate must uniquely identify the account, not just the frontal preview.
         matched = self._match(vector, row, control=control)
         if matched != uid or not self.faces.match(uid, vector)["verified"]:

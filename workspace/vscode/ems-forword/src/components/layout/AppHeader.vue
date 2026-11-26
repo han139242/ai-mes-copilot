@@ -38,7 +38,7 @@ let requestedBusinessForm;
 const themeOpen = ref(false);
 const fullscreenActive = ref(Boolean(document.fullscreenElement));
 const fullscreenPending = ref(false);
-const fullscreenLabel = computed(() => (fullscreenActive.value ? '退出全屏' : '全屏'));
+const fullscreenLabel = computed(() => (fullscreenActive.value ? '退出网页全屏' : '进入网页全屏'));
 const notificationOpen = ref(false);
 const now = ref(dayjs());
 const currentUser = ref(getCurrentUser());
@@ -644,7 +644,7 @@ onBeforeUnmount(() => {
         <span>{{ dateText }}</span>
       </div>
 
-      <el-tooltip :content="fullscreenLabel" placement="bottom">
+      <el-tooltip :content="fullscreenActive ? fullscreenLabel : '进入网页全屏 · 窗口全屏用 F11'" placement="bottom">
         <el-button
           class="header-icon-button hide-mobile"
           text

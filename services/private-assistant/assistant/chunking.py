@@ -1,4 +1,12 @@
 import json
+import re
+
+
+def located_spans(content):
+    positions = list(re.finditer(r'【来源定位：([^】]+)】', content))
+    for index, position in enumerate(positions):
+        end = positions[index + 1].start() if index + 1 < len(positions) else len(content)
+        yield position[1], content[position.end():end].strip()
 
 
 def located_chunks(tokenizer, content, split_by_character=None, split_by_character_only=False,

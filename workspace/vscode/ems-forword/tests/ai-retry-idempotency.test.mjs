@@ -132,7 +132,7 @@ test('页面线索随请求传递，重试不因切换页面而悄悄换成别�
 test('失败消息记下提问的 clientMessageId，重试复用它而不是新生成', async (t) => {
   const f = await fixture(t);
   f.fail();
-  await f.store.sendMessage('库存还剩多少');
+  await f.store.sendMessage('库存还剩多少', { webSearch: true });
   const failed = f.store.activeMessages.value.find((message) => message.retryQuestion);
   assert.ok(failed, '失败时应该留一条可重试的提示');
   const firstId = f.payloads[0].clientMessageId;
@@ -140,9 +140,12 @@ test('失败消息记下提问的 clientMessageId，重试复用它而不是新�
 
   // 工作台的重试入口就是把这个值传回 sendMessage。
   f.succeed();
-  await f.store.sendMessage(failed.retryQuestion, { clientMessageId: failed.retryClientMessageId });
+  await f.store.sendMessage(failed.retryQuestion, { clientMessageId: failed.retryClientMessageId, webSearch: false });
   assert.equal(f.payloads.length, 2);
   assert.equal(f.payloads[1].clientMessageId, firstId, '重试必须复用原标识，否则后端会当成新提问再落一条');
+  assert.equal(f.payloads[0].context.source, 'ai-workbench');
+  assert.deepEqual(f.payloads[1].context, f.payloads[0].context);
+  assert.equal(f.payloads[1].context.webSearch, true);
 });
 
 test('两次独立提问的 clientMessageId 不同，不会被后端误判成重复', async (t) => {

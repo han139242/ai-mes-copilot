@@ -53,14 +53,32 @@ class Faces:
                 "notice": "请本人完成动作。动作检查用于防止简单照片重放，不代表专业活体认证。"}
 
     def extract(self, frame, pose):
-        if not isinstance(frame, str) or len(frame) > 1_400_000:
+        return self._extract_decoded(self._decode_frame(frame), pose)
+
+    @staticmethod
+    def _decode_frame(frame):
+        invalid = "请使用有效的摄像头画面"
+        if not isinstance(frame, str):
+            raise ValueError(invalid)
+        if len(frame) > 1_400_000:
             raise ValueError("人脸图片过大")
-        raw = base64.b64decode(frame.split(",")[-1], validate=True)
+        try:
+            raw = base64.b64decode(frame.rsplit(",", 1)[-1], validate=True)
+        except ValueError:
+            raise ValueError(invalid) from None
         if len(raw) > 1_000_000:
             raise ValueError("人脸图片过大")
-        image = cv2.imdecode(np.frombuffer(raw, dtype=np.uint8), cv2.IMREAD_COLOR)
-        if image is None or image.shape[0] < 160 or image.shape[1] < 160 or max(image.shape[:2]) > 1600:
-            raise ValueError("请使用清晰的摄像头画面")
+        if not raw:
+            raise ValueError(invalid)
+        try:
+            image = cv2.imdecode(np.frombuffer(raw, dtype=np.uint8), cv2.IMREAD_COLOR)
+        except cv2.error:
+            raise ValueError(invalid) from None
+        if image is None or min(image.shape[:2]) < 160 or max(image.shape[:2]) > 1600:
+            raise ValueError(invalid)
+        return image
+
+    def _extract_decoded(self, image, pose):
         # OpenCV inference objects are mutable; reuse weights, serialize all their operations.
         # Images and identity vectors remain request-local and are never cached here.
         with self._inference_lock:
@@ -75,16 +93,27 @@ class Faces:
         detector, recognizer = self._engine
         detector.setInputSize((image.shape[1], image.shape[0]))
         _, found = detector.detect(image)
-        if found is None or len(found) != 1:
-            raise ValueError("画面中需要且只能有一张脸")
+        if found is None or not len(found):
+            raise ValueError("没有检测到人脸，请让画面中保持一张脸。")
+        if len(found) > 1:
+            raise ValueError("检测到多张脸，请确保画面中只有一张脸。")
         face = found[0]
         x, y, w, h = face[:4].astype(int)
         if min(w, h) < 80:
             raise ValueError("请靠近摄像头")
-        crop = image[max(y, 0):max(y, 0)+h, max(x, 0):max(x, 0)+w]
+        left, top = max(x, 0), max(y, 0)
+        right, bottom = min(x + w, image.shape[1]), min(y + h, image.shape[0])
+        if min(right - left, bottom - top) < 80:
+            raise ValueError("请让面部完整进入画面。")
+        crop = image[top:bottom, left:right]
         gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
-        if not 35 < gray.mean() < 225 or cv2.Laplacian(gray, cv2.CV_64F).var() < 35:
-            raise ValueError("光线不足或画面模糊，请调整后重试")
+        brightness = gray.mean()
+        if brightness <= 35:
+            raise ValueError("光线偏暗，请面向光源。")
+        if brightness >= 225:
+            raise ValueError("光线过强，请避开直射光。")
+        if cv2.Laplacian(gray, cv2.CV_64F).var() < 35:
+            raise ValueError("画面模糊，请保持面部稳定后重试。")
         eye_center = (face[4:6] + face[6:8]) / 2
         distance = np.linalg.norm(face[4:6] - face[6:8])
         offset = float((face[8] - eye_center[0]) / max(distance, 1))
@@ -111,17 +140,12 @@ class Faces:
         if not isinstance(frames,list) or len(frames) != 3 or not all(isinstance(f,str) for f in frames) or len(set(frames)) != 3:
             raise ValueError("请完成三个不同的动作画面")
         # A fresh nonce must not make a previously submitted capture reusable.
-        digests = []
-        for frame in frames:
-            if not isinstance(frame, str) or len(frame) > 1_400_000:
-                raise ValueError("人脸图片过大")
-            raw = base64.b64decode(frame.split(',')[-1], validate=True)
-            image = cv2.imdecode(np.frombuffer(raw, dtype=np.uint8), cv2.IMREAD_COLOR)
-            if image is None or min(image.shape[:2]) < 160 or max(image.shape[:2]) > 1600:
-                raise ValueError("请使用有效的摄像头画面")
+        digests, vectors = [], []
+        for frame, pose in zip(frames, row["sequence"]):
+            image = self._decode_frame(frame)
             # Hash decoded pixels, so JPEG metadata/trailing-byte changes cannot reuse a capture.
             digests.append(hashlib.sha256(str(image.shape).encode()+image.tobytes()).hexdigest())
-        vectors = [self.extract(frame, pose) for frame, pose in zip(frames, row["sequence"])]
+            vectors.append(self._extract_decoded(image, pose))
         import psycopg
         try:
             with self.dbs.connect(uid) as db:
@@ -175,14 +199,17 @@ class Faces:
     def enroll(self, uid, payload):
         if payload.get("consent") is not True:
             raise ValueError("需要本人同意在私有资料库保存人脸特征；默认不保存原图")
-        vector = self.verify_frames(uid, "enroll", payload["challengeId"], payload.get("frames", []))
-        encrypted = self.cipher.encrypt(json.dumps(vector.tolist()).encode())
-        with self.template_guard(), self.dbs.connect(uid) as db:
-            db.execute("""INSERT INTO face_template(id,model,dimension,ciphertext,embedding) VALUES(1,%s,128,%s,%s::vector)
-                ON CONFLICT(id) DO UPDATE SET model=excluded.model,dimension=128,
-                ciphertext=excluded.ciphertext,embedding=excluded.embedding,updated=now()""",
-                (self.MODEL, encrypted, json.dumps(vector.tolist())))
-            db.execute("INSERT INTO audit(action,actor) VALUES('face.enroll',%s)", (uid,))
+        # A reset must either invalidate the challenge before verification or remove the saved template.
+        with self.template_guard():
+            vector = self.verify_frames(uid, "enroll", payload["challengeId"], payload.get("frames", []))
+            encoded = json.dumps(vector.tolist())
+            encrypted = self.cipher.encrypt(encoded.encode())
+            with self.dbs.connect(uid) as db:
+                db.execute("""INSERT INTO face_template(id,model,dimension,ciphertext,embedding) VALUES(1,%s,128,%s,%s::vector)
+                    ON CONFLICT(id) DO UPDATE SET model=excluded.model,dimension=128,
+                    ciphertext=excluded.ciphertext,embedding=excluded.embedding,updated=now()""",
+                    (self.MODEL, encrypted, encoded))
+                db.execute("INSERT INTO audit(action,actor) VALUES('face.enroll',%s)", (uid,))
         return {"enrolled": True, "model": self.MODEL, "dimension": 128}
 
     def login(self, uid, payload):

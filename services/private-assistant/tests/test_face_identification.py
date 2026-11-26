@@ -35,7 +35,8 @@ def test_unique_matching_returns_no_identity_until_final_and_uses_aggregate(env,
     identify, faces, dbs, ids, vectors = env
     challenge = identify.challenge({"eligibleIds": ids})
     assert set(challenge) == {"challengeId", "sequence", "expiresIn"}
-    payload = {**challenge, "step": 0, "frame": "synthetic-front", "eligibleIds": ids}
+    payload = {**challenge, "step": 0, "frame": "synthetic-front", "eligibleIds": ids,
+               "frames": ["synthetic-front", "left", "right"]}
     assert set(identify.frame(payload)) == {"ready", "message"}
     assert identify.frame(payload)["ready"]
     # Final aggregate pointing at a different identity cannot reuse the frontal candidate.
@@ -47,7 +48,8 @@ def test_unique_matching_returns_no_identity_until_final_and_uses_aggregate(env,
 
 def test_unique_final_rechecks_all_templates_and_returns_internal_uid(env, monkeypatch):
     identify, faces, dbs, ids, vectors = env
-    payload = {**identify.challenge({"eligibleIds": ids}), "eligibleIds": ids, "step": 0, "frame": "front"}
+    payload = {**identify.challenge({"eligibleIds": ids}), "eligibleIds": ids, "step": 0, "frame": "front",
+               "frames": ["front", "left", "right"]}
     assert identify.frame(payload)["ready"]
     monkeypatch.setattr(faces, "verify_frames", lambda *a: vectors[0])
     assert identify.verify(payload) == {"verified": True, "userId": ids[0]}
@@ -123,9 +125,19 @@ def test_sides_keep_frontal_binding_and_consistency_without_rescanning_candidate
     assert not identify.frame({**payload,'step':1,'frame':'wrong-side','referenceFrame':'accepted-front'})['ready']
 
 
+def test_final_capture_must_keep_the_accepted_frontal_frame(env, monkeypatch):
+    identify, faces, _, ids, vectors = env
+    payload = {**identify.challenge({"eligibleIds": ids}), "eligibleIds": ids, "step": 0, "frame": "accepted-front"}
+    assert identify.frame(payload)["ready"]
+    monkeypatch.setattr(faces, "verify_frames", lambda *args: vectors[0])
+    with pytest.raises(ValueError, match="正面采集已变化"):
+        identify.verify({**payload, "frames": ["different-front", "left", "right"]})
+
+
 def test_rank_uses_one_short_lived_connection_per_database_and_final_keeps_ambiguity(env, monkeypatch):
     identify, faces, dbs, ids, vectors = env
-    payload = {**identify.challenge({'eligibleIds': ids}),'eligibleIds':ids,'step':0,'frame':'front'}
+    payload = {**identify.challenge({'eligibleIds': ids}),'eligibleIds':ids,'step':0,'frame':'front',
+               'frames':['front','left','right']}
     original = dbs.connect; opened=[]
     def counted(uid):
         opened.append(uid); return original(uid)
@@ -144,6 +156,7 @@ def test_real_challenge_and_pixel_replay_checks_remain_in_final(env, monkeypatch
     import cv2
     identify, faces, dbs, ids, vectors = env
     monkeypatch.setattr(faces, "verify_frames", Faces.verify_frames.__get__(faces))
+    monkeypatch.setattr(faces, "_extract_image", lambda *_args: vectors[0])
     rng = np.random.default_rng(129)
     frames = [base64.b64encode(cv2.imencode('.png', rng.integers(0, 255, (160, 160, 3), dtype=np.uint8))[1]).decode()
               for _ in range(3)]

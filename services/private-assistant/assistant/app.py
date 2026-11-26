@@ -2,6 +2,7 @@ import asyncio
 import base64
 import json
 import logging
+import re
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request, HTTPException
@@ -11,12 +12,13 @@ from .config import Settings
 from .database import Databases
 from .face import Faces
 from .face_identification import FaceIdentification
-from .knowledge import Knowledge
+from .knowledge import Knowledge, PREVIOUS_HISTORY_OMITTED
 from .index_queue import IndexQueue
 from .model_proxy import proxy
 from .security import Journal
 from .review_notes import ReviewNotes
 from . import deepseek
+from . import research
 
 settings = Settings()
 databases = Databases(settings)
@@ -74,6 +76,8 @@ def dispatch(uid, action, p):
     if action == "tools.tts":
         return deepseek.speak(settings, p.get("text"), p.get("confirmed"))
     databases.ensure(uid)
+    if action == "research.evidence":
+        return research.evidence(settings, knowledge, uid, p)
     if action == "tools.tts.private":
         return knowledge.read_answer(uid, p.get("historyId"), p.get("text"), p.get("confirmed"))
     if action in {'notes.list','notes.add','notes.update','notes.delete'}:
@@ -84,7 +88,11 @@ def dispatch(uid, action, p):
         return {"ready": True, "database": databases.identity(uid)[0],
                 "budget": Journal(settings.root/"requests.sqlite3").status(settings.llm_limit, include_calls=False)}
     if action == "documents.list":
-        return knowledge.listing(uid)
+        listing = knowledge.listing(uid)
+        if p.get("includeSystem") is True:
+            from .system_library import catalog
+            listing["systemDocuments"] = [document.metadata() for document in catalog(settings, uid)]
+        return listing
     if action == "documents.upload":
         return knowledge.upload(uid, p["name"], base64.b64decode(p["content"], validate=True), p.get("documentId"))
     if action == "scans.prepare":
@@ -105,26 +113,38 @@ def dispatch(uid, action, p):
     if action == "documents.download":
         return knowledge.download(uid, p["documentId"], p.get("version"))
     if action == "documents.preview":
-        return knowledge.preview(uid, p["documentId"], p.get("version"), p.get("locator"))
+        return knowledge.preview(uid, p["documentId"], p.get("version"), p.get("locator"),
+                                 around_locator=p.get("aroundLocator"))
     if action == "jobs.retry":
         return knowledge.retry(uid, p.get("jobId"))
     if action == "jobs.cancel":
         return knowledge.cancel(uid, p.get("jobId"))
     if action == "question":
         return knowledge.ask(uid, p.get("question", ""), p.get("mode", "auto"),
-                             p.get("sessionId", "default"), p.get("context"), p.get("sourceScope"))
+                             p.get("sessionId", "default"), p.get("context"), p.get("sourceScope"),
+                             previous_history_id=p.get("previousHistoryId", PREVIOUS_HISTORY_OMITTED),
+                             library=p.get("library", "private"))
     if action == "graph":
         return knowledge.graph(uid, str(p.get("search", "")))
     if action == "graph.build":
         return knowledge.build_graph(uid)
     if action == "preferences.save":
         return knowledge.preferences(uid, p)
-    if action == "history":
+    if action in {"history", "history.clear"}:
+        session_id = p.get("sessionId")
+        if "sessionId" in p and (
+            not isinstance(session_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", session_id)
+        ):
+            raise ValueError("资料会话编号无效")
+        scope = (" WHERE session_id=%s", (session_id,)) if session_id else ("", ())
+        where, params = scope
         with databases.connect(uid) as db:
-            return db.execute("SELECT id,question,response,created,valid,session_id FROM history ORDER BY id DESC LIMIT 40").fetchall()
-    if action == "history.clear":
-        with databases.connect(uid) as db:
-            db.execute("DELETE FROM history")
+            if action == "history":
+                return db.execute(
+                    "SELECT id,question,response,created,valid,session_id FROM history" + where + " ORDER BY id DESC LIMIT 40",
+                    params,
+                ).fetchall()
+            db.execute("DELETE FROM history" + where, params)
         return {"cleared": True}
     if action == "face.status":
         return faces.status(uid)
