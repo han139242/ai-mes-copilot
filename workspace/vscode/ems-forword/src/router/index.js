@@ -53,11 +53,20 @@ const routes = [
       {
         path: 'ai/knowledge',
         name: 'PrivateKnowledge',
-        redirect: ({ query, hash }) => ({
-          name: 'AiWorkbench',
-          query: { ...query, scope: 'knowledge' },
-          hash,
-        }),
+        component: () => import('@/pages/ai/knowledge-center.vue'),
+        meta: { title: '私有知识库', icon: 'database', permission: 'ai:assistant:use' },
+      },
+      {
+        path: 'ai/graph',
+        name: 'KnowledgeGraphCenter',
+        component: () => import('@/pages/ai/graph-center.vue'),
+        meta: { title: '知识图谱', icon: 'workflow', permission: 'ai:assistant:use' },
+      },
+      {
+        path: 'ai/dify',
+        name: 'DifyWorkflowCenter',
+        component: () => import('@/pages/ai/dify-workflow.vue'),
+        meta: { title: 'Dify 质检工作流', icon: 'activity', permission: 'ai:assistant:use' },
       },
       {
         path: 'mdm/manufacturing-preparation',
@@ -82,7 +91,7 @@ const routes = [
         path: 'ai/workbench',
         name: 'AiWorkbench',
         component: () => import('@/pages/ai/workbench.vue'),
-        meta: { title: 'AI 工作台', icon: 'bot', permission: 'ai:assistant:use' },
+        meta: { title: 'AI 智能对话', icon: 'bot', permission: 'ai:assistant:use' },
       },
       {
         path: 'ai/agent-monitor',

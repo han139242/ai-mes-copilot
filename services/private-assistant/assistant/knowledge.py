@@ -12,11 +12,12 @@ from pathlib import Path
 from threading import BoundedSemaphore
 from contextlib import contextmanager
 
+from psycopg import Error as DatabaseError
 from psycopg.types.json import Jsonb
 
 from .answers import business_intent, excerpt_answer, generate, graph_citations, merge_citations, route
 from . import system_library
-from .graph_evidence import attach_published_graph_sources, supported_graph_context
+from .graph_evidence import attach_published_graph_sources, retrieve_citation_relationships, supported_graph_context
 from .parsing import parse_file
 from .vectors import VectorIndex
 from .ontology import graph_profile, has_query_evidence, identifier_tokens, is_comparison, missing_identifiers
@@ -60,9 +61,21 @@ class Knowledge:
             db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
             docs = db.execute("""SELECT id,name,version,hash,created,vector_version,vector_state,
                 vector_error,graph_state,active_hash,active_name FROM documents WHERE NOT deleted ORDER BY created DESC""").fetchall()
+            chunk_rows = db.execute("""SELECT c.document_id, count(*)::int AS chunk_count
+                FROM knowledge_chunks c JOIN documents d ON d.id=c.document_id
+                WHERE NOT d.deleted AND d.vector_version>0
+                  AND c.document_version=d.vector_version AND c.document_hash=d.active_hash
+                GROUP BY c.document_id""").fetchall()
+            chunk_counts = {row["document_id"]: row["chunk_count"] for row in chunk_rows}
+            for doc in docs:
+                doc["chunk_count"] = chunk_counts.get(doc["id"], 0)
             jobs = db.execute("SELECT * FROM jobs ORDER BY created DESC LIMIT 20").fetchall()
             state = db.execute("SELECT * FROM private_state WHERE id=1").fetchone()
         return {"documents": docs, "jobs": jobs, **state,
+                "database": self.dbs.identity(uid)[0],
+                "embeddingModel": self.s.embedding_model,
+                "embeddingDim": self.s.embedding_dim,
+                "totalChunks": sum(chunk_counts.values()),
                 "ragReady": any(d["vector_version"]>0 and d["active_hash"] for d in docs),
                 "sourceScopeAvailable": True,
                 "graphReady": self.graph_ready(state),
@@ -817,6 +830,14 @@ class Knowledge:
             citations,graph_data = [],{}
             actual,reason = "rag","当前资料没有目标编号的有效依据，未改用相近编号"
         graph_data = supported_graph_context(graph_data, remote, citations)
+        if mode == "auto" and system_documents is None and citations and self.graph_ready(state) and not graph_data["relationships"]:
+            try:
+                with self.dbs.connect(uid) as db:
+                    graph_data["relationships"] = retrieve_citation_relationships(db, state["generation"], citations)
+            except DatabaseError:
+                logger.warning("Published graph could not be read for this answer", exc_info=True)
+            if graph_data["relationships"]:
+                reason += "；已附上与本轮原文匹配的图谱关系"
         @contextmanager
         def authorize():
             # This acceptance point is shared with preference/version mutations. A request already
@@ -825,7 +846,7 @@ class Knowledge:
                 latest = db.execute("SELECT * FROM private_state WHERE id=1").fetchone()
                 if not latest["model_consent"] or latest["revision"]!=state["revision"] or latest["answer_revision"]!=state["answer_revision"]:
                     raise ValueError("资料或云处理授权已变化，未发起新的模型请求")
-                if actual in {"graph", "fusion"} and latest["generation"] != state["generation"]:
+                if (actual in {"graph", "fusion"} or graph_data["relationships"]) and latest["generation"] != state["generation"]:
                     raise ValueError("图谱已更新，请重新提问")
                 yield
         missing = missing_identifiers(effective, citations)
@@ -866,7 +887,8 @@ class Knowledge:
             latest = db.execute("SELECT * FROM private_state WHERE id=1").fetchone()
             if latest["revision"]!=state["revision"] or latest["answer_revision"]!=state["answer_revision"] or latest["model_consent"]!=state["model_consent"]:
                 raise ValueError("提问期间资料或处理授权已变化，请重新提问")
-            if result.get("mode") in {"graph", "fusion"} and latest["generation"] != state["generation"]:
+            has_graph = result.get("mode") in {"graph", "fusion"} or result.get("graphEvidence", {}).get("relationships")
+            if has_graph and latest["generation"] != state["generation"]:
                 raise ValueError("图谱已更新，请重新提问")
             saved = db.execute("""INSERT INTO history(question,response,generation,revision,session_id)
                 VALUES(%s,%s,%s,%s,%s) RETURNING id""",(question,Jsonb(result),state["generation"],state["answer_revision"],session)).fetchone()

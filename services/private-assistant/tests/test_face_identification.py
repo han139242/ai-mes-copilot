@@ -225,5 +225,27 @@ def test_signed_zero_context_is_exact_and_cannot_access_user_data(tmp_path, monk
         assert send(0, action).status_code == 200
     for uid, action in [(0, "documents.list"), (0, "face.enroll"), (False, "face.identify.frame")]:
         assert send(uid, action).status_code == 400
-    assert len(seen) == 3
+    assert len(seen) == len(FaceIdentification.ACTIONS)
     assert not (tmp_path / "users" / "0").exists()
+
+
+def test_admin_statuses_returns_metadata_only_without_biometric_data(env):
+    identify, faces, dbs, ids, _vectors = env
+    faces.reset(ids[1], ids[1])
+    unprovisioned = ids[1] + 99
+    result = identify.dispatch("face.admin.statuses", {"eligibleIds": [ids[0], ids[1], unprovisioned]})
+    items = {item["userId"]: item for item in result["items"]}
+    assert set(items) == {ids[0], ids[1], unprovisioned}
+    assert items[ids[0]]["enrolled"] is True
+    assert items[ids[0]]["dimension"] == 128
+    assert items[ids[0]]["fingerprint"] and items[ids[0]]["fingerprint"].startswith("SHA256:") and len(items[ids[0]]["fingerprint"]) == 15
+    assert any(a["action"] == "face.enroll" and a["actor"] == ids[0] for a in items[ids[0]]["audits"])
+    assert items[ids[1]]["enrolled"] is False
+    assert items[ids[1]]["fingerprint"] is None
+    assert any(a["action"] == "face.reset" and a["actor"] == ids[1] for a in items[ids[1]]["audits"])
+    assert items[unprovisioned]["enrolled"] is False
+    assert items[unprovisioned]["fingerprint"] is None and items[unprovisioned]["audits"] == []
+    serialized = json.dumps(result, ensure_ascii=False)
+    assert "embedding" not in serialized and "ciphertext" not in serialized
+    for item in items.values():
+        assert set(item) == {"userId", "enrolled", "needsReenroll", "updated", "dimension", "database", "fingerprint", "audits"}

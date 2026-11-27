@@ -2076,6 +2076,19 @@
 .is-workbench-panel .knowledge-workspace.knowledge-graph-workspace.with-source {
   grid-template-columns: minmax(0, 1fr);
 }
+.is-workbench-panel .knowledge-workspace.is-workbench-answer:not(.with-source) {
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.is-workbench-answer:not(.with-source) > :is(.wb-original-evidence, .knowledge-relationship-panel) {
+  flex: 0 0 auto;
+  overflow: visible;
+}
+.is-workbench-answer > .knowledge-relationship-panel {
+  border-top: 1px solid var(--mes-border);
+}
 .is-embedded.is-workbench-panel .knowledge-files {
   position: relative;
   inset: auto;

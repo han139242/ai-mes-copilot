@@ -1,6 +1,6 @@
 app:
   name: 台灯质检异常证据核对
-  description: 核对 L100 闪烁异常的登记信息及教学原文，输出质检复核清单或待补资料。
+  description: 支持课堂预设一键运行或自定义异常工单：先校验登记项与原文引用，资料齐全时调用 DeepSeek 大模型生成根因排查与复核建议（带断网自动降级），缺项时自动拦截。
   icon: 🔍
   icon_type: emoji
   icon_background: '#DBEAFE'
@@ -11,7 +11,12 @@ kind: app
 version: 0.7.0
 workflow:
   conversation_variables: []
-  environment_variables: []
+  environment_variables:
+  - id: env-deepseek-api-key
+    name: DEEPSEEK_API_KEY
+    value: ''
+    value_type: secret
+    description: DeepSeek API 密钥（仅保存在本机 Dify 加密环境变量中，不进入源码仓库）
   features:
     file_upload:
       enabled: false
@@ -38,11 +43,11 @@ workflow:
       target: '1000000000003'
       targetHandle: target
       type: custom
-    - data: {sourceType: if-else, targetType: template-transform, isInIteration: false, isInLoop: false}
-      id: '1000000000003-true-1000000000004-target'
+    - data: {sourceType: if-else, targetType: if-else, isInIteration: false, isInLoop: false}
+      id: '1000000000003-true-1000000000008-target'
       source: '1000000000003'
       sourceHandle: 'true'
-      target: '1000000000004'
+      target: '1000000000008'
       targetHandle: target
       type: custom
     - data: {sourceType: if-else, targetType: template-transform, isInIteration: false, isInLoop: false}
@@ -50,6 +55,48 @@ workflow:
       source: '1000000000003'
       sourceHandle: 'false'
       target: '1000000000005'
+      targetHandle: target
+      type: custom
+    - data: {sourceType: if-else, targetType: http-request, isInIteration: false, isInLoop: false}
+      id: '1000000000008-true-1000000000009-target'
+      source: '1000000000008'
+      sourceHandle: 'true'
+      target: '1000000000009'
+      targetHandle: target
+      type: custom
+    - data: {sourceType: if-else, targetType: template-transform, isInIteration: false, isInLoop: false}
+      id: '1000000000008-false-1000000000004-target'
+      source: '1000000000008'
+      sourceHandle: 'false'
+      target: '1000000000004'
+      targetHandle: target
+      type: custom
+    - data: {sourceType: http-request, targetType: code, isInIteration: false, isInLoop: false}
+      id: '1000000000009-source-1000000000010-target'
+      source: '1000000000009'
+      sourceHandle: 'source'
+      target: '1000000000010'
+      targetHandle: target
+      type: custom
+    - data: {sourceType: http-request, targetType: template-transform, isInIteration: false, isInLoop: false}
+      id: '1000000000009-fail-branch-1000000000011-target'
+      source: '1000000000009'
+      sourceHandle: 'fail-branch'
+      target: '1000000000011'
+      targetHandle: target
+      type: custom
+    - data: {sourceType: code, targetType: variable-aggregator, isInIteration: false, isInLoop: false}
+      id: '1000000000010-source-1000000000006-target'
+      source: '1000000000010'
+      sourceHandle: 'source'
+      target: '1000000000006'
+      targetHandle: target
+      type: custom
+    - data: {sourceType: template-transform, targetType: variable-aggregator, isInIteration: false, isInLoop: false}
+      id: '1000000000011-source-1000000000006-target'
+      source: '1000000000011'
+      sourceHandle: 'source'
+      target: '1000000000006'
       targetHandle: target
       type: custom
     - data: {sourceType: template-transform, targetType: variable-aggregator, isInIteration: false, isInLoop: false}
@@ -76,31 +123,33 @@ workflow:
     nodes:
     - data:
         type: start
-        title: 填写异常与原文依据
-        desc: ''
+        title: 选择样例或填写异常工单
+        desc: 选择预设直接运行，或现场修改下方任意质检字段测试编排分支
         selected: false
         variables:
-        - {variable: product, label: 产品型号, type: select, required: true, options: [L100, L200]}
-        - {variable: defect, label: 异常编号, type: text-input, required: true, max_length: 32, options: []}
-        - {variable: work_order, label: 工单号, type: text-input, required: false, max_length: 64, options: []}
-        - {variable: material_lot, label: 物料批次, type: text-input, required: false, max_length: 64, options: []}
-        - {variable: observed_level, label: 发生档位, type: select, required: false, options: [低, 中, 高, 未记录]}
-        - {variable: observation, label: 实际观察, type: paragraph, required: false, max_length: 500, options: []}
-        - {variable: evidence, label: "已核对的引用（每行一个，文件名@版本:行号）", type: paragraph, required: false, max_length: 800, options: []}
+        - {variable: sample, label: 课堂样例与模式, description: 空白表单使用预设，自填时须补齐登记项与原文引用并按本地规则核对, type: select, required: false, default: '依据齐全 · 本地规则（0 Token）', options: ['依据齐全 · 本地规则（0 Token）', '待补资料 · 拦截缺项', '依据齐全 · AI 深度研判']}
+        - {variable: product, label: 产品型号（自填时须选择）, type: select, required: false, options: [L100, L200]}
+        - {variable: defect, label: 异常编号（选填，如 FLICKER-31）, type: text-input, required: false, max_length: 32, options: []}
+        - {variable: work_order, label: 工单号（选填）, type: text-input, required: false, max_length: 64, options: []}
+        - {variable: material_lot, label: 物料批次（选填）, type: text-input, required: false, max_length: 64, options: []}
+        - {variable: observed_level, label: 发生档位（选填）, type: select, required: false, options: [低, 中, 高, 未记录]}
+        - {variable: observation, label: 现场异常观察（选填，按本地规则核对）, type: paragraph, required: false, max_length: 500, options: []}
+        - {variable: evidence, label: '已核对原文引用（选填，每行一条：文件名@版本:行号）', type: paragraph, required: false, max_length: 800, options: []}
       id: '1000000000001'
-      position: {x: 40, y: 210}
-      positionAbsolute: {x: 40, y: 210}
+      position: {x: 40, y: 240}
+      positionAbsolute: {x: 40, y: 240}
       sourcePosition: right
       targetPosition: left
       type: custom
       width: 244
     - data:
         type: code
-        title: 校验范围、登记项和引用
-        desc: ''
+        title: 登记项校验与规程组装
+        desc: 校验质检登记要素与版本引用，组装匹配 SOP 摘录和 DeepSeek 请求体
         selected: false
         code_language: python3
         variables:
+        - {variable: sample, value_selector: ['1000000000001', sample]}
         - {variable: product, value_selector: ['1000000000001', product]}
         - {variable: defect, value_selector: ['1000000000001', defect]}
         - {variable: work_order, value_selector: ['1000000000001', work_order]}
@@ -110,14 +159,46 @@ workflow:
         - {variable: evidence, value_selector: ['1000000000001', evidence]}
         outputs:
           status: {type: string, children: null}
+          use_ai: {type: string, children: null}
           missing_evidence: {type: string, children: null}
           work_order: {type: string, children: null}
           material_lot: {type: string, children: null}
           observed_level: {type: string, children: null}
           observation: {type: string, children: null}
+          llm_payload: {type: string, children: null}
         code: |
-          def main(product: str, defect: str, work_order: str = "", material_lot: str = "",
-                       observed_level: str = "", observation: str = "", evidence: str = "") -> dict:
+          import json
+
+          def main(product: str = "", defect: str = "", work_order: str = "", material_lot: str = "",
+                   observed_level: str = "", observation: str = "", evidence: str = "", sample: str = "") -> dict:
+              inspection = "04-调光检验规范.md@v1:7,9,11"
+              troubleshooting = "05-闪烁故障排查.md@v1:7,9"
+              sample_name = (sample or "").strip()
+
+              is_missing_preset = "待补资料" in sample_name
+              has_entered_fields = any((value or "").strip() for value in
+                                       (product, defect, work_order, material_lot, observed_level, observation, evidence))
+              is_ai_preset = sample_name == "依据齐全 · AI 深度研判" and not has_entered_fields
+
+              preset = {
+                  "product": "L100",
+                  "defect": "FLICKER-31",
+                  "work_order": "WO-DEMO-20261123-01",
+                  "material_lot": "" if is_missing_preset else "LOT-DEMO-DRV07-01",
+                  "observed_level": "中",
+                  "observation": "调至中档后持续闪烁，已记录发生时间，尚未复测。",
+                  "evidence": inspection if is_missing_preset else (inspection + "\n" + troubleshooting),
+              }
+
+              if not has_entered_fields:
+                  product = preset["product"]
+                  defect = preset["defect"]
+                  work_order = preset["work_order"]
+                  material_lot = preset["material_lot"]
+                  observed_level = preset["observed_level"]
+                  observation = preset["observation"]
+                  evidence = preset["evidence"]
+
               product = (product or "").strip().upper()
               defect = (defect or "").strip().upper()
               work_order = (work_order or "").strip()
@@ -125,13 +206,11 @@ workflow:
               observed_level = (observed_level or "").strip()
               observation = (observation or "").strip()
 
-              inspection = "04-调光检验规范.md@v1:7,9,11"
-              troubleshooting = "05-闪烁故障排查.md@v1:7,9"
               submitted_refs = {line.strip() for line in (evidence or "").splitlines() if line.strip()}
 
               missing = []
               if product != "L100" or defect != "FLICKER-31":
-                  missing.append("确认适用范围：本流程只处理 L100 的 FLICKER-31，请按实际型号和异常重新选取规范。")
+                  missing.append("确认产品型号和异常编号。本流程核对 L100 的 FLICKER-31。")
               for value, label in ((work_order, "工单号"), (material_lot, "物料批次"), (observation, "实际观察描述")):
                   if not value:
                       missing.append(label)
@@ -141,25 +220,65 @@ workflow:
                   if ref not in submitted_refs:
                       missing.append("核对并补录来源 " + ref)
 
+              status = "NEEDS_EVIDENCE" if missing else "READY_FOR_REVIEW"
+              use_ai = "true" if status == "READY_FOR_REVIEW" and is_ai_preset else "false"
+
+              sop_context = (
+                  "【已核对规程原文】\n"
+                  "04-调光检验规范.md@v1:7：L100 使用检验规范 QC-DIM-01。QC-DIM-01 对应调光装配工序 PROC-DIM，检验工位为 RIG-21；L100 当前检验对象使用 DRV-07 驱动板，示例检验码为 SKY-731。\n"
+                  "04-调光检验规范.md@v1:9：QC-DIM-01 的教学步骤为：先核对型号、物料及工单来源，再在低、中、高三个亮度档位逐项观察是否持续闪烁；分别记录实际观察结果和异常说明。\n"
+                  "04-调光检验规范.md@v1:11：QC-DIM-01 发现持续闪烁时，先记录 FLICKER-31 异常，再按正式安全规程核对驱动板接线标识；处置完成后重新执行三个档位的调光观察。未复测、未记录或无有效依据时不能填报合格。\n"
+                  "05-闪烁故障排查.md@v1:7：L100 的教学故障 FLICKER-31 表示调光观察中出现持续闪烁。FLICKER-31 关联 DRV-07、PROC-DIM 和 QC-DIM-01；它表示需要排查的现象，不能仅凭现象断言驱动板损坏。\n"
+                  "05-闪烁故障排查.md@v1:9：处理 FLICKER-31 时，先保存工单、物料批次、发生档位和观察描述；再由有资质人员按正式安全规程核对接线标识。处置后依据 QC-DIM-01 重新记录低、中、高三个档位的观察结果。未复测完成前保留异常，不直接放行。"
+              )
+
+              user_prompt = (
+                  f"请基于以下已核对的台灯 MES 质检登记信息和规程原文，输出一份简明、可直接交付质检员执行的研判建议"
+                  f"（分三小节：1. 根因研判要点；2. 针对性复测与排查步骤；3. 放行与隔离边界；不超过 260 字，严禁编造未提供的数值阈值）：\n"
+                  f"- 产品型号：{product}\n"
+                  f"- 异常编号：{defect}\n"
+                  f"- 工单号：{work_order}\n"
+                  f"- 物料批次：{material_lot}\n"
+                  f"- 发生档位：{observed_level}档\n"
+                  f"- 现场观察：{observation}\n\n"
+                  f"{sop_context}"
+              )
+
+              llm_payload = json.dumps({
+                  "model": "deepseek-flash",
+                  "temperature": 0.2,
+                  "max_tokens": 700,
+                  "thinking": {"type": "disabled"},
+                  "messages": [
+                      {
+                          "role": "system",
+                          "content": "你是智能调光台灯 MES 质检异常研判助手。仅依据提供的规程原文与现场登记项分析，引用 QC-DIM-01 和 FLICKER-31，绝不编造参数阈值，放行结论保留给质检员在 MES 确认。"
+                      },
+                      {"role": "user", "content": user_prompt}
+                  ]
+              }, ensure_ascii=False)
+
               return {
-                  "status": "NEEDS_EVIDENCE" if missing else "READY_FOR_REVIEW",
+                  "status": status,
+                  "use_ai": use_ai,
                   "missing_evidence": "\n".join("- " + item for item in missing),
                   "work_order": work_order,
                   "material_lot": material_lot,
                   "observed_level": observed_level,
                   "observation": observation,
+                  "llm_payload": llm_payload,
               }
       id: '1000000000002'
-      position: {x: 350, y: 210}
-      positionAbsolute: {x: 350, y: 210}
+      position: {x: 340, y: 240}
+      positionAbsolute: {x: 340, y: 240}
       sourcePosition: right
       targetPosition: left
       type: custom
       width: 244
     - data:
         type: if-else
-        title: 资料齐全？
-        desc: ''
+        title: 资料是否齐全？
+        desc: 缺项拦截并输出待补清单，齐全进入研判路由
         selected: false
         _targetBranches:
         - {id: 'true', name: IF}
@@ -175,16 +294,174 @@ workflow:
             comparison_operator: is
             value: READY_FOR_REVIEW
       id: '1000000000003'
-      position: {x: 660, y: 210}
-      positionAbsolute: {x: 660, y: 210}
+      position: {x: 640, y: 240}
+      positionAbsolute: {x: 640, y: 240}
+      sourcePosition: right
+      targetPosition: left
+      type: custom
+      width: 244
+    - data:
+        type: if-else
+        title: 启用 DeepSeek AI 研判？
+        desc: 区分在线大模型研判分支与离线 0 Token 规则分支
+        selected: false
+        _targetBranches:
+        - {id: 'true', name: IF}
+        - {id: 'false', name: ELSE}
+        logical_operator: and
+        cases:
+        - case_id: 'true'
+          logical_operator: and
+          conditions:
+          - id: use_ai_enabled
+            variable_selector: ['1000000000002', use_ai]
+            varType: string
+            comparison_operator: is
+            value: 'true'
+      id: '1000000000008'
+      position: {x: 940, y: 120}
+      positionAbsolute: {x: 940, y: 120}
+      sourcePosition: right
+      targetPosition: left
+      type: custom
+      width: 244
+    - data:
+        type: http-request
+        title: 调用 DeepSeek 质检研判大模型
+        desc: 通过加密环境变量密钥请求 DeepSeek Chat API，异常时走 Fail-Branch 自动降级
+        selected: false
+        method: post
+        url: https://api.deepseek.com/chat/completions
+        authorization:
+          type: api-key
+          config:
+            type: bearer
+            api_key: '{{#env.DEEPSEEK_API_KEY#}}'
+        headers: 'Content-Type:application/json'
+        params: ''
+        body:
+          type: json
+          data:
+          - type: text
+            key: ''
+            value: '{{#1000000000002.llm_payload#}}'
+        timeout:
+          connect: 10
+          read: 45
+          write: 15
+        ssl_verify: true
+        error_strategy: fail-branch
+      id: '1000000000009'
+      position: {x: 1240, y: 40}
+      positionAbsolute: {x: 1240, y: 40}
+      sourcePosition: right
+      targetPosition: left
+      type: custom
+      width: 244
+    - data:
+        type: code
+        title: 解析 AI 研判并组装报告
+        desc: 提取 DeepSeek 研判建议与 Token 统计；非 200 时平滑回退本地规程清单
+        selected: false
+        code_language: python3
+        variables:
+        - {variable: status_code, value_selector: ['1000000000009', status_code]}
+        - {variable: body, value_selector: ['1000000000009', body]}
+        - {variable: work_order, value_selector: ['1000000000002', work_order]}
+        - {variable: material_lot, value_selector: ['1000000000002', material_lot]}
+        - {variable: observed_level, value_selector: ['1000000000002', observed_level]}
+        - {variable: observation, value_selector: ['1000000000002', observation]}
+        outputs:
+          output: {type: string, children: null}
+        code: |
+          import json
+
+          def main(status_code: int = 0, body: str = "", work_order: str = "",
+                   material_lot: str = "", observed_level: str = "", observation: str = "") -> dict:
+              ai_text = ""
+              model_name = "deepseek-flash"
+              total_tokens = 0
+              if status_code == 200 and body:
+                  try:
+                      parsed = json.loads(body)
+                      choices = parsed.get("choices") or []
+                      if choices:
+                          ai_text = ((choices[0].get("message") or {}).get("content") or "").strip()
+                      model_name = parsed.get("model") or model_name
+                      total_tokens = int((parsed.get("usage") or {}).get("total_tokens") or 0)
+                  except Exception:
+                      ai_text = ""
+
+              header = (
+                  f"## 资料齐全 · DeepSeek AI 质检复核报告\n\n"
+                  f"**L100 · {observed_level}档闪烁（FLICKER-31）**\n\n"
+                  f"工单 **{work_order}** · 批次 **{material_lot}**\n\n"
+                  f"现场观察：{observation}\n\n"
+              )
+              refs = (
+                  "\n\n**已核对原文依据**\n\n"
+                  "- 04-调光检验规范.md v1 · 第 7、9、11 行（QC-DIM-01 / 生效件 DRV-07）\n"
+                  "- 05-闪烁故障排查.md v1 · 第 7、9 行（FLICKER-31 排查流程）"
+              )
+
+              if ai_text:
+                  badge = f"> 编排模式：Dify + DeepSeek（`{model_name}`，本次消耗 `{total_tokens}` tokens）\n\n"
+                  return {"output": header + badge + ai_text + refs}
+
+              fallback = (
+                  f"> 编排模式：本地规程降级复核（模型返回 HTTP {status_code}，已自动回退离线清单）\n\n"
+                  "1. 核对工单与批次关联，确认当前生效件 DRV-07。\n"
+                  "2. 按规程核对 PROC-DIM 接线标识，并在 RIG-21 工位记录低、中、高三档复测结果。\n"
+                  "3. 复测完成后，由质检员在 MES 确认放行结论。确认前保留异常状态。"
+              )
+              return {"output": header + fallback + refs}
+      id: '1000000000010'
+      position: {x: 1540, y: 10}
+      positionAbsolute: {x: 1540, y: 10}
       sourcePosition: right
       targetPosition: left
       type: custom
       width: 244
     - data:
         type: template-transform
-        title: 生成质检复核清单
-        desc: ''
+        title: 自动降级 · 本地复核清单
+        desc: HTTP 调用超时或断网时由 Dify Fail-Branch 接管
+        selected: false
+        variables:
+        - {variable: work_order, value_selector: ['1000000000002', work_order]}
+        - {variable: material_lot, value_selector: ['1000000000002', material_lot]}
+        - {variable: observed_level, value_selector: ['1000000000002', observed_level]}
+        - {variable: observation, value_selector: ['1000000000002', observation]}
+        template: |
+          ## 资料齐全 · 交质检复核（离线自动降级）
+
+          > 网络或模型接口暂不可达，已由 Dify 容错分支自动切换为本地规程复核清单。
+
+          **L100 · {{ observed_level }}档闪烁（FLICKER-31）**
+
+          工单 **{{ work_order }}** · 批次 **{{ material_lot }}**
+
+          现场观察：{{ observation }}
+
+          1. 核对工单与批次关联，确认生效件 DRV-07。
+          2. 按规程核对接线标识，记录低、中、高档复测结果。
+          3. 复测完成后，由质检员在 MES 确认放行结论。确认前保留异常。
+
+          **核对依据**
+
+          - 调光检验规范 v1 · 第 7、9、11 行
+          - 闪烁故障排查 v1 · 第 7、9 行
+      id: '1000000000011'
+      position: {x: 1540, y: 180}
+      positionAbsolute: {x: 1540, y: 180}
+      sourcePosition: right
+      targetPosition: left
+      type: custom
+      width: 244
+    - data:
+        type: template-transform
+        title: 生成质检复核清单（0 Token）
+        desc: 离线规则模式输出确定性复核清单
         selected: false
         variables:
         - {variable: work_order, value_selector: ['1000000000002', work_order]}
@@ -194,29 +471,31 @@ workflow:
         template: |
           ## 资料齐全 · 交质检复核
 
-          工单 **{{ work_order }}** · 物料批次 **{{ material_lot }}**
+          **L100 · {{ observed_level }}档闪烁（FLICKER-31）**
 
-          L100 在 **{{ observed_level }}档**记录 FLICKER-31。
+          工单 **{{ work_order }}** · 批次 **{{ material_lot }}**
 
           现场观察：{{ observation }}
 
-          1. 核对工单与物料批次关联，按原文确认当前生效件为 DRV-07。
-          2. 由质检员按正式规程核对接线标识，记录低、中、高档观察及复测结果。
-          3. 复测和质检确认完成前，保留异常。不要把持续闪烁直接判定为驱动板损坏。
+          1. 核对工单与批次关联，确认生效件 DRV-07。
+          2. 按规程核对接线标识，记录低、中、高档复测结果。
+          3. 复测完成后，由质检员在 MES 确认放行结论。确认前保留异常。
 
-          依据：04-调光检验规范.md v1 第 7、9、11 行；05-闪烁故障排查.md v1 第 7、9 行。
-          本结果用于教学演练交接，放行结论由质检员在 MES 中确认。
+          **核对依据**
+
+          - 调光检验规范 v1 · 第 7、9、11 行
+          - 闪烁故障排查 v1 · 第 7、9 行
       id: '1000000000004'
-      position: {x: 970, y: 70}
-      positionAbsolute: {x: 970, y: 70}
+      position: {x: 1240, y: 320}
+      positionAbsolute: {x: 1240, y: 320}
       sourcePosition: right
       targetPosition: left
       type: custom
       width: 244
     - data:
         type: template-transform
-        title: 列出待补资料
-        desc: ''
+        title: 列出待补资料 · 拦截放行
+        desc: 缺项分支输出具体缺失要素与引用，保留异常状态
         selected: false
         variables:
         - {variable: missing_evidence, value_selector: ['1000000000002', missing_evidence]}
@@ -225,10 +504,10 @@ workflow:
 
           {{ missing_evidence }}
 
-          请先按实际型号核对原文版本，再补齐登记项后重新运行。保留当前异常状态，交由质检员核对。
+          补齐后重新运行。质检确认前，保留当前异常状态。
       id: '1000000000005'
-      position: {x: 970, y: 340}
-      positionAbsolute: {x: 970, y: 340}
+      position: {x: 940, y: 450}
+      positionAbsolute: {x: 940, y: 450}
       sourcePosition: right
       targetPosition: left
       type: custom
@@ -236,15 +515,17 @@ workflow:
     - data:
         type: variable-aggregator
         title: 汇合交接结果
-        desc: ''
+        desc: 聚合 AI 研判、自动降级、本地规则与缺项拦截四条分支输出
         selected: false
         output_type: string
         variables:
+        - ['1000000000010', output]
+        - ['1000000000011', output]
         - ['1000000000004', output]
         - ['1000000000005', output]
       id: '1000000000006'
-      position: {x: 1280, y: 210}
-      positionAbsolute: {x: 1280, y: 210}
+      position: {x: 1860, y: 240}
+      positionAbsolute: {x: 1860, y: 240}
       sourcePosition: right
       targetPosition: left
       type: custom
@@ -252,17 +533,17 @@ workflow:
     - data:
         type: end
         title: 输出复核状态与报告
-        desc: ''
+        desc: 返回机器可读状态码与中文质检复核报告
         selected: false
         outputs:
-        - {variable: status, value_selector: ['1000000000002', status]}
         - {variable: report, value_selector: ['1000000000006', output]}
+        - {variable: status, value_selector: ['1000000000002', status]}
         - {variable: missing_evidence, value_selector: ['1000000000002', missing_evidence]}
       id: '1000000000007'
-      position: {x: 1590, y: 210}
-      positionAbsolute: {x: 1590, y: 210}
+      position: {x: 2160, y: 240}
+      positionAbsolute: {x: 2160, y: 240}
       sourcePosition: right
       targetPosition: left
       type: custom
       width: 244
-    viewport: {x: 28, y: 20, zoom: 0.68}
+    viewport: {x: 16, y: 24, zoom: 0.52}

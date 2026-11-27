@@ -29,8 +29,10 @@ const WINDOW_WIDTH = 380;
 const WINDOW_HEIGHT = 560;
 const EDGE = 12;
 
-// 工作台页面自带完整对话区，右下角的圆形入口会和输入区提示文字重叠，所以这里隐藏。
-const triggerHidden = computed(() => route.path.startsWith('/ai/workbench'));
+// 工作台、知识库、图谱页面自带完整交互区，右下角悬浮球隐藏避免遮挡操作按钮。
+const triggerHidden = computed(() =>
+  ['/ai/workbench', '/ai/knowledge', '/ai/graph'].some((prefix) => route.path.startsWith(prefix)),
+);
 
 // 浮窗是否真的渲染：工作台「工作台形态」下不渲染，否则会浮在输入区上面挡住发送按钮。
 // dockOpen 会被持久化，上次停在悬浮形态再回来必须靠 mode 判断兜住。

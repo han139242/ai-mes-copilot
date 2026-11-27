@@ -39,6 +39,30 @@ export default defineConfig(({ mode }) => {
           // 修改代理请求中的 Host，避免后端因为来源主机不同而拒绝请求。
           changeOrigin: true,
         },
+        // 本机 Dify 匿名 WebApp API 代理，让 MES 内嵌的 Dify 可视化编排页免二次登录直连真实 Dify 引擎。
+        '^/dify-api/(?:passport|workflows/run)$': {
+          target: env.VITE_DIFY_API_PROXY_TARGET || 'http://127.0.0.1:8297',
+          changeOrigin: true,
+          rewrite: (path) => path.replace(/^\/dify-api/, '/api'),
+          headers: {
+            Origin: 'http://dify.localhost:8296',
+            Referer: 'http://dify.localhost:8296/',
+          },
+          bypass(request) {
+            const loopback = ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(request.socket.remoteAddress);
+            const method = request.url === '/dify-api/passport' ? 'GET' : 'POST';
+            if (!loopback || request.socket.localPort !== 5181 || request.method !== method) return false;
+          },
+          configure(proxy) {
+            proxy.on('proxyReq', (request) => {
+              request.removeHeader('cookie');
+              request.removeHeader('authorization');
+            });
+            proxy.on('proxyRes', (response) => {
+              delete response.headers['set-cookie'];
+            });
+          },
+        },
       },
     },
     build: {

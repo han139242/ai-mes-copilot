@@ -2,6 +2,83 @@ const stageByRole = { product: 0, material: 1, process: 2, instruction: 3, quali
 const roleLimits = { material: 3, process: 2, instruction: 1, quality: 1, station: 1, exception: 1 };
 const reviewRoles = ['current', 'candidate', 'affected', 'excluded'];
 
+// Short aliases for the published teaching vocabulary. The numbered node must
+// still have this wording in a published excerpt or its own graph description.
+const teachingNames = {
+  L100: [['基础调光台灯', /基础调光台灯/]],
+  L200: [['双通道台灯', /双通道(?:演示)?台灯/]],
+  'DRV-07': [['基础调光驱动板', /基础调光驱动板/], ['驱动板', /驱动板/]],
+  'DRV-08': [['候选驱动板', /候选(?:替代)?驱动板|候选替代板|DRV-08.{0,8}候选变更/]],
+  'DRV-09': [['双通道驱动板', /双通道驱动板/], ['驱动板', /驱动板/]],
+  'LED-10': [['基础灯板', /基础灯板/], ['灯板', /灯板/]],
+  'LED-20': [['双通道灯板', /双通道灯板/], ['灯板', /灯板/]],
+  'ADP-12': [['电源适配器', /电源适配器/], ['适配器', /适配器/]],
+  'ADP-24': [['双通道电源适配器', /双通道电源适配器/], ['电源适配器', /电源适配器/]],
+  'MAT-BASE-10': [['台灯底座', /台灯底座/], ['底座', /底座/]],
+  'MAT-BOX-10': [['演示包装盒', /演示包装盒/], ['包装盒', /包装盒/]],
+  'PROC-DIM': [['调光装配工序', /调光装配工序/], ['装配工序', /装配工序/]],
+  'PROC-WIRE': [['接线工序', /接线工序/]],
+  'PROC-PACK': [['包装工序', /包装工序/]],
+  'PROC-L2': [['双通道装配工序', /双通道(?:台灯)?装配|双通道.{0,18}装配工序/], ['装配工序', /装配工序/]],
+  'QC-DIM-01': [['调光检验规范', /调光检验(?:教学)?规范|调光检验依据/], ['检验标准', /检验标准/]],
+  'QC-L2-02': [['双通道检验规范', /双通道检验/], ['检验规范', /检验规范/]],
+  'SOP-DIM-01': [['调光装配指引', /调光装配指引|调光装配.{0,36}指引|调光装配.{0,36}SOP-DIM-01|PROC-DIM的教学指引/], ['作业指引', /指引/]],
+  'RIG-21': [['调光检验工位', /调光检验.{0,6}工位/], ['检验工位', /检验工位|测试工位/]],
+  'RIG-22': [['双通道工位', /双通道.{0,5}工位/], ['检验工位', /检验工位|测试工位/]],
+  'FLICKER-31': [['持续闪烁异常', /持续闪烁/], ['闪烁异常', /闪烁/]],
+  'ERR-CH-02': [['双通道响应异常', /两个通道响应不一致/]],
+  'ECO-L100-02': [['驱动板变更', /驱动板变更|驱动板.{0,18}评估为|DRV-07.{0,18}DRV-08.{0,8}候选变更/]],
+};
+
+function materialNameFromRow(text, code) {
+  for (const line of text.split(/\r?\n/)) {
+    const cells = line.split('|').map((cell) => cell.trim());
+    const sheetCode = cells.find((cell) => new RegExp(`^B\\d+=${code}$`, 'i').test(cell));
+    const row = sheetCode?.match(/^B(\d+)=/i)?.[1];
+    const sheetName = row ? cells.find((cell) => cell.startsWith(`C${row}=`))?.slice(row.length + 2) : '';
+    const markdownName = cells[0] === '' && cells[2] === code ? cells[3] : '';
+    const name = sheetName || markdownName;
+    if (name && /^[\p{Script=Han}]{2,16}$/u.test(name)) return name;
+  }
+  return '';
+}
+
+export function manufacturingNodeLabel(node) {
+  return node?.displayName || node?.label || '';
+}
+
+export function manufacturingNodeCaption(node) {
+  const title = manufacturingNodeLabel(node);
+  return node?.displayName && node.label && node.label !== title ? `${title}（${node.label}）` : title;
+}
+
+export function nameManufacturingNodes(graph) {
+  const nodes = graph.nodes || [];
+  const evidence = new Map(nodes.map(({ id, sources }) => [id, [...(sources || [])]]));
+  for (const edge of graph.edges || []) {
+    for (const id of [edge.source, edge.target]) {
+      const related = evidence.get(id);
+      if (related) related.push(...(edge.sources || []));
+    }
+  }
+  return nodes.map((node) => {
+    const code = node.label?.trim().toUpperCase();
+    if (!code || !/^(?:[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+|[A-Z]+\d+[A-Z0-9]*)$/.test(code) || node.displayName) return node;
+    const role = node.layoutRole || layoutRole(node);
+    const excerpts = (evidence.get(node.id) || []).map((source) => source.text).filter(Boolean);
+    const declaredName = [node.properties?.display_name, node.properties?.name]
+      .find((name) => typeof name === 'string' && /^[\p{Script=Han}]{2,16}$/u.test(name));
+    const structuredName = (role === 'material' && excerpts.map((text) => materialNameFromRow(text, code)).find(Boolean)) || '';
+    const names = Object.hasOwn(teachingNames, code) ? teachingNames[code] : [];
+    const description = node.description || '';
+    const displayName = declaredName || structuredName || names.find(([, wording]) =>
+      [description, ...excerpts.filter((text) => mentions(code, text))].some((text) =>
+        text.split(/[。；;\n]/).some((clause) => wording.test(clause) &&
+          !/(?:并非|不是|不可称为|不能当作|不应称为)/.test(clause))))?.[0];
+    return displayName ? { ...node, displayName } : node;
+  });
+}
+
 function layoutRole(node) {
   const label = node.label.trim();
   const type = node.type;
@@ -102,6 +179,24 @@ function collectProductLane(product, byRole, adjacent, byId) {
     }
   }
   return { reachable, visible, edges };
+}
+
+function laneSpine(product, lane, byId) {
+  const roles = ['product', 'material', 'process', 'quality'];
+  const visit = (node, stage) => {
+    const choices = lane.edges.flatMap((edge) => {
+      if (edge.source !== node.id && edge.target !== node.id) return [];
+      const next = byId.get(edge.source === node.id ? edge.target : edge.source);
+      const nextStage = roles.indexOf(next.layoutRole);
+      if (nextStage <= stage) return [];
+      const tail = visit(next, nextStage);
+      return [{ nodes: [node, ...tail.nodes], edges: [edge, ...tail.edges] }];
+    });
+    return choices.sort((left, right) => right.edges.length - left.edges.length
+      || right.edges[0].sources.length - left.edges[0].sources.length
+      || compareNodes(left.nodes[1], right.nodes[1]))[0] || { nodes: [node], edges: [] };
+  };
+  return visit(product, 0);
 }
 
 function identifier(label) {
@@ -225,7 +320,7 @@ function reviewRelations(change, byId, edges) {
 
 /** Present views of the existing authorized, normalized graph and its verified excerpts. */
 export function buildManufacturingView(graph, mode, { focusId = '', addedNodeIds = [] } = {}) {
-  const nodes = graph.nodes.map((node) => ({ ...node, layoutRole: layoutRole(node) }));
+  const nodes = nameManufacturingNodes(graph).map((node) => ({ ...node, layoutRole: layoutRole(node) }));
   const byId = new Map(nodes.map((node) => [node.id, node]));
   const products = nodes.filter(({ layoutRole }) => layoutRole === 'product').sort(compareNodes);
   const productChoices = products.map(({ id, label }) => ({ id, label }));
@@ -246,6 +341,8 @@ export function buildManufacturingView(graph, mode, { focusId = '', addedNodeIds
   }
   const visible = new Set(addedNodeIds);
   const edges = new Map();
+  const spineNodes = new Set();
+  const spineEdges = new Set();
   const contextEdges = new Set();
   let review = null;
   if (change) {
@@ -271,6 +368,9 @@ export function buildManufacturingView(graph, mode, { focusId = '', addedNodeIds
       const lane = lanes.get(node.id);
       for (const id of lane.visible) visible.add(id);
       for (const edge of lane.edges) edges.set(edge.id, edge);
+      const spine = laneSpine(node, lane, byId);
+      for (const { id } of spine.nodes) spineNodes.add(id);
+      for (const { id } of spine.edges) spineEdges.add(id);
     }
   }
   const added = new Set(addedNodeIds);
@@ -303,12 +403,14 @@ export function buildManufacturingView(graph, mode, { focusId = '', addedNodeIds
             ...node,
             productId: productIds?.length === 1 ? productIds[0] : undefined,
             reviewRole: nodeReviewRoles.get(node.id),
+            primary: spineNodes.has(node.id),
           };
         }),
       edges: [...edges.values()].map((edge) => ({
         ...edge,
         sources: edgeReviewSources.get(edge.id) || edge.sources,
         reviewRole: edgeReviewRoles.get(edge.id) || (contextEdges.has(edge.id) ? 'baseline' : undefined),
+        primary: spineEdges.has(edge.id),
       })),
       truncated: graph.truncated,
     },

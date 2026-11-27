@@ -3,7 +3,7 @@ import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, r
 import dayjs from 'dayjs';
 import { useRoute, useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
-import { takeBusinessDraft } from '@/utils/business-handoff';
+import { takeBusinessDraft, takeKnowledgeHandoff } from '@/utils/business-handoff';
 import AppIcon from '@/components/common/AppIcon.vue';
 import AiResultBlocks from '@/components/ai/AiResultBlocks.vue';
 import AiResearchReply from '@/components/ai/AiResearchReply.vue';
@@ -58,6 +58,7 @@ import {
   conversationDraft,
   historySynced,
   historyChanging,
+  knowledgeFailures,
   mode,
   newConversation as createConversation,
   persistConversations,
@@ -85,6 +86,7 @@ const PrivateKnowledge = defineAsyncComponent(() => import('./private-knowledge.
 const knowledgePanel = ref();
 const evidencePanel = ref(null);
 const evidenceHeading = ref();
+const workbenchSplit = ref();
 const conversationScroll = ref();
 const composer = ref();
 const sourceChoice = ref(route.query.scope === 'knowledge' ? 'knowledge' : 'auto');
@@ -93,60 +95,178 @@ const chosenDocument = ref(null);
 const knowledgeTurns = ref([]);
 const clarificationTurns = ref([]);
 const pendingKnowledge = ref(null);
+const historyReview = ref(null);
+const reviewedConversation = computed(() => {
+  const reviewedSession = historyReview.value?.sessionId;
+  if (!reviewedSession) return undefined;
+  return [...sessionGroups.value.flatMap((group) => group.items), ...archivedConversations.value]
+    .find(({ remoteId }) => remoteId && 'wb_' + remoteId === reviewedSession);
+});
+const privateSessionTitles = ref(new Map());
 const knowledgeSession = computed(() => activeConversation.value?.remoteId
   ? 'wb_' + activeConversation.value.remoteId : '');
 const evidenceWide = ref(false);
+const composeSettingsOpen = ref(false);
+const statusDetailsRef = ref();
+const previousKnowledgeDraft = ref(null);
+function closeStatusDetails() {
+  if (statusDetailsRef.value) statusDetailsRef.value.open = false;
+}
+async function refreshPrivateSessionTitles() {
+  if (previewMode) return;
+  try {
+    const rows = await privateAction('history', {});
+    if (!Array.isArray(rows)) return;
+    const map = new Map();
+    for (let i = rows.length - 1; i >= 0; i -= 1) {
+      const row = rows[i];
+      if (!row?.session_id || map.has(row.session_id)) continue;
+      const text = String(row.question || '').replace(/\s+/g, ' ').trim();
+      if (text) map.set(row.session_id, text.length > 24 ? text.slice(0, 24) + '…' : text);
+    }
+    privateSessionTitles.value = map;
+  } catch {
+    // Keep generic fallback title if private history is temporarily unreachable.
+  }
+}
+function conversationDisplayTitle(conversation) {
+  if (!conversation) return '新对话';
+  if (conversation.title === '新对话') {
+    return conversationDraft(conversation).trim() || conversation.title;
+  }
+  if (conversation.title === '资料问答' && conversation.remoteId) {
+    return privateSessionTitles.value.get('wb_' + conversation.remoteId) || conversation.title;
+  }
+  return conversation.title;
+}
+const retrievalModeOptions = [
+  { value: 'auto', label: '自动', hint: '按问题自动选择文档 RAG 或融合' },
+  { value: 'rag', label: '文档 RAG', hint: '本地 512 维向量检索原文片段并精确溯源' },
+  { value: 'graph', label: '图谱 GraphRAG', hint: '沿 Apache AGE 知识图谱关系链路查找依据' },
+  { value: 'fusion', label: 'RAG + 图谱融合', hint: '融合文档向量与图谱关系，适合跨文件与变更研判' },
+];
+const showRetrievalBar = computed(
+  () => !previewMode && !webSearch.value && ['auto', 'mine', 'knowledge'].includes(activeSource.value.id),
+);
+const stage2DemoPrompts = [
+  {
+    topic: '文档 RAG · 用量与工序溯源',
+    badge: '文档 RAG',
+    icon: 'database',
+    source: 'mine',
+    retrieval: 'rag',
+    prompt: 'L100 单台使用几个 DRV-07，在哪道工序使用？',
+  },
+  {
+    topic: 'GraphRAG · 驱动板变更影响研判',
+    badge: 'RAG + 图谱融合',
+    icon: 'workflow',
+    source: 'mine',
+    retrieval: 'fusion',
+    prompt: 'ECO-L100-02 可以实施了吗？如果 L100 拟由 DRV-07 换为 DRV-08，哪些装配工序、工位和检验要求需要复核？L200 是否在本次变更范围？',
+  },
+  {
+    topic: '防幻觉验证 · 缺失参数缺口提示',
+    badge: '文档 RAG',
+    icon: 'shield-check',
+    source: 'mine',
+    retrieval: 'rag',
+    prompt: 'L100 的色温误差合格限值是多少？',
+  },
+  {
+    topic: '系统资料 · 双向追溯与终检核对',
+    badge: '系统资料',
+    icon: 'clipboard',
+    source: 'system',
+    retrieval: 'auto',
+    prompt: '系统资料中，怎样正查物料批次的去向，并核对关联成品批的实际用料和逐件终检？',
+  },
+];
+function selectStage2Demo(item) {
+  if (!item?.prompt) return;
+  useKnowledgeDraft({ text: item.prompt, source: item.source, retrievalMode: item.retrieval });
+}
+const canUndoWorkbenchDraft = computed(() => canUndoQuestion.value ||
+  Boolean(previousKnowledgeDraft.value && !previousKnowledgeDraft.value.textReplaced));
 const graphWorkspace = computed(() => evidencePanel.value?.view === 'graph');
+const answerEvidence = computed(() => evidencePanel.value?.kind === 'knowledge'
+  && evidencePanel.value.view === 'answer');
 const evidenceTitle = computed(() => evidencePanel.value?.kind === 'web' ? '联网依据' : evidencePanel.value?.kind === 'business' ? '业务依据' : ({
-  source: '资料原文', relationships: '本次答复用到的关系', graph: '知识图谱', library: '资料库',
-  history: '资料问答记录', settings: '资料设置', review: '研判工作单', scan: '扫描件识别', answer: '资料答复',
+  source: '资料原文', graph: '知识图谱', library: '资料库',
+  history: '资料问答记录', settings: '资料设置', review: '研判工作单', scan: '扫描件识别', answer: '本轮依据',
 }[evidencePanel.value?.view] || '资料依据'));
 let evidenceOpener;
 let knowledgeHistorySequence = 0;
 
 const sourceOptions = [
-  { id: 'auto', label: '自动判断', hint: '按问题选择实时业务或资料' },
-  { id: 'business', label: 'MES 业务', hint: '工单、库存、检验与办理' },
-  { id: 'mine', label: '我的资料', hint: '这次只检索已发布的个人资料' },
-  { id: 'system', label: '系统资料', hint: '这次只查系统说明与手册' },
-  { id: 'file', label: '指定文件', hint: '从资料库选择一份文件' },
+  { id: 'auto', label: '自动判断', icon: 'search' },
+  { id: 'business', label: 'MES 业务', icon: 'clipboard' },
+  { id: 'mine', label: '我的资料', icon: 'database' },
+  { id: 'system', label: '系统资料', icon: 'settings' },
+  { id: 'file', label: '指定文件…', icon: 'clipboard' },
+  { id: 'web', label: '联网搜索', icon: 'globe' },
 ];
-const sourceLabel = computed(() => chosenDocument.value && sourceChoice.value === 'file'
+const activeSource = computed(() => sourceOptions.find(({ id }) => id === (webSearch.value ? 'web' : sourceChoice.value))
+  || sourceOptions[0]);
+const sourceLabel = computed(() => chosenDocument.value && activeSource.value.id === 'file'
   ? chosenDocument.value.name
-  : sourceOptions.find(({ id }) => id === sourceChoice.value)?.label || '按资料');
-const timeline = computed(() => buildWorkbenchTimeline({
-  business: activeMessages.value,
-  knowledge: [
-    ...knowledgeTurns.value,
-    ...(pendingKnowledge.value?.ownerId === activeConversationId.value && pendingKnowledge.value.row
-      ? [pendingKnowledge.value.row] : []),
-  ],
-  clarification: clarificationTurns.value.filter(({ ownerId }) => ownerId === activeConversationId.value),
-}));
+  : activeSource.value.label);
+const timeline = computed(() => {
+  if (historyReview.value) {
+    return buildWorkbenchTimeline({
+      business: [],
+      knowledge: historyReview.value.messages.flatMap(knowledgeRows),
+      clarification: [],
+    });
+  }
+  return buildWorkbenchTimeline({
+    business: activeMessages.value,
+    knowledge: [
+      ...knowledgeTurns.value,
+      ...knowledgeFailures.value
+        .filter(({ ownerId }) => ownerId === activeConversationId.value)
+        .flatMap(({ userRow, errorRow }) => [userRow, errorRow]),
+      ...(pendingKnowledge.value?.ownerId === activeConversationId.value && pendingKnowledge.value.row
+        ? [pendingKnowledge.value.row] : []),
+    ].sort((left, right) => (new Date(left.createdAt).getTime() || 0) - (new Date(right.createdAt).getTime() || 0)),
+    clarification: clarificationTurns.value.filter(({ ownerId }) => ownerId === activeConversationId.value),
+  });
+});
 const isAsking = computed(() => sending.value || Boolean(pendingKnowledge.value));
+const waitingText = computed(() => {
+  const request = pendingKnowledge.value;
+  if (request) return request.retryContext.library === 'system' ? '正在查询系统资料…' : '正在检索资料依据…';
+  const submitted = activeMessages.value.findLast(({ role }) => role === 'user');
+  return submitted?.requestWebSearch ? '正在检索公开资料…' : '正在查询 MES 业务数据…';
+});
 
 function resetSourceChoice() {
   sourceChoice.value = 'auto';
   chosenDocument.value = null;
   retrievalChoice.value = 'auto';
+  previousKnowledgeDraft.value = null;
 }
 
-async function showKnowledgeView(view, options = {}, trigger) {
+async function showKnowledgeView(view, { keepFocus = false, ...options } = {}, trigger) {
   if (previewMode) return;
   if (view === 'graph' && mode.value === 'dock') {
     setMode('workbench');
     setDockOpen(false);
   }
-  if (!evidencePanel.value || trigger) evidenceOpener = trigger?.currentTarget || document.activeElement;
+  if (!evidencePanel.value || trigger || (view === 'answer' && options.source)) {
+    evidenceOpener = trigger?.currentTarget || document.activeElement;
+  }
   const current = { kind: 'knowledge', view, ...options };
   evidencePanel.value = current;
   const requestedPanel = evidencePanel.value;
   await nextTick();
   if (evidencePanel.value !== requestedPanel) return;
   if (knowledgePanel.value) {
-    await knowledgePanel.value.openWorkbenchView({ view, ...options });
+    await knowledgePanel.value.openWorkbenchView({ view, ...options, focus: view === 'graph' });
   }
-  if (view !== 'graph' && evidencePanel.value === requestedPanel) evidenceHeading.value?.focus({ preventScroll: true });
+  if (!keepFocus && view !== 'graph' && view !== 'source' && !options.source && evidencePanel.value === requestedPanel) {
+    evidenceHeading.value?.focus({ preventScroll: true });
+  }
 }
 
 function closeEvidence(restoreFocus = true) {
@@ -163,9 +283,15 @@ function closeEvidence(restoreFocus = true) {
 }
 
 function selectSourceChoice(id) {
-  if (id.startsWith('method:')) {
-    retrievalChoice.value = id.slice(7);
-    if (!['file', 'mine', 'system'].includes(sourceChoice.value)) sourceChoice.value = 'mine';
+  if (draftToolLocked.value) return;
+  if (id === 'advanced') {
+    composeSettingsOpen.value = true;
+    return;
+  }
+  if (id === 'web') {
+    if (composeTools.value?.busy && !composeTools.value?.webBusy) return;
+    resetSourceChoice();
+    if (!webSearch.value) composeTools.value?.toggleWeb();
     focusComposer();
     return;
   }
@@ -173,13 +299,31 @@ function selectSourceChoice(id) {
     showKnowledgeView('library');
     return;
   }
+  if (webSearch.value) composeTools.value?.toggleWeb();
   sourceChoice.value = id;
   chosenDocument.value = null;
-  if (id === 'auto' || id === 'business' || id === 'system') retrievalChoice.value = 'auto';
+  retrievalChoice.value = 'auto';
+  focusComposer();
+}
+
+function selectRetrievalMethod(value) {
+  if (draftToolLocked.value) return;
+  retrievalChoice.value = value;
+  if (value === 'auto' || ['file', 'system'].includes(sourceChoice.value)) return;
+  if (webSearch.value) composeTools.value?.toggleWeb();
+  sourceChoice.value = 'mine';
+}
+
+function clearChosenDocument() {
+  if (draftToolLocked.value) return;
+  chosenDocument.value = null;
+  if (sourceChoice.value === 'file') sourceChoice.value = 'mine';
   focusComposer();
 }
 
 function selectWorkbenchDocument(document) {
+  if (draftToolLocked.value) return;
+  if (webSearch.value) composeTools.value?.toggleWeb();
   chosenDocument.value = document;
   sourceChoice.value = 'file';
   retrievalChoice.value = 'auto';
@@ -187,21 +331,73 @@ function selectWorkbenchDocument(document) {
   focusComposer();
 }
 
-function useKnowledgeDraft({ text, retrievalMode, library }) {
+function useKnowledgeDraft({ text, retrievalMode, library, source = library === 'system' ? 'system' : 'mine', document = null }) {
+  if (draftToolLocked.value || typeof text !== 'string' || !text.trim()) return;
+  const retrieval = retrievalMode || 'auto';
+  const textReplaced = question.value !== text;
+  if (question.value.trim() && (textReplaced || sourceChoice.value !== source || retrievalChoice.value !== retrieval
+    || chosenDocument.value !== document || webSearch.value)) {
+    previousKnowledgeDraft.value = {
+      text: question.value,
+      textReplaced,
+      source: sourceChoice.value,
+      retrieval: retrievalChoice.value,
+      document: chosenDocument.value,
+      web: webSearch.value,
+    };
+  }
+  if (webSearch.value) composeTools.value.toggleWeb();
   replaceQuestion(text);
-  chosenDocument.value = null;
-  sourceChoice.value = library === 'system' ? 'system' : 'mine';
-  retrievalChoice.value = retrievalMode || 'auto';
+  chosenDocument.value = document;
+  sourceChoice.value = source;
+  retrievalChoice.value = retrieval;
   closeEvidence(false);
   focusComposer();
 }
 
-function openSavedKnowledge({ messages }) {
+function undoWorkbenchDraft() {
+  if (draftToolLocked.value) return;
+  const previous = previousKnowledgeDraft.value;
+  previousKnowledgeDraft.value = null;
+  if (!previous || previous.textReplaced) undoQuestionReplacement();
+  else question.value = previous.text;
+  if (!previous || question.value !== previous.text) return;
+  chosenDocument.value = previous.document;
+  sourceChoice.value = previous.source;
+  retrievalChoice.value = previous.retrieval;
+  if (webSearch.value !== previous.web) composeTools.value?.toggleWeb();
+  focusComposer();
+}
+
+function openSavedKnowledge({ id, title, messages }) {
+  if (composerLocked.value || !Array.isArray(messages) || !messages.length) return;
+  const firstQuestion = messages.find((m) => m.question)?.question || title || '历史资料会话';
+  historyReview.value = {
+    sessionId: id || '',
+    title: String(firstQuestion).replace(/\s+/g, ' ').trim().slice(0, 28),
+    messages,
+  };
+  composeSettingsOpen.value = false;
+  scrollToLatest();
   const answer = messages?.findLast((message) => message.role === 'assistant');
   if (answer) showKnowledgeView('answer', { message: answer });
 }
 
+function exitHistoryReview() {
+  historyReview.value = null;
+  closeEvidence(false);
+  scrollToLatest();
+  focusComposer();
+}
+
+async function continueReviewedHistory() {
+  const target = reviewedConversation.value;
+  if (!target || composerLocked.value) return;
+  if (await openConversation(target.id)) exitHistoryReview();
+}
+
 function openBusinessFromKnowledge(text) {
+  if (draftToolLocked.value) return;
   resetSourceChoice();
   sourceChoice.value = 'business';
   closeEvidence(false);
@@ -254,6 +450,7 @@ const actionPhase = ref('');
 const actionSearchInput = ref();
 const conversationActionPending = ref('');
 const composerLocked = computed(() => isAsking.value || historyChanging.value || Boolean(conversationActionPending.value));
+const draftToolLocked = computed(() => composerLocked.value || Boolean(historyReview.value) || Boolean(composeTools.value?.busy));
 const pieceInspectionOpen = ref(false);
 const pieceInspection = ref(null);
 const pieceInspectionMessage = ref(null);
@@ -655,9 +852,18 @@ function selectCapability(id) {
   nextTick(() => composer.value?.focus?.());
 }
 
+function selectBusinessScenario(id) {
+  setConversationCapability(id);
+  if (id === 'general') return;
+  if (webSearch.value) composeTools.value?.toggleWeb();
+  resetSourceChoice();
+  sourceChoice.value = 'business';
+}
+
 // 新建对话复用空白草稿，避免连续点击堆出一串空会话。
 function newConversation() {
   if (composerLocked.value) return;
+  historyReview.value = null;
   createConversation(activeCapability.value.id);
   resetSourceChoice();
   closeEvidence(false);
@@ -667,7 +873,7 @@ function newConversation() {
 
 // 清空是真删除当前会话的消息（带确认），不再是新建对话。
 async function clearConversation() {
-  if (composerLocked.value) {
+  if (composerLocked.value || historyReview.value) {
     return;
   }
   conversationActionPending.value = 'clear';
@@ -698,12 +904,14 @@ async function openConversation(id) {
       sidebarOpen.value = false;
       nextTick(() => composer.value?.focus?.());
       scrollToLatest();
+      return true;
     }
   } catch (error) {
     reportHistoryError(error);
   } finally {
     conversationActionPending.value = '';
   }
+  return false;
 }
 
 async function changeConversationArchive(id, archived) {
@@ -1101,7 +1309,7 @@ function onActionError(text) {
 
 // 重新生成：沿用这条回答前面最近的一条用户提问，再请求一次。
 function regenerateMessage(message) {
-  if (sending.value || !(status.value.available || status.value.queryAvailable)) {
+  if (draftToolLocked.value || !(status.value.available || status.value.queryAvailable)) {
     return;
   }
   const previousQuestion = regenerateAnswer(message.id);
@@ -1117,7 +1325,7 @@ function regenerateMessage(message) {
 // 读取失败消息保存的原问题并重新发送。
 // 重试要带上原来的 clientMessageId：后端据此判断这条提问已经落过库，不会再加一条重复的历史。
 function retryMessage(message) {
-  if (sending.value || !serviceUsable.value || !message.retryQuestion) {
+  if (draftToolLocked.value || !serviceUsable.value || !message.retryQuestion) {
     return;
   }
   sendQuestion({ question: message.retryQuestion, preserveDraft: true, clientMessageId: message.retryClientMessageId });
@@ -1137,8 +1345,9 @@ function focusActionSearch() {
 }
 
 function onConversationCommand(command) {
-  if (command === 'clear') clearConversation();
-  else switchMode(command);
+  if (command === 'dify-demo' && !previewMode) router.push('/ai/dify');
+  else if (command === 'clear') clearConversation();
+  else if (!composerLocked.value && !historyReview.value) switchMode(command);
 }
 
 // 形态切换：工作台内嵌 / 右下角悬浮窗，两边共用同一份 store 数据。
@@ -1166,7 +1375,7 @@ function backToWorkbench() {
 // 发送一轮问答：消息追加、接口调用、失败兜底都在 store 里完成。
 async function sendQuestion(options = {}) {
   const content = String(options.question ?? question.value).trim();
-  if (!content || sending.value || historyChanging.value || conversationActionPending.value || !serviceUsable.value) {
+  if (!content || draftToolLocked.value || !serviceUsable.value) {
     return;
   }
   if (content.includes(batchNumberPlaceholder)) {
@@ -1216,24 +1425,29 @@ watch(knowledgePanel, (panel) => {
   if (panel && evidencePanel.value?.kind === 'knowledge') panel.openWorkbenchView(evidencePanel.value);
 });
 watch(activeConversationId, () => {
+  historyReview.value = null;
   resetSourceChoice();
   if (!graphWorkspace.value) closeEvidence(false);
 });
 watch(authRevision, () => {
   knowledgeHistorySequence += 1;
   knowledgeTurns.value = [];
+  knowledgeFailures.value = [];
   clarificationTurns.value = [];
   pendingKnowledge.value = null;
+  historyReview.value = null;
+  privateSessionTitles.value = new Map();
   resetSourceChoice();
   if (!graphWorkspace.value || getToken() !== workbenchToken) closeEvidence(false);
 });
 
 function lastAnsweredTurn() {
-  return timeline.value.findLast((row) => row.role === 'assistant' && ['business', 'knowledge', 'web'].includes(row.kind));
+  return timeline.value.findLast(({ role, kind, message }) => role === 'assistant' && ['business', 'knowledge', 'web'].includes(kind)
+    && !message.knowledgeError && !message.needsSubject && !message.businessHandoff && message.valid !== false);
 }
 
-function resolvedDocumentLibrary(source, followup) {
-  if (source === 'system' || (source === 'file' && chosenDocument.value?.library === 'system')) return 'system';
+function resolvedDocumentLibrary(source, document, followup) {
+  if (source === 'system' || (source === 'file' && document?.library === 'system')) return 'system';
   if (source === 'mine' || source === 'file') return 'private';
   if (followup) return followup.library === 'system' ? 'system' : 'private';
   const available = knowledgePanel.value?.getWorkbenchStatus();
@@ -1241,34 +1455,110 @@ function resolvedDocumentLibrary(source, followup) {
     || !available?.systemDocuments?.length ? 'private' : 'system';
 }
 
-async function askKnowledge(content, decision, followup) {
+function pushKnowledgeFailure(request, message) {
+  const createdAt = request.row?.createdAt || new Date().toISOString();
+  const failId = createClientId();
+  knowledgeFailures.value = [
+    ...knowledgeFailures.value,
+    {
+      id: failId,
+      ownerId: request.ownerId,
+      retryContext: request.retryContext,
+      userRow: { role: 'user', text: request.retryContext.content, key: `${failId}-u`, createdAt },
+      errorRow: {
+        role: 'assistant',
+        key: `${failId}-e`,
+        createdAt: new Date().toISOString(),
+        knowledgeError: true,
+        failureId: failId,
+        message,
+        sourceScope: request.retryContext.document || null,
+        retrievalMode: request.retryContext.retrievalMode,
+      },
+    },
+  ].slice(-20);
+}
+
+function restoreKnowledgeFailure(failureId) {
+  if (draftToolLocked.value) return;
+  const entry = knowledgeFailures.value.find((item) => item.id === failureId && item.ownerId === activeConversationId.value);
+  if (!entry) return;
+  const ctx = entry.retryContext;
+  knowledgeFailures.value = knowledgeFailures.value.filter((item) => item.id !== failureId);
+  useKnowledgeDraft({
+    text: ctx.content,
+    library: ctx.library,
+    retrievalMode: ctx.retrievalMode,
+    source: ctx.document ? 'file' : undefined,
+    document: ctx.document,
+  });
+}
+
+async function retryKnowledgeFailure(failureId) {
+  if (draftToolLocked.value || !knowledgePanel.value) return;
+  const entry = knowledgeFailures.value.find((item) => item.id === failureId && item.ownerId === activeConversationId.value);
+  if (!entry) return;
+  const ctx = entry.retryContext;
+  knowledgeFailures.value = knowledgeFailures.value.filter((item) => item.id !== failureId);
+  await askKnowledge(
+    ctx.content,
+    { source: ctx.document ? 'file' : ctx.source, reason: ctx.previous ? 'follow-up' : 'retry' },
+    ctx.previous ? { historyId: ctx.previous, library: ctx.library, sourceScope: ctx.document, valid: true } : null,
+    {
+      preserveDraft: true,
+      explicitDocument: ctx.document || null,
+      explicitLibrary: ctx.library,
+      explicitRetrievalMode: ctx.retrievalMode,
+    },
+  );
+}
+
+async function askKnowledge(content, decision, followup, options = {}) {
+  if (draftToolLocked.value) return;
   const panel = knowledgePanel.value;
   if (!panel) {
     ElMessage.info('资料服务正在连接，请稍后发送');
     return;
   }
   const source = decision.source || sourceChoice.value;
-  const document = source === 'file' ? chosenDocument.value : null;
-  const library = resolvedDocumentLibrary(source, followup);
-  const retrievalMode = retrievalChoice.value;
-  const scoped = document || (decision.reason === 'follow-up' ? followup?.sourceScope : null);
-  const previous = decision.reason === 'follow-up' && followup?.valid !== false && followup?.library === library
-    && (followup.sourceScope?.documentId || null) === (scoped?.documentId || null)
-    && (followup.sourceScope?.version ?? null) === (scoped?.version ?? null) ? followup.historyId : null;
+  const document = options.explicitDocument !== undefined
+    ? options.explicitDocument
+    : (source === 'file' ? chosenDocument.value : null);
+  const context = decision.reason === 'follow-up' ? followup : null;
+  const library = options.explicitLibrary || resolvedDocumentLibrary(source, document, context);
+  const retrievalMode = options.explicitRetrievalMode || retrievalChoice.value;
+  const panelWasClosed = !evidencePanel.value;
+  const scoped = document || (context?.library === library ? context?.sourceScope : null);
+  const previous = context?.valid !== false && context?.library === library
+    && (context.sourceScope?.documentId || null) === (scoped?.documentId || null)
+    && (context.sourceScope?.version ?? null) === (scoped?.version ?? null) ? context.historyId : null;
+  const now = new Date().toISOString();
   const request = {
     id: createClientId(),
     ownerId: activeConversationId.value,
     revision: authRevision.value,
-    row: { role: 'user', text: content, key: createClientId(), createdAt: new Date().toISOString() },
+    row: { role: 'user', text: content, key: createClientId(), createdAt: now },
+    retryContext: {
+      content,
+      source: scoped ? 'file' : source,
+      document: scoped ? { ...scoped } : null,
+      library,
+      retrievalMode,
+      previous: previous ?? null,
+    },
   };
   pendingKnowledge.value = request;
+  if (!options.preserveDraft && question.value.trim() === content) {
+    question.value = '';
+    previousKnowledgeDraft.value = null;
+  }
   scrollToLatest();
   const current = () => pendingKnowledge.value?.id === request.id
     && activeConversationId.value === request.ownerId && authRevision.value === request.revision;
   try {
     const remoteId = await ensureKnowledgeConversation();
     if (!current()) return;
-    if (!remoteId) throw new Error('暂时无法建立工作台会话，请保留草稿后重试。');
+    if (!remoteId) throw new Error('暂时无法建立工作台会话，请重试或恢复原问题。');
     const result = await panel.askFromWorkbench({
       text: content, sessionId: 'wb_' + remoteId, library, retrievalMode,
       documentId: scoped?.documentId, documentVersion: scoped?.version,
@@ -1279,10 +1569,15 @@ async function askKnowledge(content, decision, followup) {
     const rows = knowledgeRows({ ...result.message, library, question: content });
     const keys = new Set(rows.map(({ key }) => key));
     knowledgeTurns.value = [...knowledgeTurns.value.filter(({ key }) => !keys.has(key)), ...rows];
-    if (question.value.trim() === content) question.value = '';
-    resetSourceChoice();
+    refreshPrivateSessionTitles();
+    if (panelWasClosed && !evidencePanel.value && panel.hasWorkbenchRelationships(rows[1])
+      && workbenchSplit.value?.clientWidth > 790) {
+      showKnowledgeView('answer', { message: rows[1], keepFocus: true });
+    }
   } catch (error) {
-    if (current()) ElMessage.error(error?.message || '资料问答未完成，请重试。');
+    if (current()) {
+      pushKnowledgeFailure(request, error?.message || '资料问答未完成，可恢复原问题或按原条件重试。');
+    }
   } finally {
     if (current()) pendingKnowledge.value = null;
     scrollToLatest();
@@ -1291,16 +1586,18 @@ async function askKnowledge(content, decision, followup) {
 
 async function sendUnifiedQuestion(chosen = null) {
   const content = String(chosen?.text ?? question.value).trim();
-  if (!content || composerLocked.value || composeTools.value?.busy) return;
+  if (!content || draftToolLocked.value) return;
   if (content.includes(batchNumberPlaceholder)) {
     ElMessage.info('请填写实际批次号后发送');
     return;
   }
   const override = chosen?.source || sourceChoice.value;
   if (override === 'file' && !chosenDocument.value) {
+    composeSettingsOpen.value = false;
     showKnowledgeView('library');
     return;
   }
+  composeSettingsOpen.value = false;
   const recent = lastAnsweredTurn();
   const decision = classifyWorkbenchQuestion(content, {
     source: override, webSearch: chosen ? override === 'web' : webSearch.value,
@@ -1317,10 +1614,10 @@ async function sendUnifiedQuestion(chosen = null) {
   }
   if (chosen?.key) clarificationTurns.value = clarificationTurns.value.filter((item) => item.key !== chosen.key);
   if (decision.route === 'knowledge') {
-    await askKnowledge(content, decision, recent?.kind === 'knowledge' ? recent.message : null);
+    await askKnowledge(content, decision, recent?.kind === 'knowledge' ? recent.message : null, { preserveDraft: Boolean(chosen) });
   } else if (serviceUsable.value) {
     const external = decision.route === 'web';
-    resetSourceChoice();
+    previousKnowledgeDraft.value = null;
     await sendQuestion({
       question: content,
       source: external ? 'ai-workbench-public' : 'ai-workbench-business',
@@ -1365,8 +1662,11 @@ function openBusinessEvidence(message, event) {
 
 function cancelRequest() {
   if (pendingKnowledge.value) {
-    knowledgePanel.value?.cancelWorkbenchQuestion();
+    const cancelled = pendingKnowledge.value;
     pendingKnowledge.value = null;
+    knowledgePanel.value?.cancelWorkbenchQuestion();
+    pushKnowledgeFailure(cancelled, '已停止等待。可恢复到输入框修改，或按原条件重试。');
+    scrollToLatest();
   } else cancelSend();
 }
 
@@ -1407,14 +1707,32 @@ watch(() => route.query.view, (view) => {
 onMounted(() => {
   window.addEventListener(OPEN_BUSINESS_FORM_EVENT, openRequestedForm);
   const handedOff = takeBusinessDraft(getToken());
-  if (handedOff) openBusinessFromKnowledge(handedOff);
+  const kbHandoff = takeKnowledgeHandoff(getToken());
+  if (handedOff) {
+    openBusinessFromKnowledge(handedOff);
+  } else if (kbHandoff) {
+    if (kbHandoff.document) {
+      chosenDocument.value = kbHandoff.document;
+      sourceChoice.value = 'file';
+      retrievalChoice.value = 'auto';
+    } else {
+      chosenDocument.value = null;
+      sourceChoice.value = kbHandoff.source || 'mine';
+      retrievalChoice.value = kbHandoff.retrievalMode || 'auto';
+    }
+    if (kbHandoff.text) replaceQuestion(kbHandoff.text);
+    setMode('workbench');
+    setDockOpen(false);
+    focusComposer();
+  }
   persistConversations();
   loadStatus();
   loadUsage();
   loadCapabilities();
-  if (!handedOff && route.query.view === 'graph') showKnowledgeView('graph');
-  else if (!handedOff && route.query.scope === 'knowledge') showKnowledgeView('library');
+  if (!handedOff && !kbHandoff && route.query.view === 'graph') showKnowledgeView('graph');
+  else if (!handedOff && !kbHandoff && route.query.scope === 'knowledge') showKnowledgeView('library');
   if (!previewMode) {
+    refreshPrivateSessionTitles();
     syncFromBackend().then((synced) => {
       if (synced) {
         scrollToLatest();
@@ -1438,8 +1756,8 @@ onBeforeUnmount(() => {
     <section class="wb-chat" aria-label="AI 工作台">
       <header class="chat-head">
         <div class="head-main">
-          <h1 class="workbench-title">AI 工作台</h1>
-          <details class="status-details">
+          <h1 class="workbench-title">AI 智能对话</h1>
+          <details ref="statusDetailsRef" class="status-details">
             <summary :class="'is-' + statusTone" title="服务详情">
               <span class="status-dot" aria-hidden="true" />
               {{ statusLabel }}
@@ -1466,7 +1784,7 @@ onBeforeUnmount(() => {
             type="button"
             class="ghost-button"
             aria-haspopup="dialog"
-            @click="openSidebar('actions')"
+            @click="closeStatusDetails(); openSidebar('actions')"
           >
             <AppIcon name="clipboard" :size="16" />快捷办理
           </button>
@@ -1474,28 +1792,15 @@ onBeforeUnmount(() => {
             type="button"
             class="ghost-button"
             aria-haspopup="dialog"
-            @click="openSidebar('history')"
+            @click="closeStatusDetails(); refreshPrivateSessionTitles(); openSidebar('history')"
           >
             <AppIcon name="clock" :size="16" />会话记录
-          </button>
-          <button
-            v-if="!previewMode"
-            type="button"
-            class="ghost-button"
-            :aria-expanded="evidencePanel?.view === 'library'"
-            @click="showKnowledgeView('library', {}, $event)"
-          >
-            <AppIcon name="database" :size="16" />资料库
-          </button>
-          <button v-if="!previewMode" type="button" class="ghost-button wb-graph-entry"
-            :aria-pressed="graphWorkspace" @click="showKnowledgeView('graph', {}, $event)">
-            <AppIcon name="workflow" :size="16" />知识图谱
           </button>
           <button
             class="primary-button"
             type="button"
             :disabled="composerLocked"
-            @click="newConversation"
+            @click="closeStatusDetails(); newConversation()"
           >
             <AppIcon name="plus" :size="16" />新建对话
           </button>
@@ -1505,11 +1810,14 @@ onBeforeUnmount(() => {
             </button>
             <template #dropdown>
               <el-dropdown-menu>
+                <el-dropdown-item v-if="!previewMode" class="wb-dify-menu" command="dify-demo">
+                  <AppIcon name="shield-check" :size="16" />Dify 质检演练
+                </el-dropdown-item>
                 <el-dropdown-item v-if="showDockNotice" command="workbench">切回工作台</el-dropdown-item>
                 <el-dropdown-item v-else command="dock">切换为悬浮助手</el-dropdown-item>
                 <el-dropdown-item
                   command="clear"
-                  :disabled="composerLocked || !timeline.length"
+                  :disabled="composerLocked || Boolean(historyReview) || !timeline.length"
                 >
                   清空当前会话
                 </el-dropdown-item>
@@ -1551,16 +1859,32 @@ onBeforeUnmount(() => {
       </div>
 
       <div v-show="!showDockNotice" class="wb-split"
+        ref="workbenchSplit"
         :class="{ 'has-evidence': evidencePanel && !graphWorkspace, 'wide-evidence': evidenceWide && !graphWorkspace, 'is-graph-space': graphWorkspace }">
       <div v-show="!graphWorkspace" class="wb-content" :class="{ 'is-welcome': showWelcome }">
         <template v-if="showWelcome">
           <section class="welcome" aria-labelledby="workbench-ask-title">
-            <h2 id="workbench-ask-title">{{ activeCapability.label }}</h2>
+            <h2 id="workbench-ask-title">
+              {{ activeCapability.id === 'general' ? 'MES 业务 · 私有 RAG · GraphRAG 统一对话' : activeCapability.label }}
+            </h2>
             <p v-if="activeCapability.id !== 'general'">{{ activeCapability.description }}</p>
+            <p v-else>默认自动识别 MES 业务与私有知识库；点击输入框下方「提问设置」可随时切换文档 RAG、图谱 GraphRAG 或融合模式。</p>
           </section>
         </template>
         <el-scrollbar v-else ref="conversationScroll" class="chat-scroll">
           <div class="chat-inner">
+            <div v-if="historyReview" class="wb-history-review-bar">
+              <div class="wb-history-review-info" role="status">
+                <AppIcon name="clock" :size="15" />
+                <span>历史资料会话 · <strong>{{ historyReview.title }}</strong></span>
+              </div>
+              <div class="wb-history-review-actions">
+                <button v-if="reviewedConversation" type="button" class="primary-button" :disabled="composerLocked"
+                  @click="continueReviewedHistory">继续此会话</button>
+                <span v-else>仅供回看</span>
+                <button type="button" class="ghost-button" @click="exitHistoryReview">返回当前对话</button>
+              </div>
+            </div>
             <section class="message-list" aria-label="工作台问答记录">
               <article v-for="{ message, key, kind } in timeline" :key="key" class="msg" :class="`is-${message.role}`">
                 <template v-if="kind === 'clarification'">
@@ -1574,6 +1898,26 @@ onBeforeUnmount(() => {
                   </div>
                 </template>
                 <template v-else-if="kind === 'knowledge' && message.role === 'assistant'">
+                  <template v-if="message.knowledgeError">
+                    <div class="msg-error">
+                      <AppIcon name="alert" :size="14" />
+                      <div>
+                        <p>{{ message.message }}</p>
+                        <p v-if="message.sourceScope?.name" class="msg-data-gaps">
+                          已保留范围：{{ message.sourceScope.name }}<template v-if="message.sourceScope.version"> v{{ message.sourceScope.version }}</template>
+                        </p>
+                        <div class="wb-evidence-actions">
+                           <button type="button" :disabled="draftToolLocked" @click="restoreKnowledgeFailure(message.failureId)">
+                            <AppIcon name="clipboard" :size="12" />恢复到输入框
+                          </button>
+                           <button type="button" :disabled="draftToolLocked" @click="retryKnowledgeFailure(message.failureId)">
+                            <AppIcon name="refresh" :size="12" />原条件重试
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  </template>
+                  <template v-else>
                   <div class="msg-head">
                     <span class="msg-avatar"><AppIcon name="database" :size="13" /></span>
                     <span class="msg-author">{{ knowledgeMethod(message) }}</span><span class="msg-dot">·</span>
@@ -1585,28 +1929,27 @@ onBeforeUnmount(() => {
                   </div>
                   <div class="msg-body wb-evidence-turn">
                     <template v-if="message.valid !== false">
-                      <GroundedAnswer :text="message.answer" :citations="message.citations || []"
-                        @source="source => showKnowledgeView('source', { source })" />
+                       <GroundedAnswer :text="message.answer" :citations="message.citations || []"
+                         @source="source => showKnowledgeView('answer', { message, source })" />
                       <p v-if="message.notice" class="msg-data-gaps">{{ message.notice }}</p>
-                      <p v-else-if="!message.citations?.length && !message.needsSubject && !message.businessHandoff" class="msg-data-gaps">
+                       <p v-else-if="message.mode === 'rag' && /^图(?:谱尚未|检索)/.test(message.routeReason || '')"
+                         class="msg-data-gaps">{{ message.routeReason }}</p>
+                       <p v-else-if="!message.citations?.length && !message.filtered && !message.needsSubject && !message.businessHandoff" class="msg-data-gaps">
                         这次没有返回可核对的资料引用。
                       </p>
-                      <div class="wb-evidence-actions">
-                        <button v-if="knowledgePanel?.hasWorkbenchRelationships(message)" type="button" class="ghost-button"
-                          @click="showKnowledgeView('relationships', { message }, $event)">
-                          <AppIcon name="workflow" :size="15" />查看所用关系
-                        </button>
-                        <button v-if="message.citations?.length" type="button" class="ghost-button"
-                          @click="showKnowledgeView('answer', { message }, $event)">
-                          <AppIcon name="clipboard" :size="15" />查看 {{ message.citations.length }} 处依据
-                        </button>
-                      </div>
-                      <details v-if="message.routeReason" class="wb-evidence-reason">
-                        <summary>为什么用这种方式</summary><p>{{ message.routeReason }}</p>
-                      </details>
                     </template>
                     <p v-else class="msg-data-gaps">资料版本已变化，请重新提问以核对当前依据。</p>
+                     <div class="wb-evidence-actions">
+                       <button type="button" class="primary-button wb-answer-evidence"
+                         :aria-expanded="Boolean(answerEvidence && evidencePanel.message?.key === message.key)"
+                         aria-controls="wb-answer-panel" @click="showKnowledgeView('answer', { message }, $event)">
+                         <AppIcon name="clipboard" :size="16" />查看依据
+                         <span v-if="knowledgePanel?.hasWorkbenchRelationships(message)" class="wb-answer-graph-label">含关系图</span>
+                         <AppIcon name="chevron" :size="13" />
+                       </button>
+                     </div>
                   </div>
+                  </template>
                 </template>
                 <template v-else-if="message.role === 'user'">
                   <div class="msg-user">
@@ -1629,7 +1972,7 @@ onBeforeUnmount(() => {
                       v-if="message.fromHistory"
                       class="msg-requery"
                       type="button"
-                      :disabled="sending"
+                       :disabled="draftToolLocked"
                       @click="regenerateMessage(message)"
                     >
                       重新查询
@@ -1760,7 +2103,7 @@ onBeforeUnmount(() => {
                           <button
                             type="button"
                             aria-label="重新生成"
-                            :disabled="sending"
+                            :disabled="draftToolLocked"
                             @click="regenerateMessage(message)"
                           >
                             <AppIcon name="refresh" :size="13" />
@@ -1776,7 +2119,7 @@ onBeforeUnmount(() => {
                     <AppIcon name="alert" :size="14" />
                     <div>
                       <p>{{ message.content }}</p>
-                      <button v-if="message.retryQuestion" type="button" @click="retryMessage(message)">
+                       <button v-if="message.retryQuestion" type="button" :disabled="draftToolLocked" @click="retryMessage(message)">
                         <AppIcon name="refresh" :size="12" />重新尝试
                       </button>
                     </div>
@@ -1784,24 +2127,23 @@ onBeforeUnmount(() => {
                 </template>
               </article>
 
-              <article v-if="isAsking" class="msg is-assistant">
+              <article v-if="isAsking && !historyReview" class="msg is-assistant">
                 <div class="msg-head">
                   <span class="msg-avatar"><AppIcon name="bot" :size="13" /></span>
                   <span class="msg-author">智能助手</span>
                   <span class="msg-dot">·</span>
                   <span class="msg-source">处理中</span>
                 </div>
-                <ol class="thinking-steps">
-                  <li class="step is-1">正在解析问题</li>
-                  <li class="step is-2">{{ pendingKnowledge ? '检索资料依据' : '读取本次查询的数据与来源' }}</li>
-                  <li class="step is-3">生成结论</li>
-                </ol>
+                <p class="thinking-single" role="status" aria-live="polite">
+                  <span class="thinking-dot" aria-hidden="true" />
+                   <span>{{ waitingText }}</span>
+                </p>
               </article>
             </section>
           </div>
         </el-scrollbar>
 
-        <div class="compose">
+        <div v-show="!historyReview" class="compose">
           <DeepSeekComposeTools
             ref="composeTools"
             :enabled="!previewMode"
@@ -1825,37 +2167,87 @@ onBeforeUnmount(() => {
               @keydown="handleKeydown"
             />
             <div class="compose-bar">
-              <el-dropdown v-if="!previewMode" trigger="click" :disabled="composerLocked" @command="selectSourceChoice">
-                <button class="compose-tool compose-capability wb-source-choice" type="button" aria-label="本轮查询来源" :disabled="composerLocked">
-                  <AppIcon name="search" :size="14" />
-                  <span>{{ sourceLabel }}<template v-if="retrievalChoice !== 'auto'"> · {{ knowledgeModes.find(({ value }) => value === retrievalChoice)?.label }}</template></span>
-                  <AppIcon name="chevron" :size="11" class="chevron-down" />
-                </button>
-                <template #dropdown>
-                  <el-dropdown-menu>
-                    <el-dropdown-item v-for="item in sourceOptions" :key="item.id" :command="item.id"
-                      :aria-current="sourceChoice === item.id ? 'true' : undefined"
-                      :class="{ 'wb-source-active': sourceChoice === item.id }">
-                      <span class="wb-source-option"><strong>{{ item.label }}</strong><small>{{ item.hint }}</small></span>
-                      <AppIcon v-if="sourceChoice === item.id" name="check" :size="15" class="wb-source-check" />
-                    </el-dropdown-item>
-                    <el-dropdown-item divided command="method:auto"
-                      :aria-current="sourceChoice === 'mine' && retrievalChoice === 'auto' ? 'true' : undefined"
-                      :class="{ 'wb-source-active': sourceChoice === 'mine' && retrievalChoice === 'auto' }">
-                      资料检索 · 自动
-                      <AppIcon v-if="sourceChoice === 'mine' && retrievalChoice === 'auto'" name="check" :size="15" class="wb-source-check" />
-                    </el-dropdown-item>
-                    <el-dropdown-item v-for="item in knowledgeModes.slice(1)" :key="item.value" :command="'method:' + item.value"
-                      :disabled="['system', 'file'].includes(sourceChoice) && item.value !== 'rag'"
-                      :aria-current="retrievalChoice === item.value ? 'true' : undefined"
-                      :class="{ 'wb-source-active': retrievalChoice === item.value }">
-                      资料检索 · {{ item.label }}
-                      <AppIcon v-if="retrievalChoice === item.value" name="check" :size="15" class="wb-source-check" />
-                    </el-dropdown-item>
-                  </el-dropdown-menu>
+              <el-popover
+                v-if="!previewMode"
+                v-model:visible="composeSettingsOpen"
+                placement="top-start"
+                :width="340"
+                trigger="click"
+                :disabled="composerLocked"
+                popper-class="wb-ask-settings-popover"
+              >
+                <template #reference>
+                  <button
+                    class="compose-tool compose-capability wb-source-choice"
+                    type="button"
+                    :aria-label="'提问设置 · ' + sourceLabel"
+                    :title="sourceLabel"
+                    :disabled="composerLocked"
+                  >
+                    <AppIcon :name="activeSource.icon" :size="15" />
+                    <span>{{ sourceLabel
+                      }}<template v-if="retrievalChoice !== 'auto'"> · {{ retrievalModeOptions.find(({ value }) => value === retrievalChoice)?.label || knowledgeModes.find(({ value }) => value === retrievalChoice)?.label }}</template
+                      ><template v-else-if="activeSource.id === 'business' && activeCapability.id !== 'general'"> · {{ activeCapability.shortLabel }}</template
+                      ></span>
+                    <AppIcon name="chevron" :size="11" class="chevron-down" />
+                  </button>
                 </template>
-              </el-dropdown>
-              <el-dropdown trigger="click" :disabled="sending" @command="selectCapability">
+                <div class="wb-popover-settings">
+                  <div class="wb-pop-section">
+                    <span class="wb-pop-label">提问来源</span>
+                    <div class="wb-pop-grid">
+                      <button
+                        v-for="item in sourceOptions"
+                        :key="item.id"
+                        type="button"
+                        class="wb-pop-chip"
+                        :class="{ 'is-active': activeSource.id === item.id }"
+                        :aria-pressed="activeSource.id === item.id"
+                        :disabled="draftToolLocked"
+                        @click="selectSourceChoice(item.id); if (item.id !== 'auto' && item.id !== 'mine') composeSettingsOpen = false"
+                      >
+                        <AppIcon :name="item.icon" :size="14" />
+                        <span>{{ item.label }}</span>
+                      </button>
+                    </div>
+                  </div>
+                  <div v-if="showRetrievalBar" class="wb-pop-section">
+                    <span class="wb-pop-label">检索模式（RAG / GraphRAG）</span>
+                    <div class="wb-pop-grid">
+                      <button
+                        v-for="item in retrievalModeOptions"
+                        :key="item.value"
+                        type="button"
+                        class="wb-pop-chip"
+                        :class="{ 'is-active': retrievalChoice === item.value }"
+                        :aria-pressed="retrievalChoice === item.value"
+                        :disabled="draftToolLocked"
+                        :title="item.hint"
+                        @click="selectRetrievalMethod(item.value)"
+                      >
+                        <span>{{ item.label }}</span>
+                      </button>
+                    </div>
+                  </div>
+                  <div v-if="activeSource.id === 'business' || activeSource.id === 'auto'" class="wb-pop-section">
+                    <span class="wb-pop-label">业务场景</span>
+                    <el-select
+                      size="small"
+                      :model-value="activeCapability.id"
+                      :disabled="draftToolLocked"
+                      @change="selectBusinessScenario"
+                    >
+                      <el-option v-for="capability in capabilities" :key="capability.id" :label="capability.label" :value="capability.id" />
+                    </el-select>
+                  </div>
+                </div>
+              </el-popover>
+              <button v-if="!previewMode && activeSource.id === 'file' && chosenDocument" type="button"
+                class="compose-tool wb-file-clear" aria-label="取消指定文件" title="取消指定文件"
+                :disabled="draftToolLocked" @click="clearChosenDocument">
+                <AppIcon name="close" :size="14" />
+              </button>
+              <el-dropdown v-if="previewMode" trigger="click" :disabled="sending" @command="selectCapability">
                 <button class="compose-tool compose-capability" type="button" :disabled="sending">
                   <AppIcon :name="activeCapability.icon" :size="13" />
                   <span>{{ activeCapability.shortLabel }}</span>
@@ -1870,35 +2262,31 @@ onBeforeUnmount(() => {
                 </template>
               </el-dropdown>
               <div v-if="!previewMode" class="compose-tools">
-                <button type="button" class="compose-tool" aria-label="联网搜索" title="按问题需要补充公开资料"
-                  :aria-pressed="webSearch" :disabled="composerLocked || (composeTools?.busy && !composeTools?.webBusy)"
-                  @click="composeTools?.toggleWeb()">
-                  <AppIcon name="globe" :size="15" /><span>联网搜索</span>
-                </button>
                 <button type="button" class="compose-tool"
                   :aria-label="composeTools?.recording ? '完成并转写' : '语音输入'"
                   :title="composeTools?.recording ? '完成并转写' : '语音输入'"
                   :aria-pressed="Boolean(composeTools?.recording)" :disabled="composerLocked || (composeTools?.busy && !composeTools?.recording)"
                   @click="composeTools?.startRecording()">
-                  <AppIcon name="mic" :size="15" /><span>{{ composeTools?.recording ? '完成并转写' : '语音输入' }}</span>
+                  <AppIcon name="mic" :size="16" /><span v-if="composeTools?.recording">完成并转写</span>
                 </button>
               </div>
               <span class="compose-spacer" />
               <button
-                v-if="canUndoQuestion"
+                v-if="canUndoWorkbenchDraft"
                 class="text-button compose-undo"
                 type="button"
-                @click="undoQuestionReplacement"
+                :disabled="draftToolLocked"
+                @click="undoWorkbenchDraft"
               >
                 撤销填入
               </button>
               <span v-if="question.length" class="compose-count">{{ question.length }}/500</span>
-              <el-tooltip :content="isAsking ? '停止生成' : '发送问题'" placement="top">
+              <el-tooltip :content="isAsking ? '停止等待' : '发送问题'" placement="top">
                 <button
                   v-if="isAsking"
                   class="send-button is-stop"
                   type="button"
-                  aria-label="停止生成"
+                  aria-label="停止等待"
                   @click="cancelRequest"
                 >
                   <AppIcon name="close" :size="15" /><span>停止</span>
@@ -1924,10 +2312,40 @@ onBeforeUnmount(() => {
           <p v-if="!showWelcome" class="compose-hint">Enter 发送 · Shift+Enter 换行</p>
         </div>
 
+        <details v-if="showWelcome && !previewMode && activeCapability.id === 'general'" class="welcome-queries wb-classroom-cases">
+          <summary class="wb-classroom-summary">
+            <span>
+              <strong>课堂演示案例</strong>
+              <small>4 项预设（文档 RAG · GraphRAG 变更研判 · 防幻觉 · 系统追溯），点选自动切换设置</small>
+            </span>
+            <AppIcon name="chevron" :size="14" class="wb-classroom-chevron" />
+          </summary>
+          <div class="query-grid">
+            <button
+              v-for="item in stage2DemoPrompts"
+              :key="item.topic"
+              type="button"
+              class="query-item is-stage2"
+              :disabled="historyChanging"
+              @click="selectStage2Demo(item)"
+            >
+              <span class="query-mark"><AppIcon :name="item.icon" :size="18" /></span>
+              <span class="query-text">
+                <span class="query-title-row">
+                  <strong>{{ item.topic }}</strong>
+                  <em class="query-mode-badge">{{ item.badge }}</em>
+                </span>
+                <span>{{ item.prompt }}</span>
+              </span>
+              <AppIcon name="arrow" :size="15" class="query-arrow" />
+            </button>
+          </div>
+        </details>
+
         <section v-if="showWelcome" class="welcome-queries" aria-labelledby="workbench-query-label">
           <div class="query-heading">
-            <h3 id="workbench-query-label">常用查询</h3>
-            <span>点选后填入输入框</span>
+            <h3 id="workbench-query-label">MES 实时业务查询</h3>
+            <span>读取 MySQL 实时工单、库存与批次追溯</span>
           </div>
           <div class="query-grid">
             <button
@@ -2001,7 +2419,11 @@ onBeforeUnmount(() => {
       <aside v-if="!previewMode" v-show="evidencePanel" class="wb-evidence" aria-labelledby="wb-evidence-title" @keydown.esc.stop="closeEvidence()">
         <header v-show="!graphWorkspace" class="wb-evidence-head">
           <h2 id="wb-evidence-title" ref="evidenceHeading" tabindex="-1">{{ evidenceTitle }}</h2>
-          <button v-if="evidencePanel?.view === 'relationships'" type="button" class="ghost-button wb-evidence-width"
+          <button v-if="evidencePanel?.view === 'library'" type="button" class="ghost-button wb-evidence-width"
+            @click="router.push('/ai/knowledge')">
+            全屏管理 ↗
+          </button>
+          <button v-if="answerEvidence && knowledgePanel?.hasWorkbenchRelationships(evidencePanel.message)" type="button" class="ghost-button wb-evidence-width"
             :aria-pressed="evidenceWide" @click="evidenceWide = !evidenceWide">
             {{ evidenceWide ? '缩小' : '放大' }}
           </button>
@@ -2009,7 +2431,7 @@ onBeforeUnmount(() => {
             <AppIcon name="close" :size="17" />
           </button>
         </header>
-        <div v-if="evidencePanel?.kind === 'knowledge' && !graphWorkspace" class="wb-evidence-tabs" aria-label="资料工具">
+        <div v-if="evidencePanel?.kind === 'knowledge' && !answerEvidence && !graphWorkspace" class="wb-evidence-tabs" aria-label="资料工具">
           <button type="button" :aria-pressed="evidencePanel.view === 'library'" @click="showKnowledgeView('library')">资料库</button>
           <button type="button" :aria-pressed="evidencePanel.view === 'graph'" @click="showKnowledgeView('graph')">知识图谱</button>
           <button type="button" :aria-pressed="evidencePanel.view === 'review'" @click="showKnowledgeView('review')">研判工作单</button>
@@ -2024,7 +2446,7 @@ onBeforeUnmount(() => {
             </template>
           </el-dropdown>
         </div>
-        <div class="wb-evidence-body" v-show="evidencePanel?.kind === 'knowledge'">
+        <div id="wb-answer-panel" class="wb-evidence-body" v-show="evidencePanel?.kind === 'knowledge'">
           <p v-if="!knowledgePanel" class="wb-evidence-status" role="status">正在连接资料库…</p>
           <PrivateKnowledge ref="knowledgePanel" workbench-panel embedded :active="evidencePanel?.kind === 'knowledge'"
             @business="openBusinessFromKnowledge" @knowledge-source="selectWorkbenchDocument"
@@ -2152,11 +2574,7 @@ onBeforeUnmount(() => {
                   :disabled="sending || Boolean(conversationActionPending)"
                   @click="openConversation(conversation.id)"
                 >
-                  <span class="session-title">{{
-                    conversation.title === '新对话'
-                      ? conversationDraft(conversation).trim() || conversation.title
-                      : conversation.title
-                  }}</span>
+                  <span class="session-title">{{ conversationDisplayTitle(conversation) }}</span>
                   <small>{{
                     conversationDraft(conversation).trim() ? '草稿' : conversationTime(conversation.updatedAt)
                   }}</small>

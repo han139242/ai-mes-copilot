@@ -18,8 +18,10 @@ import { queueBusinessDraft } from '@/utils/business-handoff';
 import { isNavigationPathAccessible } from '@/config/navigation';
 import { privateAction as dispatchPrivate, uploadPrivateFile } from '@/api/ai/private';
 import { buildManufacturingView } from '@/utils/manufacturing-graph';
-import { graphExpansion } from '@/utils/knowledge-graph-layout';
+import { graphBranch, graphExpansion, resolveGraphBranches } from '@/utils/knowledge-graph-layout';
 import {
+  answerBlocks,
+  answerTokens,
   historySessions,
   orderedAnswerCitations,
   knowledgeModes,
@@ -49,7 +51,7 @@ const tab = ref('ask'),
   sourcePanel = ref(null);
 const workbenchView = ref('library');
 const workbenchMessage = ref(null);
-const workbenchRelationshipFromAnswer = ref(false);
+const includeRetrievedRelationships = ref(false);
 const sourceSelection = ref(null);
 const sourcePieces = computed(() =>
   (sourcePanel.value?.pieces || []).map((piece) => ({
@@ -152,19 +154,23 @@ const graph = ref({ nodes: [], edges: [], ready: false }),
   usedRelationships = ref([]);
 const graphPresentation = ref('product');
 const manufacturingSelection = ref(null);
-const manufacturingSteps = ref([]);
+const manufacturingBranches = ref([]);
+const manufacturingPending = ref(new Map());
 const manufacturingNotice = ref('');
 const manufacturingActive = computed(() => props.workbenchPanel && tab.value === 'graph' && graphPresentation.value !== 'explore');
 const normalizedGraph = computed(() => normalizeKnowledgeGraph(graph.value, documents.value));
 const manufacturingView = computed(() => buildManufacturingView(normalizedGraph.value, graphPresentation.value));
 const canReviewManufacturing = computed(() => Boolean(buildManufacturingView(normalizedGraph.value, 'eco').review));
+const manufacturingResolved = computed(() => resolveGraphBranches(manufacturingView.value.graph, manufacturingBranches.value));
+const manufacturingSteps = computed(() => manufacturingResolved.value.steps);
 const manufacturingExpandedIds = computed(() => manufacturingSteps.value.flatMap(({ nodes }) => nodes.map(({ id }) => id)));
 const manufacturingExpandedEdgeIds = computed(() => manufacturingSteps.value.flatMap(({ edges }) => edges.map(({ id }) => id)));
+const manufacturingOpenIds = computed(() => manufacturingBranches.value.map(({ anchorId }) => anchorId));
+const manufacturingParents = computed(() => Object.fromEntries(manufacturingSteps.value.flatMap(({ anchorId, nodes }) =>
+  nodes.map(({ id }) => [id, anchorId]))));
 const manufacturingGraph = computed(() => {
-  const { nodes, edges } = manufacturingView.value.graph;
   return {
-    nodes: [...nodes, ...manufacturingSteps.value.flatMap((step) => step.nodes)],
-    edges: [...edges, ...manufacturingSteps.value.flatMap((step) => step.edges)],
+    ...manufacturingResolved.value.graph,
     truncated: normalizedGraph.value.truncated,
   };
 });
@@ -178,7 +184,6 @@ const manufacturingSubtitle = computed(() => {
   }
   return review?.title || '核对变更范围和发布依据';
 });
-let manufacturingRequest = 0;
 const relationshipKey = ref(null);
 const relationshipsByAnswer = computed(() => new Map(shownMessages.value.map((message) =>
   [message.key, relationshipsWithCitations(message)],
@@ -187,15 +192,41 @@ const answerRelationships = computed(() => relationshipsByAnswer.value.get(relat
 const relationshipAnswer = computed(() => answerRelationships.value.length
   ? shownMessages.value.find((message) => message.key === relationshipKey.value)
   : undefined);
+const workbenchCitationIds = computed(() => bodyCitationIds(workbenchMessage.value?.answer));
+const workbenchOriginals = computed(() => {
+  const message = workbenchMessage.value;
+  if (!message || !currentWorkbenchAnswer(message) || message.filtered) return { cited: [], retrieved: [] };
+  const documents = orderedAnswerCitations(message.answer, message.citations || []);
+  const cited = workbenchCitationIds.value;
+  return {
+    cited: documents.filter(({ id }) => cited.has(id)),
+    retrieved: documents.filter(({ id }) => !cited.has(id)),
+  };
+});
+const bodyMatchedRelationships = computed(() => {
+  const sources = new Map(relationshipAnswer.value?.citations?.map((source) => [source.id, source]));
+  return answerRelationships.value.flatMap((relation) => {
+    const ids = relation.citationIds.filter((id) => workbenchCitationIds.value.has(id));
+    return ids.length ? [scopeRelationshipSources(relation, ids, sources)] : [];
+  });
+});
+const hasOtherRetrievedRelationships = computed(() => answerRelationships.value.some(({ citationIds }) =>
+  citationIds.some((id) => !workbenchCitationIds.value.has(id)),
+));
+const shownRelationships = computed(() =>
+  props.workbenchPanel && !includeRetrievedRelationships.value && bodyMatchedRelationships.value.length
+    ? bodyMatchedRelationships.value : answerRelationships.value,
+);
 const relationshipCitations = computed(() => {
   const message = relationshipAnswer.value;
   if (!message) return [];
-  const ids = new Set(answerRelationships.value.flatMap((relation) => relation.citationIds));
+  const ids = new Set(shownRelationships.value.flatMap((relation) => relation.citationIds));
   return orderedAnswerCitations(message.answer, message.citations).filter((citation) => ids.has(citation.id));
 });
 const reviewSource = computed(() => relationshipGraph.value?.primarySource);
 const sourceBackLabel = computed(() => {
   if (tab.value === 'graph') return '返回图谱';
+  if (props.workbenchPanel && workbenchView.value === 'answer') return '返回本轮依据';
   if (!relationshipAnswer.value) return '关闭原文';
   const cameFromAnswer = sourcePanel.value && (
     sourceTrigger?.closest?.('.knowledge-chat') ||
@@ -223,6 +254,7 @@ let syncPrefs = false,
   graphSequence = 0,
   mounted = true;
 let graphChain = Promise.resolve(),
+  graphViewRequest,
   graphRequestedSearch,
   graphRequestedRevision,
   graphRequestedGeneration;
@@ -595,7 +627,7 @@ async function askFromWorkbench({
     const result = await privateAction('question', {
       question: value,
       sessionId,
-      mode: requestScope || requestLibrary === 'system' ? 'rag' : retrievalMode,
+      mode: requestLibrary === 'system' ? 'rag' : requestScope ? 'auto' : retrievalMode,
       ...(requestLibrary === 'system' ? { library: 'system' } : {}),
       ...(requestScope ? { sourceScope: requestScope } : { previousHistoryId: anchor }),
     }, { signal: controller.signal });
@@ -657,7 +689,7 @@ async function sendQuestion(text, retryContext) {
   }
   const scope = retryContext ? retryContext.sourceScope : sourceScope.value;
   const requestLibrary = retryContext ? retryContext.library || 'private' : library.value;
-  const requestMode = retryContext ? retryContext.mode : scope || requestLibrary === 'system' ? 'rag' : mode.value;
+  const requestMode = retryContext ? retryContext.mode : requestLibrary === 'system' ? 'rag' : scope ? 'auto' : mode.value;
   const requestScope = scope
     ? { documentId: scope.documentId, version: scope.version, previousHistoryId: scope.previousHistoryId ?? null }
     : null;
@@ -890,12 +922,13 @@ function closeSource(restoreFocus = false) {
     nextTick(() => {
       if (trigger?.isConnected && trigger.getClientRects().length) trigger.focus({ preventScroll: true });
       else if (tab.value === 'graph') graphHeading.value?.focus({ preventScroll: true });
+      else if (props.workbenchPanel && workbenchView.value === 'answer') reviewHeading.value?.focus({ preventScroll: true });
       else questionInput.value?.focus({ preventScroll: true });
     });
   }
 }
 async function openSource(source, closeFilesAfterOpening = false, origin) {
-  const panel = tab.value === 'graph' ? graphPanel.value : knowledgeChat.value || filesHeading.value;
+  const panel = tab.value === 'graph' ? graphPanel.value : knowledgeChat.value || reviewGraphHeading.value || filesHeading.value;
   const trigger = origin || panel?.ownerDocument?.activeElement;
   if (!sourcePanel.value || (trigger && !trigger.closest?.('.knowledge-source'))) sourceTrigger = trigger;
   sourceTab = tab.value;
@@ -1048,14 +1081,30 @@ async function loadGraph(search = '', { expand = false } = {}) {
   if (preview || !mounted) return;
   const revision = service.value?.revision;
   const generation = service.value?.generation;
+  if (expand) {
+    const remainsCurrent = () => mounted && getToken() === initialToken
+      && service.value?.revision === revision && service.value?.generation === generation;
+    const neighbors = graphChain.then(async () => {
+      if (!remainsCurrent()) return;
+      try {
+        const value = await privateAction('graph', { search });
+        if (remainsCurrent() && value.ready && value.revision === revision
+          && (value.generation === undefined || value.generation === generation)) return value;
+      } catch {
+        // The originating view owns retry and feedback for this branch.
+      }
+    });
+    graphChain = neighbors.catch(() => {});
+    return neighbors;
+  }
   if (graphLoading.value && search === graphRequestedSearch &&
-    revision === graphRequestedRevision && generation === graphRequestedGeneration && !expand) return graphChain;
+    revision === graphRequestedRevision && generation === graphRequestedGeneration) return graphViewRequest;
   const sequence = ++graphSequence;
-  graphRequestedSearch = expand ? null : search;
+  graphRequestedSearch = search;
   graphRequestedRevision = revision;
   graphRequestedGeneration = generation;
   graphLoading.value = true;
-  if (!expand) graphError.value = '';
+  graphError.value = '';
   const request = graphChain.then(async () => {
     if (!mounted || sequence !== graphSequence) return;
     try {
@@ -1063,16 +1112,14 @@ async function loadGraph(search = '', { expand = false } = {}) {
       if (!mounted || sequence !== graphSequence) return;
       if (value.ready && (value.revision !== service.value?.revision ||
         (value.generation !== undefined && value.generation !== service.value?.generation))) {
-        if (!expand) {
-          graph.value = { nodes: [], edges: [], ready: false };
-          graphError.value = '图谱版本已变化，请刷新后查看。';
-        }
+        graph.value = { nodes: [], edges: [], ready: false };
+        graphError.value = '图谱版本已变化，请刷新后查看。';
         return;
       }
-      if (!expand) graph.value = value;
+      graph.value = value;
       return value;
     } catch (failure) {
-      if (!expand && mounted && sequence === graphSequence)
+      if (mounted && sequence === graphSequence)
         graphError.value = failureText(failure, '图谱暂时无法读取，请稍后重试。');
     } finally {
       if (sequence === graphSequence) graphLoading.value = false;
@@ -1081,6 +1128,7 @@ async function loadGraph(search = '', { expand = false } = {}) {
   // The backend intentionally runs one graph worker. Let it finish instead of
   // overlapping requests; skipped intermediate searches never reach the API.
   graphChain = request.catch(() => {});
+  graphViewRequest = request;
   return request;
 }
 async function buildGraph() {
@@ -1100,9 +1148,9 @@ async function buildGraph() {
 }
 
 function resetManufacturing() {
-  manufacturingRequest += 1;
+  manufacturingPending.value = new Map();
   manufacturingSelection.value = null;
-  manufacturingSteps.value = [];
+  manufacturingBranches.value = [];
   manufacturingNotice.value = '';
 }
 
@@ -1119,33 +1167,71 @@ function chooseManufacturingRecord({ kind, id }) {
 }
 
 async function expandManufacturing(node) {
-  const request = ++manufacturingRequest;
-  let neighborhood = normalizedGraph.value;
-  if (neighborhood.truncated) {
-    const result = await loadGraph(node.label, { expand: true });
-    if (request !== manufacturingRequest || !manufacturingActive.value) return;
-    if (result?.ready) neighborhood = normalizeKnowledgeGraph(result, documents.value);
-  }
-  const step = graphExpansion(manufacturingGraph.value, neighborhood, node.id);
-  if (!step.edges.length) {
-    manufacturingNotice.value = step.limited ? '已到达当前画布的显示上限。' : '当前已发布图谱没有更多直接关联。';
+  if (!manufacturingActive.value || graphLoading.value || !manufacturingGraph.value.nodes.some(({ id }) => id === node.id)) return;
+  if (manufacturingOpenIds.value.includes(node.id)) {
+    closeManufacturingBranch(node.id);
     return;
   }
-  manufacturingSteps.value = [...manufacturingSteps.value, step];
-  manufacturingNotice.value = '已展开 ' + step.nodes.length + ' 个实体、' + step.edges.length + ' 条关系。';
+  const pending = manufacturingPending.value;
+  if (pending.has(node.id)) {
+    pending.delete(node.id);
+    manufacturingNotice.value = '已取消查询 ' + node.label + ' 的关联。';
+    return;
+  }
+  const request = Symbol(node.id);
+  pending.set(node.id, request);
+  try {
+    let neighborhood = normalizedGraph.value;
+    if (neighborhood.truncated) {
+      manufacturingNotice.value = '正在读取 ' + node.label + ' 的直接关联…';
+      const result = await loadGraph(node.label, { expand: true });
+      if (manufacturingPending.value !== pending || pending.get(node.id) !== request || !manufacturingActive.value
+        || !manufacturingGraph.value.nodes.some(({ id }) => id === node.id)) return;
+      if (!result?.ready) {
+        manufacturingNotice.value = '暂时无法展开 ' + node.label + '，可再试一次。';
+        return;
+      }
+      neighborhood = normalizeKnowledgeGraph(result, documents.value);
+    }
+    const branch = graphBranch(neighborhood, node.id);
+    const step = graphExpansion(manufacturingGraph.value, branch, node.id);
+    if (!step.edges.length) {
+      manufacturingNotice.value = step.limited ? '已到达当前画布的显示上限。' : '当前已发布图谱没有更多直接关联。';
+      return;
+    }
+    manufacturingBranches.value = [...manufacturingBranches.value, { ...branch, label: node.label }];
+    manufacturingNotice.value = '已展开 ' + node.label + ' 的 ' + step.nodes.length + ' 个实体、' + step.edges.length + ' 条关系。';
+  } finally {
+    if (pending.get(node.id) === request) pending.delete(node.id);
+  }
+}
+
+function closeManufacturingBranch(id) {
+  const branch = manufacturingBranches.value.find(({ anchorId }) => anchorId === id);
+  if (!branch) return;
+  const remaining = manufacturingBranches.value.filter(({ anchorId }) => anchorId !== id);
+  manufacturingBranches.value = resolveGraphBranches(manufacturingView.value.graph, remaining).branches;
+  const current = manufacturingGraph.value;
+  const kept = new Set(current.nodes.map((node) => node.id));
+  for (const pending of manufacturingPending.value.keys()) {
+    if (!kept.has(pending)) manufacturingPending.value.delete(pending);
+  }
+  const selection = manufacturingSelection.value;
+  if (selection && !(selection.kind === 'node' ? current.nodes : current.edges).some((item) => item.id === selection.id)) {
+    manufacturingSelection.value = { kind: 'node', id };
+    closeSource();
+  }
+  manufacturingNotice.value = '已收起 ' + branch.label + ' 的新增关联。';
 }
 
 function undoManufacturingExpansion() {
-  const last = manufacturingSteps.value.at(-1);
-  if (!last) return;
-  const selection = manufacturingSelection.value;
-  if (selection && (selection.kind === 'node' ? last.nodes : last.edges).some(({ id }) => id === selection.id)) {
-    manufacturingSelection.value = null;
-    closeSource();
-  }
-  manufacturingSteps.value = manufacturingSteps.value.slice(0, -1);
-  manufacturingNotice.value = '已收起上一步展开的关系。';
+  const last = manufacturingBranches.value.at(-1);
+  if (last) closeManufacturingBranch(last.anchorId);
 }
+
+watch(manufacturingActive, (active) => {
+  if (!active && manufacturingPending.value.size) manufacturingPending.value = new Map();
+});
 
 async function refreshManufacturingGraph() {
   resetManufacturing();
@@ -1159,6 +1245,46 @@ function handleManufacturingCommand(command) {
   else if (command === 'build') buildGraph();
   else if (command === 'explore') switchGraphPresentation('explore');
 }
+function bodyCitationIds(answer) {
+  const ids = new Set();
+  for (const block of answerBlocks(answer)) {
+    if (block.kind === 'code') continue;
+    const texts = block.kind === 'table' ? [...block.headers, ...block.rows.flat()] : (block.items || [block.text]);
+    for (const text of texts) {
+      for (const token of answerTokens(text)) {
+        if (token.kind === 'citation') ids.add(token.id);
+      }
+    }
+  }
+  return ids;
+}
+
+function scopeRelationshipSources(relation, citationIds, sources) {
+  const sourceIds = [...new Set(String(relation.source_id || '').split('<SEP>').filter(Boolean))];
+  const citations = new Set(citationIds);
+  const mappedSourceIds = (id) => {
+    const mapped = relation.citationChunkIds?.[id];
+    if (Array.isArray(mapped)) return mapped.filter((chunk) => sourceIds.includes(chunk));
+    const representative = sources.get(id)?.chunkId;
+    if (sourceIds.includes(representative)) return [representative];
+    return sourceIds.length === 1 ? sourceIds : [];
+  };
+  const citationChunkIds = Object.fromEntries(citationIds.map((id) => [id, mappedSourceIds(id)]));
+  const allowed = new Set(Object.values(citationChunkIds).flat());
+  const excluded = new Set(relation.citationIds.filter((id) => !citations.has(id)).flatMap(mappedSourceIds));
+  return {
+    ...relation,
+    citationIds,
+    citationChunkIds,
+    source_id: sourceIds.filter((id) => allowed.has(id)).join('<SEP>'),
+    evidenceSources: citationIds.map((id) => sources.get(id)),
+    // Old histories can hold the vector representative instead of its corresponding graph chunk.
+    unmappedSourceIds: citationIds.some((id) => !citationChunkIds[id].length)
+      ? sourceIds.filter((id) => allowed.has(id) || !excluded.has(id))
+      : [],
+  };
+}
+
 function relationshipsWithCitations(message) {
   if (message.role !== 'assistant' || !message.answer || message.valid === false || message.filtered ||
     !message.graphEvidence?.relationships?.length) return [];
@@ -1189,9 +1315,10 @@ function selectNarrowReviewView(view) {
 function openReviewSource() {
   if (reviewSource.value && !sourcePanel.value) openSource(reviewSource.value);
 }
-function showRelationships(message, event, review = false) {
+function showRelationships(message, event, review = false, focus = true) {
   if (review) {
     if (!relationshipCount(message)) return;
+    includeRetrievedRelationships.value = false;
     relationshipTrigger = event?.currentTarget;
     relationshipScrollTop = thread.value?.scrollTop ?? 0;
     relationshipKey.value = message.key;
@@ -1201,7 +1328,7 @@ function showRelationships(message, event, review = false) {
     loadGraph();
     nextTick(() => {
       if (thread.value) thread.value.scrollTop = 0;
-      reviewGraphHeading.value?.focus({ preventScroll: true });
+      if (focus) reviewGraphHeading.value?.focus({ preventScroll: true });
     });
     return;
   }
@@ -1283,20 +1410,17 @@ function useGraphQuestion(text, notifyWorkbench) {
   tab.value = 'ask';
   closeSource();
 }
-async function openWorkbenchView({ view, message, source, trigger, library: requestedLibrary } = {}) {
+async function openWorkbenchView({ view, message, source, trigger, focus = true, library: requestedLibrary } = {}) {
   if (!mounted || getToken() !== initialToken) return false;
-  if (!['library', 'graph', 'source', 'relationships', 'settings', 'history', 'review', 'scan', 'answer'].includes(view))
+  if (!['library', 'graph', 'source', 'settings', 'history', 'review', 'scan', 'answer'].includes(view))
     return false;
   if (view === 'source' && (!(source?.documentId || source?.id) || source.version == null)) return false;
-  if (view === 'answer' && !message?.answer) return false;
-  if (view === 'relationships' && !hasWorkbenchRelationships(message)) return false;
+  if (view === 'answer' && message?.role !== 'assistant') return false;
 
   if (view === 'graph' && workbenchView.value !== 'graph') {
     graphPresentation.value = 'product';
     resetManufacturing();
   }
-  workbenchRelationshipFromAnswer.value = view === 'relationships' && workbenchView.value === 'answer' &&
-    Boolean(trigger && workbenchMessage.value?.historyId === message.historyId);
   closeRelationships();
   closeSource();
   workbenchMessage.value = null;
@@ -1332,16 +1456,14 @@ async function openWorkbenchView({ view, message, source, trigger, library: requ
   workbenchMessage.value = normalizeWorkbenchMessage(
     message, message.question || '', message.historyId, currentWorkbenchAnswer(message),
   );
-  if (view === 'relationships') showRelationships(workbenchMessage.value, { currentTarget: trigger }, true);
-  else nextTick(() => reviewHeading.value?.focus({ preventScroll: true }));
+  if (hasWorkbenchRelationships(workbenchMessage.value)) {
+    showRelationships(workbenchMessage.value, { currentTarget: trigger }, true, false);
+  }
+  if (source?.documentId && source.version != null
+    && workbenchMessage.value.valid && !workbenchMessage.value.filtered) {
+    openSource(source, false, trigger);
+  } else if (focus) nextTick(() => reviewHeading.value?.focus({ preventScroll: true }));
   return true;
-}
-function closeWorkbenchRelationships(notifyWorkbench) {
-  if (workbenchRelationshipFromAnswer.value && relationshipAnswer.value) {
-    const answer = relationshipAnswer.value;
-    closeRelationships();
-    openWorkbenchView({ view: 'answer', message: answer });
-  } else notifyWorkbench('knowledge-close');
 }
 function closeWorkbenchView() {
   closeRelationships();
@@ -1589,6 +1711,7 @@ defineExpose({
       class="knowledge-workspace"
       :class="{
         'with-source': sourcePanel,
+        'is-workbench-answer': workbenchPanel && workbenchView === 'answer',
         'files-collapsed': filesCollapsed,
         'knowledge-graph-workspace': tab === 'graph',
         'is-manufacturing': manufacturingActive,
@@ -1599,9 +1722,9 @@ defineExpose({
       <aside v-if="tab === 'ask'" v-show="workbenchPanel ? ['library', 'history', 'scan'].includes(workbenchView) : !embedded || !filesCollapsed"
         id="private-files" class="knowledge-files" :aria-labelledby="embedded ? 'knowledge-files-title' : undefined"
         @keydown.esc.stop="workbenchPanel ? $emit('knowledge-close') : embedded && closeFiles(true)">
-        <header v-if="embedded" class="knowledge-files-header">
+        <header v-if="embedded && !workbenchPanel" class="knowledge-files-header">
           <h2 id="knowledge-files-title" ref="filesHeading" tabindex="-1">资料库</h2>
-          <button v-if="!workbenchPanel" type="button" class="icon-action" aria-label="关闭资料库" @click="closeFiles(true)">
+          <button type="button" class="icon-action" aria-label="关闭资料库" @click="closeFiles(true)">
             <AppIcon name="close" :size="17" />
           </button>
         </header>
@@ -1721,12 +1844,44 @@ defineExpose({
         </template>
       </aside>
 
-      <section v-if="tab === 'ask' && (!workbenchPanel || workbenchView === 'answer')"
+      <section v-if="workbenchPanel && workbenchView === 'answer' && workbenchMessage" v-show="!sourcePanel"
+        ref="knowledgeChat" class="wb-original-evidence" aria-labelledby="knowledge-chat-title">
+        <h3 id="knowledge-chat-title" ref="reviewHeading" tabindex="-1">原文依据</h3>
+        <p v-if="!currentWorkbenchAnswer(workbenchMessage)" class="wb-review-state" role="status">
+          资料版本已变化。请重新提问以核对当前原文。
+        </p>
+        <p v-else-if="!workbenchOriginals.cited.length && !workbenchOriginals.retrieved.length"
+          class="wb-review-state" role="status">{{ workbenchMessage.notice || '本轮没有返回可核对的资料原文。' }}</p>
+        <template v-else>
+          <component v-for="group in [
+            { label: '正文引用', sources: relationshipAnswer ? workbenchOriginals.cited.slice(0, 1) : workbenchOriginals.cited, tag: 'section' },
+            { label: '更多正文引用', sources: relationshipAnswer ? workbenchOriginals.cited.slice(1) : [], tag: 'details' },
+            { label: '其他检索原文', sources: workbenchOriginals.retrieved, tag: 'details' },
+          ]" v-show="group.sources.length" :key="group.label" :is="group.tag" class="wb-original-group">
+            <summary v-if="group.tag === 'details'">{{ group.label }} · {{ group.sources.length }}</summary>
+            <ul class="wb-original-list">
+              <li v-for="citation in group.sources" :key="citation.id">
+                <button v-if="citation.documentId && citation.version != null" type="button" class="wb-original-row"
+                  @click="openSource(citation, false, $event.currentTarget)">
+                  <span class="wb-citation-id">[{{ citation.id }}]</span>
+                  <span class="wb-original-file">
+                    <strong>{{ citation.name || '资料原文' }}</strong>
+                    <small>{{ [citation.locator, '版本 ' + citation.version].filter(Boolean).join(' · ') }}</small>
+                  </span>
+                  <AppIcon name="chevron" :size="14" />
+                </button>
+                <p v-else class="wb-review-state">[{{ citation.id }}] {{ citation.name }} · 此来源未保存原文位置。</p>
+              </li>
+            </ul>
+          </component>
+        </template>
+      </section>
+      <section v-if="tab === 'ask' && !workbenchPanel"
         id="knowledge-reviewed-answer" ref="knowledgeChat" class="knowledge-chat" aria-labelledby="knowledge-chat-title"
         :inert="embedded && !filesCollapsed">
         <header class="knowledge-chat-head">
-          <div v-if="relationshipAnswer || workbenchPanel">
-            <h2 id="knowledge-chat-title" ref="reviewHeading" tabindex="-1">{{ workbenchPanel ? '历史答复' : '答复' }}</h2>
+          <div v-if="relationshipAnswer">
+            <h2 id="knowledge-chat-title" ref="reviewHeading" tabindex="-1">答复</h2>
           </div>
           <div v-else>
             <h2 id="knowledge-chat-title">{{ library === 'system' ? '系统资料问答' : '资料问答' }}</h2>
@@ -1735,7 +1890,7 @@ defineExpose({
               }}<span v-if="service?.graphReady"> · 图谱已就绪</span></span
             >
           </div>
-          <div v-if="!workbenchPanel" class="knowledge-chat-actions">
+          <div class="knowledge-chat-actions">
             <button v-if="relationshipAnswer" type="button" class="text-action" @click="closeRelationships(true)">
               <AppIcon name="left" :size="15" />返回对话
             </button>
@@ -1788,9 +1943,7 @@ defineExpose({
             aria-label="私有知识问答记录"
             aria-live="polite"
           >
-            <p v-if="relationshipAnswer?.question || workbenchMessage?.question" class="knowledge-review-question">{{
-              relationshipAnswer?.question || workbenchMessage?.question
-            }}</p>
+            <p v-if="relationshipAnswer?.question" class="knowledge-review-question">{{ relationshipAnswer.question }}</p>
             <article
               v-for="message in shownMessages"
               v-show="!relationshipAnswer || message.key === relationshipAnswer.key"
@@ -1818,7 +1971,7 @@ defineExpose({
                     v-show="!relationshipAnswer"
                     type="button"
                     class="message-relationship-entry"
-                    @click="workbenchPanel ? openWorkbenchView({ view: 'relationships', message, trigger: $event.currentTarget }) : showRelationships(message, $event, true)"
+                    @click="showRelationships(message, $event, true)"
                   >
                     <AppIcon name="workflow" :size="16" />查看所用关系
                     <span class="message-relationship-count">{{ relationshipCount(message) }} 条</span>
@@ -1877,7 +2030,7 @@ defineExpose({
                   </button>
                 </details>
                 <div class="message-next-actions">
-                  <button v-if="message.needsSubject && !workbenchPanel" class="text-action" type="button" @click="fillQuestion(message.question)">
+                  <button v-if="message.needsSubject" class="text-action" type="button" @click="fillQuestion(message.question)">
                     修改问题
                   </button>
                   <button v-if="!preview && service?.model_consent && message.historyId && message.answer && message.valid !== false && !message.filtered"
@@ -1886,7 +2039,7 @@ defineExpose({
                     v-if="message.historyId && message.citations?.length && message.valid !== false"
                     type="button"
                     class="message-save-note"
-                    @click="saveReview(message, workbenchPanel)"
+                    @click="saveReview(message)"
                   >
                     <AppIcon name="clipboard" :size="15" />存为工作单</button
                   ><button v-if="canOpenBusiness && message.valid !== false && !message.needsSubject" type="button" class="message-business" @click="toBusiness(message.question, embedded ? $emit : undefined)">
@@ -2023,14 +2176,24 @@ defineExpose({
         </div>
       </section>
       <section v-if="relationshipAnswer" id="knowledge-reviewed-graph" class="knowledge-relationship-panel" aria-labelledby="knowledge-review-graph-title"
-        :inert="Boolean(sourcePanel)" @keydown.esc.stop="workbenchPanel ? closeWorkbenchRelationships($emit) : closeRelationships(true)">
+        :inert="Boolean(sourcePanel)" @keydown.esc.stop="workbenchPanel ? $emit('knowledge-close') : closeRelationships(true)">
         <header>
-          <h2 id="knowledge-review-graph-title" ref="reviewGraphHeading" tabindex="-1"><AppIcon name="workflow" :size="18" />本次所用关系</h2>
-          <button v-if="workbenchPanel && workbenchRelationshipFromAnswer" type="button" class="text-action" @click="closeWorkbenchRelationships($emit)">
-            <AppIcon name="left" :size="15" />返回答复
-          </button>
+          <h2 id="knowledge-review-graph-title" ref="reviewGraphHeading" tabindex="-1">
+            <AppIcon name="workflow" :size="18" />{{ workbenchPanel ? '本轮关系图' : '本次所用关系' }}
+          </h2>
           <button v-if="graphError" type="button" class="text-action" @click="loadGraph()">重试</button>
         </header>
+        <div v-if="workbenchPanel" class="wb-relation-note">
+          <p v-if="bodyMatchedRelationships.length">
+            {{ bodyMatchedRelationships.length }} 条关系的出处与正文引用匹配。
+          </p>
+          <p v-else>这些关系来自本轮检索，正文未引用其出处。</p>
+          <button v-if="bodyMatchedRelationships.length && hasOtherRetrievedRelationships"
+            type="button" class="text-action" :aria-pressed="includeRetrievedRelationships"
+            @click="includeRetrievedRelationships = !includeRetrievedRelationships">
+            {{ includeRetrievedRelationships ? '仅看与正文引用匹配的关系' : '显示其他检索关联' }}
+          </button>
+        </div>
         <p v-if="graphError" class="source-error" role="alert">{{ graphError }}</p>
         <KnowledgeGraph
           v-else
@@ -2039,25 +2202,41 @@ defineExpose({
           :value="graph"
           :documents="documents"
           :loading="graphLoading"
-          :used-relationships="answerRelationships"
+          :used-relationships="shownRelationships"
           :answer-review="true"
           @source="openSource"
         />
-        <section v-if="relationshipCitations.length" class="relationship-citations" aria-labelledby="relationship-citations-title">
-          <h3 id="relationship-citations-title">答复中引用的关系依据</h3>
+        <section v-if="!workbenchPanel && relationshipCitations.length" class="relationship-citations" aria-labelledby="relationship-citations-title">
+          <h3 id="relationship-citations-title">{{ workbenchPanel ? '当前关系的原文出处' : '答复中引用的关系依据' }}</h3>
           <div class="message-sources">
             <button v-for="citation in relationshipCitations" :key="citation.id" type="button" @click="openSource(citation)">
               <span>{{ citation.id }}</span>
               <span class="citation-file">{{ citation.name }}
-                <small>{{ citation.locator }} · v{{ citation.version }}</small>
+                <small>{{ citation.locator }} · v{{ citation.version
+                  }}<template v-if="workbenchPanel && workbenchCitationIds.has(citation.id)"> · 正文引用</template></small>
               </span>
               <AppIcon name="chevron" :size="14" />
             </button>
           </div>
         </section>
       </section>
-      <p v-if="workbenchPanel && workbenchView === 'relationships' && !relationshipAnswer"
-        class="knowledge-banner" role="status">资料版本已更新。重新用图谱或融合检索后可查看新的关系证据。</p>
+      <details v-if="workbenchPanel && workbenchView === 'answer' && workbenchMessage && !sourcePanel
+        && currentWorkbenchAnswer(workbenchMessage) && (workbenchMessage.historyId || workbenchMessage.routeReason)" class="wb-answer-more">
+        <summary>答复操作与检索说明</summary>
+        <div class="message-next-actions">
+          <button v-if="service?.model_consent && workbenchMessage.historyId && workbenchMessage.answer"
+            class="text-action" type="button" @click="openReadAnswer(workbenchMessage)">朗读答复</button>
+          <button v-if="workbenchMessage.historyId" type="button" class="message-save-note"
+            @click="saveReview(workbenchMessage, true)">
+            <AppIcon name="clipboard" :size="15" />存为工作单
+          </button>
+          <button v-if="canOpenBusiness && !workbenchMessage.needsSubject" type="button" class="message-business"
+            @click="toBusiness(workbenchMessage.question, $emit)">
+            转到业务助手<AppIcon name="arrow" :size="14" />
+          </button>
+        </div>
+        <p v-if="workbenchMessage.routeReason">{{ workbenchMessage.routeReason }}</p>
+      </details>
       <template v-if="manufacturingActive">
         <header ref="graphPanel" class="manufacturing-header">
           <div class="manufacturing-title">
@@ -2119,8 +2298,11 @@ defineExpose({
               :selection="manufacturingSelection"
               :expanded-ids="manufacturingExpandedIds"
               :expanded-edge-ids="manufacturingExpandedEdgeIds"
+              :open-node-ids="manufacturingOpenIds"
+              :pending-node-ids="[...manufacturingPending.keys()]"
+              :expanded-parents="manufacturingParents"
               :loading="graphLoading"
-              :can-undo="Boolean(manufacturingSteps.length)"
+              :can-undo="Boolean(manufacturingBranches.length)"
               @source="openSource"
               @select="chooseManufacturingRecord"
               @expand="expandManufacturing"

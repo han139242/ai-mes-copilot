@@ -15,7 +15,7 @@ from psycopg.types.json import Jsonb
 
 
 class FaceIdentification:
-    ACTIONS = frozenset({"face.identify.challenge", "face.identify.frame", "face.identify.verify"})
+    ACTIONS = frozenset({"face.identify.challenge", "face.identify.frame", "face.identify.verify", "face.admin.statuses"})
     FAILURE = "未能唯一识别已录入账号，请重试或使用密码登录。"
 
     def __init__(self, settings, databases, faces):
@@ -23,6 +23,8 @@ class FaceIdentification:
         self.capacity = threading.BoundedSemaphore(2)
 
     def dispatch(self, action, payload):
+        if action == "face.admin.statuses":
+            return self.statuses(payload)
         if not self.capacity.acquire(blocking=False):
             raise BlockingIOError()
         try:
@@ -30,6 +32,73 @@ class FaceIdentification:
                     "face.identify.verify": self.verify}[action](payload)
         finally:
             self.capacity.release()
+
+    def statuses(self, payload):
+        """Read-only face enrollment metadata for admin management; never returns vectors or images."""
+        ids = self.roster(payload)
+        deadline = time.monotonic() + 15
+        with self.dbs.admin() as db:
+            existing = {row[0] for row in db.execute("SELECT datname FROM pg_database").fetchall()}
+        items = []
+        for uid in ids:
+            self.check_deadline(deadline)
+            name = self.dbs.identity(uid)[0]
+            if name not in existing:
+                items.append({
+                    "userId": uid,
+                    "enrolled": False,
+                    "needsReenroll": False,
+                    "updated": None,
+                    "dimension": 128,
+                    "database": None,
+                    "fingerprint": None,
+                    "audits": [],
+                })
+                continue
+            with self.dbs.connect(uid) as db:
+                db.execute("SET LOCAL statement_timeout='1000ms'")
+                row = db.execute(
+                    """SELECT model,dimension,updated,embedding IS NOT NULL AS ready,
+                       CASE WHEN ciphertext IS NOT NULL THEN LEFT(UPPER(encode(sha256(ciphertext),'hex')),8) END AS fingerprint
+                       FROM face_template WHERE id=1"""
+                ).fetchone()
+                audit_rows = db.execute(
+                    "SELECT action,actor,created FROM audit WHERE action LIKE 'face.%' ORDER BY created DESC, id DESC LIMIT 10"
+                ).fetchall()
+            audits = [
+                {
+                    "action": a["action"],
+                    "actor": a["actor"],
+                    "created": a["created"].isoformat() if hasattr(a["created"], "isoformat") else str(a["created"]),
+                }
+                for a in audit_rows
+            ]
+            if not row:
+                items.append({
+                    "userId": uid,
+                    "enrolled": False,
+                    "needsReenroll": False,
+                    "updated": None,
+                    "dimension": 128,
+                    "database": name,
+                    "fingerprint": None,
+                    "audits": audits,
+                })
+                continue
+            ready = bool(row["ready"] and row["model"] == self.faces.MODEL and row["dimension"] == 128)
+            updated = row["updated"]
+            fp = row.get("fingerprint")
+            items.append({
+                "userId": uid,
+                "enrolled": ready,
+                "needsReenroll": not ready,
+                "updated": updated.isoformat() if hasattr(updated, "isoformat") else (str(updated) if updated else None),
+                "dimension": row["dimension"] or 128,
+                "database": name,
+                "fingerprint": f"SHA256:{fp}" if fp else None,
+                "audits": audits,
+            })
+        return {"items": items}
 
     @staticmethod
     def check_deadline(deadline):

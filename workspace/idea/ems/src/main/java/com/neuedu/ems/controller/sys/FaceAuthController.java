@@ -1,5 +1,6 @@
 package com.neuedu.ems.controller.sys;
 
+import com.neuedu.ems.common.AuthorizationContext;
 import com.neuedu.ems.common.ResultCode;
 import com.neuedu.ems.common.ResultData;
 import com.neuedu.ems.entity.sys.SysUser;
@@ -11,12 +12,14 @@ import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 @RestController
 @RequestMapping("/api/auth/face")
 public class FaceAuthController {
+    private static final int MAX_FACE_STATUS_ACCOUNTS = 20;
     private final AuthService auth;
     private final PrivateAssistantClient client;
     private final JwtUtil jwt;
@@ -183,6 +186,23 @@ public class FaceAuthController {
     public ResultData reset(@RequestAttribute("userId") Long uid, @RequestBody Map<String, Object> payload) {
         requireReauth(uid, payload);
         return ResultData.success(ResultCode.SUCCESS, client.call(uid, "face.reset", Map.of("actor", uid)));
+    }
+
+    @GetMapping("/admin/statuses")
+    public ResultData adminStatuses(@RequestParam("userIds") List<Long> userIds,
+                                    @RequestAttribute("authorizationContext") AuthorizationContext authorization) {
+        if (!authorization.hasPermission("sys:user:view") || !authorization.hasPermission("sys:user:reset-password")) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "当前账号无法查看管理员人脸状态");
+        }
+        if (userIds.isEmpty() || userIds.size() > MAX_FACE_STATUS_ACCOUNTS
+                || userIds.stream().anyMatch(id -> id == null || id <= 0)
+                || userIds.stream().distinct().count() != userIds.size()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请选择当前页有效的账号");
+        }
+        List<Long> managed = auth.faceManagementUserIds(userIds);
+        if (managed.isEmpty()) return ResultData.success(ResultCode.SUCCESS, Map.of("items", List.of()));
+        return ResultData.success(ResultCode.SUCCESS, client.identify("face.admin.statuses",
+                Map.of("eligibleIds", managed)));
     }
 
     @DeleteMapping("/admin/{target}")

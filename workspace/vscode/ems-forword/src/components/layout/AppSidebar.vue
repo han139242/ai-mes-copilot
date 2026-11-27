@@ -157,7 +157,10 @@ function openFirstSearchResult() {
               </el-sub-menu>
               <el-menu-item v-else :index="itemIndex(item)" :class="{ 'is-featured': item.featured }">
                 <AppIcon :name="item.icon" :size="18" />
-                <template #title>{{ item.label }}</template>
+                <template #title>
+                  <span>{{ item.label }}</span>
+                  <span v-if="item.external" class="sidebar-external-mark" aria-hidden="true">↗</span>
+                </template>
               </el-menu-item>
             </template>
           </template>
@@ -470,6 +473,12 @@ function openFirstSearchResult() {
 
 .menu-group-label.collapsed :deep(.app-icon) {
   transform: rotate(90deg);
+}
+
+.sidebar-external-mark {
+  margin-left: auto;
+  color: var(--mes-sidebar-muted);
+  font-size: 11px;
 }
 
 .sidebar-footer {

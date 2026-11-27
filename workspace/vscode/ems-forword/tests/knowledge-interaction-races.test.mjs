@@ -52,13 +52,15 @@ function knowledgeHarness(graphResponses = [], responses = {}) {
       'queueBusinessDraft',
       'createClientId',
       'buildManufacturingView',
-      'graphExpansion',
+      'graphLayout',
       `
     const {computed,nextTick,reactive,ref,watch}=vue;
-    const {historySessions,knowledgeModes,knowledgeGenerationState,knowledgePreferencesSnapshot,
+    const {graphBranch,graphExpansion,resolveGraphBranches}=graphLayout;
+     const {answerBlocks,answerTokens,orderedAnswerCitations,historySessions,knowledgeModes,knowledgeGenerationState,knowledgePreferencesSnapshot,
       knowledgePreferencesChanged,knowledgeState,locateCitationExcerpt,normalizeKnowledgeGraph,savePrivateDownload,validateKnowledgeFile}=knowledge;
     const onMounted=()=>{},onBeforeUnmount=fn=>cleanup.push(fn),defineExpose=()=>{};
-    const defineProps=()=>({workbenchPanel:true}),defineEmits=()=>()=>{};
+    const defineProps=()=>({workbenchPanel:true}),
+      defineEmits=()=>injectedResponses.emit || (()=>{});
     const routeRequests=[];
     const useRouter=()=>({
       push(value){
@@ -83,10 +85,10 @@ function knowledgeHarness(graphResponses = [], responses = {}) {
     const uploadPrivateFile=()=>{throw new Error('Unexpected upload')};
     const window={addEventListener(){},removeEventListener(){},location:{reload(){}}};
     ${script}
-    return {${declaredFunctions(script).join(',')},tab,filter,visibleDocs,sourcePanel,sourceError,sourceLoading,service,graph,graphLoading,graphError,thread,messages,routeRequests,question,mode,session,sending,replacedQuestion,previousConversation,canReturnPrevious,historyClearing,histories,documents,sourceScope,scopeCurrent,savedShowcase};
+     return {${declaredFunctions(script).join(',')},tab,filter,visibleDocs,sourcePanel,sourceError,sourceLoading,service,graph,graphLoading,graphError,thread,messages,routeRequests,question,mode,session,sending,replacedQuestion,previousConversation,canReturnPrevious,historyClearing,histories,documents,sourceScope,scopeCurrent,savedShowcase,workbenchMessage,workbenchView,workbenchOriginals,relationshipAnswer,bodyMatchedRelationships,shownRelationships,includeRetrievedRelationships,hasOtherRetrievedRelationships,relationshipCitations};
   `,
     )(vue, knowledge, pending, [...graphResponses], graphRequests, cleanup, sliceUtf16,
-      responses, token, queueBusinessDraft, createClientId, buildManufacturingView, graphLayout.graphExpansion),
+      responses, token, queueBusinessDraft, createClientId, buildManufacturingView, graphLayout),
   );
   return {
     c,
@@ -282,7 +284,7 @@ function graphHarness() {
       `
     const {computed,nextTick,ref,watch}=vue;
     const {findKnowledgePath,knowledgeNeighborhood,normalizeKnowledgeGraph}=knowledge;
-    const {browseKnowledgeGraph,layoutKnowledgeGraph,routeKnowledgeGraphEdges}=graphLayout;
+    const {browseKnowledgeGraph,graphBranch,graphExpansion,layoutKnowledgeGraph,resolveGraphBranches,routeKnowledgeGraphEdges}=graphLayout;
     const onMounted=()=>{},onBeforeUnmount=fn=>cleanup.push(fn),use=()=>{};
     const GraphChart={},TooltipComponent={},CanvasRenderer={},activeTheme=ref('default');
     const defineProps=()=>injectedProps,defineExpose=()=>{},defineEmits=()=>injectedEmit;
@@ -452,6 +454,30 @@ test('reading direct neighbors returns the subset without replacing the base gra
   }
 });
 
+test('two direct-branch reads finish independently while serializing access to the graph worker', async () => {
+  const first = deferred();
+  const second = deferred();
+  const h = knowledgeHarness([first, second]);
+  try {
+    h.c.service.value = { revision: 1, generation: 2 };
+    const resultA = h.c.loadGraph('a', { expand: true });
+    const resultB = h.c.loadGraph('b', { expand: true });
+    await settle();
+    assert.deepEqual(h.graphRequests, [{ search: 'a' }]);
+    const a = { ...graphFixture(['a', 'x']), ready: true, revision: 1, generation: 2 };
+    first.resolve(a);
+    assert.deepEqual(await resultA, a);
+    await settle();
+    assert.deepEqual(h.graphRequests, [{ search: 'a' }, { search: 'b' }]);
+    const b = { ...graphFixture(['b', 'x']), ready: true, revision: 1, generation: 2 };
+    second.resolve(b);
+    assert.deepEqual(await resultB, b);
+    assert.equal(h.c.graph.value.ready, false);
+  } finally {
+    h.dispose();
+  }
+});
+
 test('a failed obsolete graph read cannot block or overwrite the queued restore', async () => {
   const failed = deferred(),
     restored = deferred(),
@@ -588,8 +614,8 @@ test('scoped retries keep their original document and version after the composer
     h.c.question.value = '接下来准备提问';
     await h.c.sendQuestion(failure.retry, failure.retryContext);
     assert.deepEqual(requests.map(({ mode, sourceScope }) => [mode, sourceScope]), [
-      ['rag', { documentId: document.id, version: 1, previousHistoryId: null }],
-      ['rag', { documentId: document.id, version: 1, previousHistoryId: null }],
+      ['auto', { documentId: document.id, version: 1, previousHistoryId: null }],
+      ['auto', { documentId: document.id, version: 1, previousHistoryId: null }],
     ]);
     assert.equal(h.c.question.value, '接下来准备提问');
     assert.equal(h.c.sourceScope.value, null);
@@ -992,8 +1018,8 @@ test('workbench knowledge sends only scoped questions and same-session answer ID
       { mode: 'fusion', sessionId: 'wb_21', library: undefined, anchor: null, source: undefined, version: undefined },
       { mode: 'fusion', sessionId: 'wb_22', library: undefined, anchor: null, source: undefined, version: undefined },
       { mode: 'fusion', sessionId: 'wb_21', library: undefined, anchor: 1, source: undefined, version: undefined },
-      { mode: 'rag', sessionId: 'wb_21', library: undefined, anchor: null, source: guide.id, version: 2 },
-      { mode: 'rag', sessionId: 'wb_21', library: undefined, anchor: 4, source: guide.id, version: 2 },
+      { mode: 'auto', sessionId: 'wb_21', library: undefined, anchor: null, source: guide.id, version: 2 },
+      { mode: 'auto', sessionId: 'wb_21', library: undefined, anchor: 4, source: guide.id, version: 2 },
       { mode: 'rag', sessionId: 'wb_21', library: 'system', anchor: null, source: system.id, version: 1 },
     ]);
     assert.doesNotMatch(JSON.stringify(requests), /单独工作区里的历史消息/);
@@ -1067,10 +1093,121 @@ test('workbench histories isolate the exact session and stale relationships stay
     assert.equal(messages[0].library, 'private');
     assert.equal(h.c.hasWorkbenchRelationships(messages[0]), true);
     assert.equal(h.c.hasWorkbenchRelationships(messages[1]), false);
-    assert.equal(await h.c.openWorkbenchView({ view: 'relationships', message: messages[1] }), false);
     assert.equal(await h.c.openWorkbenchView({ view: 'answer', message: messages[1] }), true);
+    assert.equal(h.c.relationshipAnswer.value, undefined);
+    assert.deepEqual(h.c.workbenchOriginals.value, { cited: [], retrieved: [] });
     h.c.service.value = { revision: 5, answer_revision: 7 };
     assert.equal(h.c.hasWorkbenchRelationships(messages[0]), false);
+  } finally {
+    h.dispose();
+  }
+});
+
+test('one evidence panel opens original citations and their graph together and keeps both after reading an excerpt', async () => {
+  const first = { id: 'S1', chunkId: 'cited', documentId: 'doc', version: 1, locator: '第 5 行', hash: 'published' };
+  const second = { id: 'S2', chunkId: 'retrieved', documentId: 'doc', version: 1, locator: '第 7 行', hash: 'published' };
+  const cited = { src_id: 'L100', tgt_id: 'DRV-07', source_id: 'cited<SEP>unused' };
+  const retrieved = { src_id: 'L100', tgt_id: 'QC-DIM-01', source_id: 'retrieved', citationIds: ['S2'] };
+  const graphEvidence = { relationships: [cited, retrieved, { source_id: 'unused', citationIds: ['S9'] }] };
+  const message = {
+    role: 'assistant', historyId: 26, mode: 'fusion', valid: true, revision: 7, sourceRevision: 4,
+    answer: 'L100 使用 DRV-07。[S1]\n\n```\n代码中的 [S2]\n```', citations: [second, first], graphEvidence,
+  };
+  const previews = [];
+  const h = knowledgeHarness([{ nodes: [], edges: [] }], {
+    'documents.preview': async (payload) => {
+      previews.push(payload);
+      return { id: 'doc', name: '08-驱动板变更评审.md', version: 1, hash: 'published', pieces: [] };
+    },
+  });
+  try {
+    h.c.service.value = { revision: 4, answer_revision: 7, graphReady: true };
+    assert.equal(await h.c.openWorkbenchView({ view: 'answer', message, source: first, focus: false }), true);
+    assert.deepEqual(h.c.workbenchOriginals.value, { cited: [first], retrieved: [second] });
+    assert.deepEqual(previews, [{ documentId: 'doc', version: 1, locator: '第 5 行' }]);
+    h.c.closeWorkbenchSource(() => assert.fail('Returning from an excerpt must keep the answer panel open'));
+    assert.equal(h.c.workbenchView.value, 'answer');
+    assert.equal(h.c.relationshipAnswer.value.historyId, 26);
+    assert.deepEqual(h.c.bodyMatchedRelationships.value.map(({ citationIds, source_id }) => ({ citationIds, source_id })),
+      [{ citationIds: ['S1'], source_id: 'cited' }]);
+    assert.deepEqual(h.c.shownRelationships.value, h.c.bodyMatchedRelationships.value);
+    h.c.includeRetrievedRelationships.value = true;
+    assert.deepEqual(h.c.shownRelationships.value, [{ ...cited, citationIds: ['S1'] }, retrieved]);
+    assert.equal(h.c.workbenchMessage.value.historyId, 26);
+    assert.equal(h.c.relationshipAnswer.value.historyId, 26);
+  } finally {
+    h.dispose();
+  }
+});
+
+test('one mixed relation keeps only body-allowed citations and restores other sources on request', async () => {
+  const first = { id: 'S1', chunkId: 'vector-representative', documentId: 'doc', version: 1, locator: '第 5 行',
+    hash: 'published', text: 'L100 使用 DRV-07。' };
+  const second = { ...first, id: 'S2', chunkId: 'other', locator: '第 7 行', text: 'L100 仍使用 DRV-07。' };
+  const relation = {
+    src_id: 'L100', tgt_id: 'DRV-07', source_id: 'cited<SEP>other<SEP>shared',
+    citationIds: ['S1', 'S2'], citationChunkIds: { S1: ['cited', 'shared'], S2: ['other', 'shared'] },
+  };
+  const message = {
+    role: 'assistant', historyId: 26, mode: 'fusion', answer: 'L100 使用 DRV-07。[S1]',
+    citations: [first, second], graphEvidence: { relationships: [relation] },
+  };
+  const h = knowledgeHarness();
+  try {
+    await h.c.openWorkbenchView({ view: 'answer', message, focus: false });
+    assert.equal(h.c.hasOtherRetrievedRelationships.value, true);
+    assert.deepEqual(h.c.shownRelationships.value, [{
+      ...relation, source_id: 'cited<SEP>shared', citationIds: ['S1'], citationChunkIds: { S1: ['cited', 'shared'] },
+      evidenceSources: [first], unmappedSourceIds: [],
+    }]);
+    assert.deepEqual(h.c.relationshipCitations.value, [first]);
+    h.c.includeRetrievedRelationships.value = true;
+    assert.deepEqual(h.c.shownRelationships.value, [relation]);
+    assert.deepEqual(h.c.relationshipCitations.value, [first, second]);
+    const legacy = { ...relation, citationChunkIds: undefined };
+    await h.c.openWorkbenchView({ view: 'answer', message: { ...message, graphEvidence: { relationships: [legacy] } } });
+    assert.deepEqual(h.c.shownRelationships.value[0].unmappedSourceIds, ['cited', 'shared']);
+    assert.deepEqual(h.c.relationshipCitations.value, [first]);
+  } finally {
+    h.dispose();
+  }
+});
+
+test('one evidence panel keeps document-only, fallback and filtered replies usable without an empty graph', async () => {
+  const h = knowledgeHarness();
+  const base = { role: 'assistant', answer: '本轮答复。', valid: true };
+  const fallback = '图检索未形成可追溯依据，本次使用文档原文';
+  const cases = [{ ...base, mode: 'rag' }, { ...base, mode: 'rag', requestedMode: 'auto', routeReason: fallback },
+    { ...base, mode: 'fusion' }, { ...base, mode: 'fusion', filtered: true }, base];
+  try {
+    for (const message of cases) {
+      assert.equal(await h.c.openWorkbenchView({ view: 'answer', message, focus: false }), true);
+      assert.equal(h.c.relationshipAnswer.value, undefined);
+      assert.equal(h.c.workbenchMessage.value.routeReason, message.routeReason);
+    }
+    assert.deepEqual(h.graphRequests, []);
+  } finally {
+    h.dispose();
+  }
+});
+
+test('a scoped document answer can show its stored graph without submitting or changing the question', async () => {
+  const reply = {
+    role: 'assistant', library: 'private', mode: 'rag', historyId: 24, revision: 5, sourceRevision: 3,
+    question: 'ECO-L100-02 涉及哪些检验？', answer: '请核对检验记录。[S1]',
+    sourceScope: { documentId: 'eco', version: 2 },
+    citations: [{ id: 'S1', documentId: 'eco', version: 2, chunkId: 'active' }],
+    graphEvidence: { relationships: [{ src_id: 'ECO-L100-02', tgt_id: 'DRV-07', citationIds: ['S1'], source_id: 'active' }] },
+  };
+  const h = knowledgeHarness([{ nodes: [], edges: [] }], { question: () => assert.fail('Opening evidence does not send a question') });
+  const original = structuredClone(reply);
+  try {
+    h.c.service.value = { revision: 3, answer_revision: 5, graphReady: true };
+    assert.equal(h.c.hasWorkbenchRelationships(reply), true);
+    await h.c.openWorkbenchView({ view: 'answer', message: reply, focus: false });
+    assert.equal(h.c.relationshipAnswer.value.historyId, reply.historyId);
+    assert.equal(h.c.workbenchOriginals.value.cited[0].documentId, reply.sourceScope.documentId);
+    assert.deepEqual(reply, original);
   } finally {
     h.dispose();
   }

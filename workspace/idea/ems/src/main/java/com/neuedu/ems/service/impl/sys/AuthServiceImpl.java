@@ -1,5 +1,6 @@
 package com.neuedu.ems.service.impl.sys;
 
+import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.neuedu.ems.common.AuthUserInfo;
 import com.neuedu.ems.common.ResultCode;
 import com.neuedu.ems.entity.sys.SysUser;
@@ -86,6 +87,15 @@ public class AuthServiceImpl implements AuthService {
         if (ids.size() > 100) throw new org.springframework.web.server.ResponseStatusException(
                 org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE, "账号数量超出本机识别范围，请使用密码登录");
         return ids;
+    }
+
+    @Override
+    public List<Long> faceManagementUserIds(List<Long> userIds) {
+        return sysUserMapper.selectList(Wrappers.lambdaQuery(SysUser.class)
+                        .select(SysUser::getUserId)
+                        .in(SysUser::getUserId, userIds)
+                        .eq(SysUser::getDeletedFlag, 0))
+                .stream().map(SysUser::getUserId).toList();
     }
 
     @Override

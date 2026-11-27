@@ -65,6 +65,17 @@ export async function faceAction(action, payload = {}, extra = {}) {
   return action === 'status' ? result.data : result;
 }
 
+export async function adminFaceStatuses(userIds, expectedAuthToken = getToken()) {
+  const result = await request.get('/api/auth/face/admin/statuses', {
+    params: { userIds: userIds.join(',') },
+    suppressErrorMessage: true,
+    serviceDomain: 'private-assistant',
+    expectedAuthToken,
+  });
+  verifyOwner(expectedAuthToken);
+  return result.data;
+}
+
 export async function adminResetFace(userId, expectedAuthToken = getToken()) {
   const result = await request.delete(`/api/auth/face/admin/${encodeURIComponent(userId)}`, {
     suppressErrorMessage: true,

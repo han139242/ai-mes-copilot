@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { buildManufacturingView } from '../src/utils/manufacturing-graph.js';
+import { computed, effectScope, nextTick, reactive, ref, watch } from 'vue';
+import { buildManufacturingView, manufacturingNodeCaption, nameManufacturingNodes } from '../src/utils/manufacturing-graph.js';
 import { normalizeKnowledgeGraph } from '../src/utils/private-knowledge.js';
 
 const sample = (name) =>
@@ -87,8 +88,87 @@ test('manufacturing overview has two real product lanes, omitting candidates and
   assert.ok(!overview.graph.nodes.some(({ id }) => id === 'DRV-08'));
   assert.ok(!overview.graph.edges.some(({ id }) => id === 'e11'));
   assert.ok(overview.graph.edges.every(({ id }) => graph.edges.some((edge) => edge.id === id)));
+  assert.deepEqual(overview.graph.edges.filter(({ primary }) => primary).map(({ id }) => id).sort(),
+    ['e1', 'e2', 'e3', 'e8', 'e9'], 'emphasizing each main chain uses verified connections and never invents a missing stage');
   const onlyOne = buildManufacturingView(graph, 'product', { focusId: 'L200' });
   assert.deepEqual(onlyOne.graph.nodes.map(({ id }) => id).sort(), ['DRV-09', 'L200', 'PROC-L2', 'QC-L2-02']);
+});
+
+test('the overview draws aligned primary rows and keeps surviving attachment positions when a peer is closed', () => {
+  const base = buildManufacturingView(demoGraph(), 'product').graph;
+  const props = reactive({ graph: base, mode: 'product', focusId: 'L100', expandedIds: [], expandedEdgeIds: [],
+    expandedParents: {}, pendingNodeIds: [], openNodeIds: [], selection: null });
+  const component = readFileSync(new URL('../src/components/ai/ManufacturingGraph.vue', import.meta.url), 'utf8');
+  const script = component.match(/<script setup>([\s\S]*?)<\/script>/)[1].replace(/^import .*$/gm, '');
+  const selected = [];
+  const dependencies = { defineProps: () => props, defineEmits: () => (...args) => selected.push(args), defineExpose: () => {},
+    computed, nextTick, ref, watch, nameManufacturingNodes, manufacturingNodeCaption,
+    onMounted: () => {}, onBeforeUnmount: () => {} };
+  const scope = effectScope();
+  try {
+    const { locate, scene, search, status } = scope.run(() => new Function(
+      ...Object.keys(dependencies), script + '\nreturn { locate, scene, search, status };',
+    )(...Object.values(dependencies)));
+    const anchorY = scene.value.positions.get('L100').y;
+    for (const id of ['DRV-07', 'PROC-DIM', 'QC-DIM-01']) assert.equal(scene.value.positions.get(id).y, anchorY);
+    assert.notEqual(scene.value.positions.get('L200').y, anchorY);
+    for (const value of ['基础调光台灯', 'l100']) {
+      search.value = value;
+      locate();
+      const [event, { id, kind, record }] = selected.pop();
+      assert.deepEqual({ event, id, kind, label: record.label }, { event: 'select', id: 'L100', kind: 'node', label: 'L100' });
+      assert.equal(status.value, '已定位 基础调光台灯（L100）');
+    }
+
+    const extraA = { id: 'extra-a', label: 'A', type: '工序' };
+    const shared = { id: 'extra-shared', label: 'Shared', type: '岗位' };
+    props.graph = { ...base, nodes: [...base.nodes, extraA, shared] };
+    props.expandedIds = [extraA.id, shared.id];
+    props.expandedParents = { [extraA.id]: 'L100', [shared.id]: 'DRV-07' };
+    const before = scene.value.positions.get(shared.id);
+    const boxes = [...scene.value.positions.values()];
+    assert.ok(boxes.every((a, index) => boxes.slice(index + 1).every((b) =>
+      a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y)));
+
+    props.graph = { ...base, nodes: [...base.nodes, shared] };
+    props.expandedIds = [shared.id];
+    props.expandedParents = { [shared.id]: 'L200' };
+    assert.deepEqual(scene.value.positions.get(shared.id), before);
+    assert.equal(scene.value.positions.get('L100').y, anchorY);
+  } finally {
+    scope.stop();
+  }
+});
+
+test('manufacturing cards keep graph IDs and use names grounded in the node or current evidence', () => {
+  const current = demoGraph();
+  current.nodes.find(({ id }) => id === 'QC-DIM-01').description = '调光检验规范，用于合成教学。';
+  current.nodes.find(({ id }) => id === 'RIG-21').description = 'L100 调光检验演示工位。';
+  const known = Object.fromEntries(nameManufacturingNodes(current).map((node) => [node.id, node.displayName]));
+  assert.equal(known.L100, '基础调光台灯');
+  assert.equal(known['DRV-07'], '驱动板');
+  assert.equal(known['PROC-DIM'], '调光装配工序');
+  assert.equal(known['QC-DIM-01'], '调光检验规范');
+  assert.equal(known['RIG-21'], '调光检验工位');
+
+  const normalized = normalizeKnowledgeGraph({
+    nodes: [
+      record('DRV-91', '物料', [{
+        ...source(0, 7), text: 'B8=DRV-91 | C8=项目实测驱动板',
+      }]),
+      record('DRV-92', '物料', [{
+        ...source(0, 7), text: 'B9=DRV-92 | C8=另一条物料名称',
+      }]),
+      record('L100', '产品', [{
+        ...source(0, 7), version: 9, text: 'L100 是基础调光台灯。',
+      }]),
+      record('EQ-01', '设备'),
+    ],
+    edges: [],
+  }, documents);
+  normalized.nodes.find(({ id }) => id === 'L100').description = 'L100 并不是基础调光台灯。';
+  const labels = nameManufacturingNodes(normalized).map(manufacturingNodeCaption);
+  assert.deepEqual(labels, ['项目实测驱动板（DRV-91）', 'DRV-92', 'L100', 'EQ-01']);
 });
 
 test('ECO review uses real source paragraphs for status, current and candidate, scope and exclusion', () => {

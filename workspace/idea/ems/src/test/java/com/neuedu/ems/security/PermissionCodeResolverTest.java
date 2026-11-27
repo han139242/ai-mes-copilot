@@ -149,4 +149,12 @@ class PermissionCodeResolverTest {
         assertEquals("qms:inspection-order:submit",resolver.resolve("PUT","/api/qms/inspection-order/7/submit-piece").orElseThrow());
         assertEquals("qms:inspection-order:view",resolver.resolve("GET","/api/qms/inspection-order/7/piece-results").orElseThrow());
     }
+
+    @Test
+    void adminFaceStatusesUsesResetPasswordPermission() {
+        assertEquals("sys:user:reset-password",
+                resolver.resolve("GET", "/api/auth/face/admin/statuses").orElseThrow());
+        assertEquals("sys:user:reset-password",
+                resolver.resolve("DELETE", "/api/auth/face/admin/7").orElseThrow());
+    }
 }

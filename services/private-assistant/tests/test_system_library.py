@@ -1,6 +1,7 @@
 import os
 import uuid
 
+import numpy as np
 import pytest
 
 from assistant import system_library
@@ -21,6 +22,22 @@ def test_system_source_identity_tracks_content_and_preview_uses_exact_locator():
     assert preview["hash"] == source["hash"] and piece in preview["pieces"]
     with pytest.raises(ValueError, match="已变化"):
         system_library.resolve([changed], source["documentId"], source["version"])
+
+
+def test_trace_question_cites_instructions_instead_of_the_demo_question(monkeypatch):
+    monkeypatch.setattr(system_library, "embed", lambda settings, texts, **kwargs: np.zeros((len(texts), 2)))
+    documents = system_library.repo_sources()
+    question = "系统资料中，怎样正查物料批次的去向，并核对关联成品批的实际用料和逐件终检？"
+    citations = system_library.retrieve(Settings(), question, documents)
+    guide = next(doc for doc in documents if doc.name == "SYSTEM_KNOWLEDGE.md")
+    instructions = citations[:2]
+    assert len(instructions) == 2 and all(citation["documentId"] == guide.id for citation in instructions)
+    assert any(all(word in citation["text"] for word in ("追查批次去向", "核对用料与终检", "记录 ID"))
+               for citation in instructions)
+    assert any("检验结果明细" in citation["text"] and "过程检验" in citation["text"] for citation in instructions)
+    assert all(question not in citation["text"] for citation in citations)
+    for citation in instructions:
+        assert guide.preview(citation["locator"])["pieces"][0]["text"] == citation["text"]
 
 
 @pytest.mark.skipif(os.environ.get("PRIVATE_INTEGRATION") != "1", reason="requires the isolated Stage 2 database")

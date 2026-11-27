@@ -1,5 +1,6 @@
 package com.neuedu.ems.controller.sys;
 
+import com.neuedu.ems.common.AuthorizationContext;
 import com.neuedu.ems.entity.sys.SysUser;
 import com.neuedu.ems.service.impl.ai.PrivateAssistantClient;
 import com.neuedu.ems.service.sys.AuthService;
@@ -7,7 +8,10 @@ import com.neuedu.ems.util.JwtUtil;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.web.server.ResponseStatusException;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.stream.LongStream;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
@@ -145,5 +149,32 @@ class FaceAuthControllerTest {
         controller.adminReset(1L,9L);
         verify(auth,never()).getUserInfo(9L);
         verify(client).call(9L,"face.reset",Map.of("actor",1L));
+    }
+    private AuthorizationContext manager(String... permissions) {
+        return new AuthorizationContext(1L, null, null, null, Set.of(), Set.of(permissions), Set.of());
+    }
+
+    @Test void adminStatusesUsesOnlyExistingAccountsFromRequestedPage() {
+        var requested = List.of(1L, 8L, 9L);
+        var managed = List.of(1L, 8L);
+        when(auth.faceManagementUserIds(requested)).thenReturn(managed);
+        when(client.identify("face.admin.statuses", Map.of("eligibleIds", managed)))
+                .thenReturn(Map.of("items", List.of(Map.of("userId", 1L, "enrolled", true))));
+        var response = controller.adminStatuses(requested, manager("sys:user:view", "sys:user:reset-password"));
+        verify(client).identify("face.admin.statuses", Map.of("eligibleIds", managed));
+        verify(auth, never()).faceIdentificationCandidates();
+        assertTrue(response instanceof Map<?, ?>);
+        verifyNoInteractions(jwt);
+    }
+
+    @Test void adminStatusesRejectsMissingPermissionAndInvalidPageBeforeReadingTemplates() {
+        assertEquals(403, assertThrows(ResponseStatusException.class,
+                () -> controller.adminStatuses(List.of(1L), manager("sys:user:reset-password"))).getStatusCode().value());
+        var admin = manager("sys:user:view", "sys:user:reset-password");
+        for (var ids : List.of(List.of(0L), List.of(1L, 1L), LongStream.rangeClosed(1, 21).boxed().toList())) {
+            assertEquals(400, assertThrows(ResponseStatusException.class,
+                    () -> controller.adminStatuses(ids, admin)).getStatusCode().value());
+        }
+        verifyNoInteractions(auth, client, jwt);
     }
 }

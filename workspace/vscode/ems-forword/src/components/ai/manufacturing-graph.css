@@ -131,7 +131,7 @@
   overflow: hidden;
   border: 1px solid color-mix(in srgb, var(--mes-primary-border) 75%, var(--mes-surface));
   border-radius: var(--mes-radius);
-  background: var(--mg-track);
+  background: color-mix(in srgb, var(--mg-track) 70%, transparent);
 }
 
 .mg-band-label { z-index: 2; }
@@ -145,12 +145,37 @@
   pointer-events: none;
 }
 
+.mg-lines--labels {
+  z-index: 4;
+}
+
 .mg-link { --mg-link-color: var(--mg-wire); outline: none; }
 .mg-link-visible,
 .mg-link-target { fill: none; stroke-linecap: round; stroke-linejoin: round; }
 .mg-link-visible { stroke: var(--mg-link-color); stroke-width: 1.55px; }
 .mg-link-target { stroke: transparent; stroke-width: 15px; cursor: pointer; pointer-events: stroke; }
 .mg-link circle { fill: var(--mg-link-color); }
+.manufacturing-graph[data-mode='product'] .mg-link[data-primary='false'] {
+  --mg-link-color: color-mix(in srgb, var(--mg-wire) 55%, var(--mes-primary-border));
+}
+.manufacturing-graph[data-mode='product'] .mg-link[data-primary='true'] {
+  --mg-link-color: color-mix(in srgb, var(--mes-primary) 72%, var(--mes-border-strong));
+}
+.manufacturing-graph[data-mode='product'] .mg-link[data-primary='true'] .mg-link-visible { stroke-width: 2.15px; }
+.manufacturing-graph[data-mode='product'] .mg-link[data-primary='false'][data-context='connected'] {
+  --mg-link-color: var(--mg-wire);
+}
+.manufacturing-graph[data-mode='product'][data-selection='node']
+  .mg-link[data-primary='true'][data-context='secondary'] .mg-link-visible {
+  opacity: 0.82;
+}
+.manufacturing-graph[data-mode='product'] .mg-link[data-attachment='true'] .mg-link-visible {
+  stroke-dasharray: 3px 5px;
+}
+.manufacturing-graph[data-mode='product']
+  .mg-link[data-attachment='true']:not(:hover, :focus-visible, .is-selected) .mg-link-visible {
+  stroke-width: 1.35px;
+}
 .mg-link:is([data-tone='current'], [data-tone='baseline']) { --mg-link-color: var(--mes-primary); }
 .mg-link[data-tone='candidate'] { --mg-link-color: var(--mes-warning); }
 .mg-link[data-tone='excluded'] { --mg-link-color: var(--mes-text-muted); }
@@ -163,10 +188,66 @@
 .mg-link[data-context='secondary']:not(:hover, :focus-visible) .mg-link-visible,
 .mg-link[data-context='secondary']:not(:hover, :focus-visible) circle { opacity: 0.48; }
 .mg-link[data-context='connected'] .mg-link-visible { stroke-width: 2px; }
-.mg-link.is-selected .mg-link-visible { stroke-width: 3px; }
+.mg-link.is-selected .mg-link-visible,
+.manufacturing-graph[data-mode='product'] .mg-link.is-selected .mg-link-visible { stroke-width: 3px; }
 .mg-link-overlay { pointer-events: none; }
 
+.mg-edge-pill {
+  cursor: pointer;
+  pointer-events: auto;
+}
+.mg-edge-pill.is-dim {
+  opacity: 0.32;
+}
+.mg-edge-pill rect {
+  fill: var(--mes-surface);
+  stroke: var(--mes-primary-border);
+  stroke-width: 1px;
+}
+.mg-edge-pill text {
+  fill: var(--mes-text-secondary);
+  font-size: 10px;
+  font-weight: 600;
+  user-select: none;
+}
+.mg-edge-pill[data-tone='current'] rect,
+.mg-edge-pill[data-tone='baseline'] rect {
+  fill: var(--mes-primary-soft);
+  stroke: var(--mes-primary);
+}
+.mg-edge-pill[data-tone='current'] text,
+.mg-edge-pill[data-tone='baseline'] text {
+  fill: var(--mes-primary);
+}
+.mg-edge-pill[data-tone='candidate'] rect {
+  fill: var(--mes-warning-soft, #fff7ed);
+  stroke: var(--mes-warning);
+}
+.mg-edge-pill[data-tone='candidate'] text {
+  fill: var(--mes-warning);
+}
+.mg-edge-pill[data-tone='excluded'] rect {
+  fill: var(--mes-surface-muted);
+  stroke: var(--mes-border-strong);
+}
+.mg-edge-pill[data-tone='excluded'] text {
+  fill: var(--mes-text-muted);
+}
+.mg-edge-pill.is-selected rect {
+  fill: var(--mes-primary);
+  stroke: var(--mes-primary);
+}
+.mg-edge-pill.is-selected text {
+  fill: #fff;
+}
+.mg-label-toggle[aria-pressed='true'] {
+  background: var(--mes-primary-soft);
+  border-color: var(--mes-primary);
+  font-weight: 650;
+}
+
 .mg-node {
+  container-type: inline-size;
   position: absolute;
   z-index: 1;
   display: flex;
@@ -187,6 +268,11 @@
   border-color: var(--mes-primary);
   background: var(--mes-primary);
 }
+.mg-node[data-primary='true']:not([data-role='product']) {
+  border-color: color-mix(in srgb, var(--mes-primary) 42%, var(--mes-primary-border));
+  background: color-mix(in srgb, var(--mes-primary-soft) 24%, var(--mes-surface));
+}
+.mg-node[data-attachment='true'] { border-style: dashed; }
 
 .mg-node[data-review='candidate'] {
   border-style: dashed;
@@ -206,6 +292,10 @@
 .mg-node[data-review='candidate']:is(:hover, .is-selected) { border-color: var(--mes-warning); }
 .mg-node.is-connected:not(.is-selected, [data-review='candidate'], [data-review='excluded']) {
   border-color: var(--mes-primary);
+}
+.manufacturing-graph[data-mode='product'][data-selection='node']
+  .mg-node.is-connected[data-primary='false']:not(.is-selected, :hover, [data-role='product']) {
+  border-color: var(--mg-wire);
 }
 .mg-node.is-selected {
   outline: 2px solid var(--mes-surface);
@@ -234,8 +324,14 @@
 .mg-node-text small { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .mg-node-text strong { font-size: 13px; line-height: 1.15; font-weight: 700; }
 .mg-node-text small { color: var(--mes-text-secondary); font-size: 12px; line-height: 1.2; }
+.mg-node-text .mg-node-code { font-size: 11px; font-variant-numeric: tabular-nums; letter-spacing: 0.02em; }
 .mg-node[data-role='product'] .mg-node-text small { color: rgb(255 255 255 / 89%); }
 .mg-node[data-review='candidate'] .mg-node-text small { color: var(--mes-warning); }
+
+@container (max-width: 111px) {
+  .mg-node-icon { display: none; }
+  .mg-node-text strong { font-size: 12px; }
+}
 
 .mg-button {
   display: inline-flex;
@@ -255,6 +351,8 @@
 
 .mg-button:disabled { opacity: 0.5; cursor: default; }
 .mg-button:hover:not(:disabled) { background: var(--mes-primary-soft); }
+.mg-branch-button { font-weight: 650; }
+.mg-branch-button[data-graph-branch-state='expanded'] { background: var(--mes-primary-soft); }
 .mg-button:focus-visible,
 .mg-node:focus-visible { outline: 2px solid var(--mes-primary); outline-offset: 2px; }
 .mg-fit { min-width: 54px; font-weight: 650; font-variant-numeric: tabular-nums; }

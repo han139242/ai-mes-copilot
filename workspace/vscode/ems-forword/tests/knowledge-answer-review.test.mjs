@@ -8,6 +8,7 @@ import { init, use } from 'echarts/core';
 import { SVGRenderer } from 'echarts/renderers';
 import { findKnowledgePath, knowledgeNeighborhood, normalizeKnowledgeGraph } from '../src/utils/private-knowledge.js';
 import { browseKnowledgeGraph, layoutKnowledgeGraph, routeKnowledgeGraphEdges } from '../src/utils/knowledge-graph-layout.js';
+import { manufacturingNodeCaption, nameManufacturingNodes } from '../src/utils/manufacturing-graph.js';
 
 test('answer review draws only exact cited graph edges and drops mismatched evidence', async () => {
   use([GraphChart, TooltipComponent, SVGRenderer]);
@@ -42,7 +43,7 @@ test('answer review draws only exact cited graph edges and drops mismatched evid
   const script = source.match(/<script setup>([\s\S]*?)<\/script>/)[1].replace(/^import[^\n]*\n/gm, '');
   const compiled = new Function('vue', 'dependencies', 'injectedProps', `
     const { computed, nextTick, ref, watch } = vue;
-    const { findKnowledgePath, knowledgeNeighborhood, normalizeKnowledgeGraph, browseKnowledgeGraph, layoutKnowledgeGraph, routeKnowledgeGraphEdges, actualInit } = dependencies;
+    const { findKnowledgePath, knowledgeNeighborhood, normalizeKnowledgeGraph, browseKnowledgeGraph, layoutKnowledgeGraph, routeKnowledgeGraphEdges, manufacturingNodeCaption, nameManufacturingNodes, actualInit } = dependencies;
     const init = actualInit;
     const activeTheme = ref({});
     const use = () => {}, GraphChart = {}, TooltipComponent = {}, CanvasRenderer = {};
@@ -57,6 +58,7 @@ test('answer review draws only exact cited graph edges and drops mismatched evid
   const scope = vue.effectScope();
   const app = scope.run(() => compiled(vue, {
     findKnowledgePath, knowledgeNeighborhood, normalizeKnowledgeGraph, browseKnowledgeGraph, layoutKnowledgeGraph, routeKnowledgeGraphEdges,
+    manufacturingNodeCaption, nameManufacturingNodes,
     actualInit: () => init(null, null, { renderer: 'svg', ssr: true, width, height }),
   }, props));
   app.canvas.value = { clientWidth: width, clientHeight: height };
@@ -89,6 +91,38 @@ test('answer review draws only exact cited graph edges and drops mismatched evid
     assert.equal(chart.getOption().series[0].data.length, 0);
     assert.equal(app.detail.value, undefined);
     assert.equal(chart.getOption().series[0].zoom, 1);
+
+    const cited = { ...original, id: 'S1', name: '变更评审.md', chunkId: 'vector-representative' };
+    const other = { ...original, id: 'S2', locator: '第 8 行', text: '同一关系在其他原文中的依据。' };
+    props.value = { nodes, edges: [
+      edge('mixed', 'PROC-DIM', 'other<SEP>cited', [other, original]),
+      edge('other-only', 'PROC-DIM', 'other', [other]),
+      edge('shared', 'PROC-DIM', 'shared', [other]),
+      edge('legacy-exact', 'PROC-DIM', 'legacy', [original]),
+      edge('legacy-stale', 'PROC-DIM', 'stale', [{ ...original, version: 1 }]),
+    ] };
+    const mixedRelation = { src_id: 'ECO-L100-02', tgt_id: 'PROC-DIM', citationIds: ['S1', 'S2'],
+      source_id: 'cited<SEP>other<SEP>shared', citationChunkIds: { S1: ['cited', 'shared'], S2: ['other', 'shared'] } };
+    props.usedRelationships = [{ ...mixedRelation, citationIds: ['S1'], source_id: 'cited<SEP>shared',
+      citationChunkIds: { S1: ['cited', 'shared'] }, evidenceSources: [cited], unmappedSourceIds: [] }];
+    await vue.nextTick();
+    await app.render();
+    assert.deepEqual(chart.getOption().series[0].links.map(({ record }) => record.id), ['mixed', 'shared']);
+    assert.deepEqual(app.visible.value.edges.map(({ properties }) => properties.source_id), ['cited', 'shared']);
+    assert.deepEqual(app.visible.value.edges.map(({ sources }) => sources), [[cited], [cited]]);
+    app.pick(app.visible.value.nodes[0], 'node');
+    assert.deepEqual(app.detail.value.sources, [cited]);
+    props.usedRelationships = [mixedRelation];
+    await vue.nextTick();
+    await app.render();
+    assert.deepEqual(chart.getOption().series[0].links.map(({ record }) => record.id), ['mixed', 'other-only', 'shared']);
+    assert.deepEqual(app.visible.value.edges[0].sources.map(({ locator }) => locator), [other.locator, original.locator]);
+    props.usedRelationships = [{ ...mixedRelation, citationIds: ['S1'], source_id: '',
+      citationChunkIds: { S1: [] }, evidenceSources: [cited], unmappedSourceIds: ['legacy', 'stale', 'other'] }];
+    await vue.nextTick();
+    await app.render();
+    assert.deepEqual(chart.getOption().series[0].links.map(({ record }) => record.id), ['mixed', 'legacy-exact']);
+    assert.deepEqual(app.visible.value.edges[1].sources, [cited]);
 
     const pairings = ['ab', 'ac', 'ad', 'ae', 'af', 'bg', 'ch', 'di', 'ej', 'gk'];
     props.value = {

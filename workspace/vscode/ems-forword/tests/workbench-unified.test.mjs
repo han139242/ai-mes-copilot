@@ -1,6 +1,30 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { buildWorkbenchTimeline, classifyWorkbenchQuestion } from '../src/utils/workbench-unified.js';
+import { buildWorkbenchTimeline, classifyWorkbenchQuestion, resolveDifyDemoUrl } from '../src/utils/workbench-unified.js';
+
+test('Dify opens on a dedicated host in the local rehearsal environment', () => {
+  for (const hostname of ['127.0.0.1', 'localhost']) {
+    assert.equal(
+      resolveDifyDemoUrl('', { hostname, port: '5181' }),
+      'http://dify.localhost:8296/workflow/dF5sUE5q0sbib290',
+    );
+  }
+  assert.equal(resolveDifyDemoUrl('', { hostname: '127.0.0.1', port: '5180' }), '');
+  assert.equal(resolveDifyDemoUrl('', { hostname: 'mes.example.test', port: '' }), '');
+});
+
+test('configured Dify links use an HTTP(S) destination isolated from the MES cookie host', () => {
+  const location = { hostname: 'mes.example.test', port: '' };
+  assert.equal(resolveDifyDemoUrl('https://dify.example.test/workflow/demo', location), 'https://dify.example.test/workflow/demo');
+  for (const unsafe of [
+    'https://MES.example.test.:8296/workflow/demo',
+    'javascript:alert(1)',
+    'http://user:password@dify.example.test/workflow/demo',
+    '/workflow/demo',
+  ]) {
+    assert.equal(resolveDifyDemoUrl(unsafe, location), '', unsafe);
+  }
+});
 
 test('automatic workbench separates operational data from approved document questions', () => {
   for (const question of [
@@ -23,6 +47,8 @@ test('automatic workbench separates operational data from approved document ques
     '请核对 ＥＣＯ－Ｌ１００－０２ 涉不涉及 L200？',
     'SOP-DIM-01 对调光装配有什么工艺要求？',
     '按资料核对这次变更会不会影响下发工单',
+    'L100 当前生效和候选的驱动板分别是什么？',
+    '基础调光台灯用什么驱动板？',
     '怎么创建生产工单？',
   ]) {
     assert.deepEqual(classifyWorkbenchQuestion(question), { route: 'knowledge', source: 'auto' }, question);

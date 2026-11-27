@@ -1,4 +1,19 @@
 const knowledgeSources = new Set(['knowledge', 'mine', 'system', 'file']);
+
+export function resolveDifyDemoUrl(configuredUrl, location) {
+  const canonicalHost = (value) => value.toLowerCase().replace(/\.$/, '');
+  const mesHost = canonicalHost(location.hostname);
+  const localDemo = ['127.0.0.1', 'localhost'].includes(mesHost) && location.port === '5181';
+  const raw = configuredUrl?.trim()
+    || (localDemo ? 'http://dify.localhost:8296/workflow/dF5sUE5q0sbib290' : '');
+  if (!URL.canParse(raw)) return '';
+  const target = new URL(raw);
+  // Cookies follow host names across ports. A different port alone would forward the MES session.
+  if (!['http:', 'https:'].includes(target.protocol) || target.username || target.password
+    || canonicalHost(target.hostname) === mesHost) return '';
+  return target.href;
+}
+
 const choicesBySource = {
   business: { route: 'business', source: 'business', label: '查 MES 业务' },
   knowledge: { route: 'knowledge', source: 'knowledge', label: '查资料依据' },
@@ -15,6 +30,8 @@ const documentTopic =
   /资料|文档|文件|原文|图谱|引用|章节|第\s*\d+\s*[页行节]|规程|手册|说明书|操作指引|检验规范|检验依据|工艺要求|作业指导|(?:^|[^a-z0-9-])(?:eco|sop|wi|qc)(?:\s*[-–]\s*[a-z0-9-]+|\b)|驱动板.*变更|变更.*评审|换板|候选(?:替代|变更)/;
 const privateDocumentTopic =
   /(?:我的|本地(?:的)?|本机(?:的)?|系统|已发布(?:的)?|私有|指定(?:的)?|所传|上传(?:的)?|内部(?:的)?|公司(?:的)?|项目(?:的)?)(?:资料|文档|文件)|图谱|(?:^|[^a-z0-9-])(?:eco|sop)\s*[-–]\s*[a-z0-9-]+/;
+const manufacturingSubject = /台灯|\b(?:l\d{2,}|(?:drv|proc|rig|adp|led)-[a-z\d-]+)\b/;
+const configurationTopic = /驱动板|替代件|物料清单|工艺路线|装配工序|\bbom\b/;
 const processQuestion =
   /(?:如何|怎么|怎样|是否可以|能否|能不能|可不可以).*(?:创建|处理|审核|审批|取消|下发|进行|操作|提交|修改|入库|出库)|(?:流程|操作步骤|业务规则|适用条件|审批条件|哪些字段)(?:是|需要|有哪些|是什么|如何|$)|^(?:请问)?什么是/;
 const webRequest =
@@ -57,10 +74,11 @@ function questionSignals(text) {
       (writeVerb.test(clause) || (actionRequest.test(clause) && stateChange.test(clause)));
     const businessWrite =
       directWrite && (inBusinessDomain || /\b(?:eco|bom)\b|(?:drv|proc)-[a-z0-9]+|驱动板|生效版本/.test(clause));
+    const configuration = !businessWrite && manufacturingSubject.test(clause) && configurationTopic.test(clause);
     // A procedure about a work order is a document question unless it also asks for an actual system record.
-    knowledge ||= docs;
+    knowledge ||= docs || configuration;
     privateKnowledge ||= localDocs;
-    business ||= businessWrite || live || (!docs && operationalTopic.test(clause));
+    business ||= businessWrite || live || (!docs && !configuration && operationalTopic.test(clause));
     mutation ||= businessWrite;
     web ||= webRequest.test(clause);
   }

@@ -139,6 +139,48 @@ export function graphExpansion(current, neighborhood, anchorId, type = '') {
   return result;
 }
 
+// Keep already visible relations in the branch as well: another open anchor may own them
+// when the branch that first brought them into view is closed.
+export function graphBranch(neighborhood, anchorId, type = '') {
+  const candidates = new Map(neighborhood.nodes.map((node) => [node.id, node]));
+  const nodes = new Map();
+  const edges = neighborhood.edges.filter((edge) => {
+    if (edge.source !== anchorId && edge.target !== anchorId) return false;
+    const next = candidates.get(edge.source === anchorId ? edge.target : edge.source);
+    if (!next || (type && next.type !== type)) return false;
+    nodes.set(next.id, next);
+    return true;
+  });
+  return { anchorId, nodes: [...nodes.values()], edges };
+}
+
+// An open branch can contribute only while its anchor is reachable from the base graph
+// through other open branches. Preserve the order in which users opened reachable branches.
+export function resolveGraphBranches(base, branches) {
+  const graph = { ...base, nodes: [...base.nodes], edges: [...base.edges] };
+  const reached = new Set(graph.nodes.map(({ id }) => id));
+  const steps = [];
+  let waiting = branches;
+  while (waiting.length) {
+    const remaining = [];
+    for (const branch of waiting) {
+      if (!reached.has(branch.anchorId)) {
+        remaining.push(branch);
+        continue;
+      }
+      const step = graphExpansion(graph, branch, branch.anchorId);
+      for (const node of step.nodes) reached.add(node.id);
+      graph.nodes.push(...step.nodes);
+      graph.edges.push(...step.edges);
+      steps.push({ ...step, anchorId: branch.anchorId });
+    }
+    if (remaining.length === waiting.length) break;
+    waiting = remaining;
+  }
+  const openIds = new Set(steps.map(({ anchorId }) => anchorId));
+  return { graph, steps, branches: branches.filter(({ anchorId }) => openIds.has(anchorId)) };
+}
+
 function traversal(graph, focusId) {
   const adjacent = makeAdjacency(graph);
   const byId = new Map(graph.nodes.map((node) => [node.id, node]));

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { browseKnowledgeGraph, graphExpansion, extendGraphLayout, layoutKnowledgeGraph, moveGraphNode,
-  retainGraphPositions, routeKnowledgeGraphEdges } from '../src/utils/knowledge-graph-layout.js';
+import { browseKnowledgeGraph, graphBranch, graphExpansion, extendGraphLayout, layoutKnowledgeGraph, moveGraphNode,
+  resolveGraphBranches, retainGraphPositions, routeKnowledgeGraphEdges } from '../src/utils/knowledge-graph-layout.js';
 
 const categories = ['产品', '变更', '物料', '工序', '标准', '设备', '故障', '岗位'];
 const nodes = Array.from({ length: 37 }, (_, index) => ({
@@ -33,6 +33,20 @@ test('expansion adds only unseen direct relations while preserving the active fi
   const second = graphExpansion(combined, graph, 'n2');
   assert.ok(second.edges.every(({ source, target }) => source === 'n2' || target === 'n2'));
   assert.ok(second.edges.some(({ target }) => target === 'n3'), 'existing nodes can gain a new relation');
+});
+
+test('closing an earlier branch retains shared descendants, and clears descendants when their last root closes', () => {
+  const [a, b, x, y, aOnly] = ['a', 'b', 'x', 'y', 'a-only'].map((id) => ({ id, type: '物料' }));
+  const edge = (source, target) => ({ id: source + target, source, target });
+  const available = { nodes: [a, b, x, y, aOnly], edges: [edge('a', 'x'), edge('a', 'a-only'), edge('x', 'y'), edge('b', 'x')] };
+  const base = { nodes: [a, b], edges: [] };
+  const unlocked = [graphBranch(available, 'a'), graphBranch(available, 'x'), graphBranch(available, 'b')];
+  assert.deepEqual(resolveGraphBranches(base, unlocked).graph.nodes.map(({ id }) => id), ['a', 'b', 'x', 'a-only', 'y']);
+  const closedA = resolveGraphBranches(base, unlocked.slice(1));
+  assert.deepEqual(closedA.branches.map(({ anchorId }) => anchorId), ['x', 'b']);
+  assert.deepEqual(closedA.graph.nodes.map(({ id }) => id), ['a', 'b', 'x', 'y']);
+  assert.ok(closedA.graph.edges.some(({ id }) => id === 'ax'), 'X still owns its visible edge back to A');
+  assert.deepEqual(resolveGraphBranches(base, closedA.branches.slice(0, 1)), { graph: base, steps: [], branches: [] });
 });
 
 test('expanded layout fills free space while keeping earlier graph positions and scale', () => {

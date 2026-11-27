@@ -47,6 +47,8 @@ LOCAL_REPORTS = {
 }
 logger = logging.getLogger(__name__)
 WORD_RUNS = re.compile(r"[\u3400-\u9fff]+|[a-z0-9]+(?:[-_.][a-z0-9]+)*")
+DEMO_GUIDES = {"TEACHER_DEMO.md", "STAGE2_DEMO.md"}
+EXAMPLE_QUESTION = re.compile(r"(?:试问|可以问|直接问|示例问题|提问示例)[^。！？?]*[？?]")
 STOP_TERMS = set(("台灯 MES 系统 什么 哪些 如何 怎么 有哪些 请问 告诉 给我 看看 一下 "
                   "具体 说明 当前 现在 可以 是什么 要求 资料 内容 有没有 之间 关系 相关").lower().split())
 
@@ -174,6 +176,8 @@ def retrieve(settings, question, documents, limit=6):
     for doc in documents:
         pieces = tuple((piece["locator"], piece["text"]) for piece in doc.pieces)
         for locator, text, tokens in document_chunks(doc.id, pieces):
+            if doc.name in DEMO_GUIDES and EXAMPLE_QUESTION.search(text):
+                continue
             matched = query & tokens
             if matched:
                 hits.append((doc, locator, text, matched))

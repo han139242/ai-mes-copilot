@@ -155,6 +155,55 @@ test('history recovery retains local drafts and off-page remote drafts with stab
   assert.equal(store.conversations.value.find((item) => item.remoteId === 99).id, remote.id);
 });
 
+test('stopping and retrying while the first private conversation registers shares one remote identity', async (t) => {
+  const { store, api } = await fixture(t);
+  const registration = deferred();
+  let creates = 0;
+  api.createConversation = (payload) => {
+    creates += 1;
+    assert.equal(payload.title, '资料问答');
+    return registration.promise;
+  };
+  let historyLoads = 0;
+  api.listConversations = async () => { historyLoads += 1; return { data: { records: [] } }; };
+  const first = store.ensureKnowledgeConversation();
+  const retry = store.ensureKnowledgeConversation();
+  assert.equal(await store.syncFromBackend(), false);
+  assert.equal(historyLoads, 0);
+  registration.resolve({ data: { conversationId: 47 } });
+  assert.deepEqual(await Promise.all([first, retry]), [47, 47]);
+  assert.equal(creates, 1);
+  assert.equal(store.activeConversation.value.remoteId, 47);
+});
+
+test('a stopped private question survives workbench navigation in memory and is cleared with its session', async (t) => {
+  const { store, stored } = await fixture(t);
+  const conversation = store.ensureActiveConversation();
+  store.knowledgeFailures.value = [{ ownerId: conversation.id, retryContext: { content: 'FOR-DEMO-PRIVATE-FAILURE' } }];
+  store.persistConversations();
+  assert.ok([...stored.values()].every((value) => !value.includes('FOR-DEMO-PRIVATE-FAILURE')));
+  assert.equal(store.activeConversation.value.id, conversation.id);
+  store.newConversation();
+  assert.notEqual(store.activeConversation.value.id, conversation.id);
+  await store.selectConversation(conversation.id);
+  assert.equal(store.knowledgeFailures.value.length, 1);
+  await store.clearActiveConversation();
+  assert.deepEqual(store.knowledgeFailures.value, []);
+});
+
+test('a private registration completing after an account change leaves the new session untouched', async (t) => {
+  const { store, api, setUser } = await fixture(t);
+  const registration = deferred();
+  api.createConversation = () => registration.promise;
+  const earlier = store.ensureKnowledgeConversation();
+  setUser({ userId: 42 });
+  store.activeQuestion.value = '新账号草稿';
+  registration.resolve({ data: { conversationId: 73 } });
+  assert.equal(await earlier, null);
+  assert.equal(store.activeConversation.value.remoteId, null);
+  assert.equal(store.activeQuestion.value, '新账号草稿');
+});
+
 test('failed remote clear, delete and archive keep messages and the unsent draft intact', async (t) => {
   const { store, api } = await fixture(t);
   const conversation = store.ensureActiveConversation();
@@ -318,6 +367,107 @@ test('workbench reports silent history API errors and keeps confirmation cancell
   assert.deepEqual(messages, []);
   report({ displayMessage: '连接中断，请重试' });
   assert.deepEqual(messages, ['连接中断，请重试']);
+});
+
+test('preparing a fusion draft clears competing scopes and undo restores the earlier draft', async (t) => {
+  const { store, api } = await fixture(t);
+  const component = readFileSync(new URL('../src/pages/ai/workbench.vue', import.meta.url), 'utf8');
+  const start = component.indexOf('function useKnowledgeDraft(');
+  const end = component.indexOf('function openSavedKnowledge(', start);
+  assert.ok(start >= 0 && end > start);
+  const question = store.activeQuestion;
+  const document = { library: 'private', documentId: 'eco', version: 2 };
+  const sourceChoice = ref('file'), retrievalChoice = ref('rag'), chosenDocument = ref(document);
+  const previousKnowledgeDraft = ref(null), draftToolLocked = ref(false), webSearch = ref(true);
+  const composeTools = ref({ toggleWeb() { webSearch.value = !webSearch.value; } });
+  const evidence = [];
+  api.chatWithAi = () => assert.fail('Draft preparation does not send a request');
+  const setup = new Function(
+    'draftToolLocked', 'question', 'sourceChoice', 'retrievalChoice', 'chosenDocument', 'previousKnowledgeDraft',
+    'webSearch', 'composeTools', 'replaceQuestion', 'undoQuestionReplacement', 'closeEvidence', 'focusComposer',
+    component.slice(start, end) + '\nreturn { useKnowledgeDraft, undoWorkbenchDraft };',
+  );
+  const { useKnowledgeDraft, undoWorkbenchDraft } = setup(
+    draftToolLocked, question, sourceChoice, retrievalChoice, chosenDocument, previousKnowledgeDraft,
+    webSearch, composeTools, store.replaceQuestion, store.undoQuestionReplacement,
+    (restoreFocus) => evidence.push(restoreFocus), () => {},
+  );
+  const text = 'ECO-L100-02 涉及哪些检验？';
+  const prepare = () => useKnowledgeDraft({ text, retrievalMode: 'fusion', library: 'private' });
+  question.value = '先前的区分检验草稿';
+  draftToolLocked.value = true;
+  prepare();
+  assert.equal(question.value, '先前的区分检验草稿');
+  draftToolLocked.value = false;
+  prepare();
+  assert.equal(question.value, text);
+  assert.equal(sourceChoice.value, 'mine');
+  assert.equal(retrievalChoice.value, 'fusion');
+  assert.equal(chosenDocument.value, null);
+  assert.equal(webSearch.value, false);
+  assert.deepEqual(evidence, [false]);
+  undoWorkbenchDraft();
+  assert.equal(question.value, '先前的区分检验草稿');
+  assert.equal(sourceChoice.value, 'file');
+  assert.equal(retrievalChoice.value, 'rag');
+  assert.deepEqual(chosenDocument.value, document);
+  assert.equal(webSearch.value, true);
+
+  question.value = text;
+  prepare();
+  assert.equal(store.canUndoQuestion.value, false);
+  assert.equal(previousKnowledgeDraft.value.textReplaced, false);
+  undoWorkbenchDraft();
+  assert.equal(question.value, text);
+  assert.equal(sourceChoice.value, 'file');
+  assert.deepEqual(chosenDocument.value, document);
+
+  const stoppedDocument = { library: 'private', documentId: 'stopped', version: 1 };
+  useKnowledgeDraft({ text: '恢复的旧问题', retrievalMode: 'auto', source: 'file', document: stoppedDocument });
+  assert.deepEqual(chosenDocument.value, stoppedDocument);
+  assert.equal(retrievalChoice.value, 'auto');
+  undoWorkbenchDraft();
+  assert.equal(question.value, text);
+  assert.equal(retrievalChoice.value, 'rag');
+  assert.deepEqual(chosenDocument.value, document);
+  assert.equal(webSearch.value, true);
+});
+
+test('workbench leaves an unmapped private history read-only and closes its evidence when returning', async () => {
+  const component = readFileSync(new URL('../src/pages/ai/workbench.vue', import.meta.url), 'utf8');
+  const start = component.indexOf('function openSavedKnowledge(');
+  const end = component.indexOf('function openBusinessFromKnowledge(', start);
+  assert.ok(start >= 0 && end > start);
+  const historyReview = ref(null), reviewedConversation = ref(null), composerLocked = ref(false);
+  const composeSettingsOpen = ref(true);
+  const evidence = [];
+  const opened = [];
+  const { openSavedKnowledge, continueReviewedHistory, exitHistoryReview } = new Function(
+    'historyReview', 'reviewedConversation', 'composerLocked', 'composeSettingsOpen', 'closeEvidence',
+    'showKnowledgeView', 'openConversation', 'scrollToLatest', 'focusComposer',
+    component.slice(start, end) + '\nreturn { openSavedKnowledge, continueReviewedHistory, exitHistoryReview };',
+  )(historyReview, reviewedConversation, composerLocked, composeSettingsOpen, () => evidence.push('closed'),
+    () => evidence.push('open'), async (id) => { opened.push(id); return true; }, () => {}, () => {});
+  const messages = [{ role: 'assistant', question: '历史 B' }];
+  openSavedKnowledge({ id: 'wb_42', messages });
+  assert.equal(historyReview.value.sessionId, 'wb_42');
+  assert.equal(composeSettingsOpen.value, false);
+  await continueReviewedHistory();
+  assert.deepEqual(opened, []);
+  assert.ok(historyReview.value);
+  exitHistoryReview();
+  assert.equal(historyReview.value, null);
+  assert.deepEqual(evidence, ['open', 'closed']);
+
+  openSavedKnowledge({ id: 'wb_42', messages });
+  reviewedConversation.value = { id: 'local-B' };
+  composerLocked.value = true;
+  await continueReviewedHistory();
+  assert.deepEqual(opened, []);
+  composerLocked.value = false;
+  await continueReviewedHistory();
+  assert.deepEqual(opened, ['local-B']);
+  assert.equal(historyReview.value, null);
 });
 
 test('catalog Enter opens only a unique searchable action outside composition and disabled states', () => {

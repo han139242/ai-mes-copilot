@@ -1,4 +1,5 @@
 <script setup>
+import { manufacturingNodeCaption, nameManufacturingNodes } from '@/utils/manufacturing-graph';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { init, use } from 'echarts/core';
 import { GraphChart } from 'echarts/charts';
@@ -6,7 +7,7 @@ import { TooltipComponent } from 'echarts/components';
 import { CanvasRenderer } from 'echarts/renderers';
 import AppIcon from '@/components/common/AppIcon.vue';
 import { findKnowledgePath, knowledgeNeighborhood, normalizeKnowledgeGraph } from '@/utils/private-knowledge';
-import { browseKnowledgeGraph, extendGraphLayout, graphExpansion, layoutKnowledgeGraph, moveGraphNode, retainGraphPositions, routeKnowledgeGraphEdges } from '@/utils/knowledge-graph-layout';
+import { browseKnowledgeGraph, extendGraphLayout, graphBranch, graphExpansion, layoutKnowledgeGraph, moveGraphNode, resolveGraphBranches, retainGraphPositions, routeKnowledgeGraphEdges } from '@/utils/knowledge-graph-layout';
 import { activeTheme } from '@/utils/theme';
 use([GraphChart, TooltipComponent, CanvasRenderer]);
 
@@ -16,6 +17,7 @@ const props = defineProps({
   loading: Boolean,
   usedRelationships: { type: Array, default: () => [] },
   answerReview: Boolean,
+  fullHeight: Boolean,
   loadNeighbors: Function,
 });
 const emit = defineEmits(['source', 'search', 'question']);
@@ -33,7 +35,9 @@ const canvas = ref(),
   showAll = ref(false),
   selectedType = ref(''),
   selected = ref(null);
-const expansionSteps = ref([]);
+const expansionBranches = ref([]);
+const pendingBranches = ref(new Map());
+const expansionSteps = computed(() => browseResolved.value.steps);
 const expansionNotice = ref('');
 const nodeOffsets = ref(new Map());
 const moveNotice = ref('');
@@ -62,6 +66,7 @@ const keyboardPan = {
 const zoomPercent = ref(100);
 const wheelZoomEnabled = ref(false);
 const detailedLabels = ref(true);
+const showEdgeLabels = ref(true);
 const orderedCanvasHeight = ref(null);
 function syncZoom() {
   const zoom = chart?.getOption()?.series?.[0]?.zoom || 1;
@@ -123,15 +128,46 @@ const labels = computed(() => new Map([
 ].map((node) => [node.id, node.label])));
 const answerGraph = computed(() => {
   if (!props.answerReview) return null;
-  const edges = graph.value.edges.filter((edge) => {
+  const scoped = props.usedRelationships.some((relation) => Array.isArray(relation.evidenceSources));
+  const published = new Map(props.documents.map((doc) => [doc.id, doc]));
+  const edges = graph.value.edges.flatMap((edge) => {
     const chunks = new Set(String(edge.properties.source_id || '').split('<SEP>').filter(Boolean));
-    return props.usedRelationships.some((relation) => matchesEndpoints(relation, edge)
+    const candidates = props.usedRelationships.filter((relation) => matchesEndpoints(relation, edge)
       && Array.isArray(relation.citationIds)
-      && relation.citationIds.length
-      && String(relation.source_id || '').split('<SEP>').some((id) => chunks.has(id)));
+      && relation.citationIds.length);
+    if (!scoped) return candidates.some(({ source_id }) => String(source_id || '').split('<SEP>').some((id) => chunks.has(id)))
+      ? [edge] : [];
+    const matches = candidates.flatMap((relation) => (relation.evidenceSources || []).flatMap((source) => {
+      const doc = published.get(source?.documentId);
+      if (!source?.hash || !source.locator || !source.text
+        || source.hash !== (doc?.active_hash ?? doc?.hash)
+        || Number(source.version) !== Number(doc?.vector_version ?? doc?.version)) return [];
+      const mapped = relation.citationChunkIds[source.id];
+      if (mapped.length) {
+        const ids = mapped.filter((id) => chunks.has(id));
+        return ids.length ? [{ source, ids, citationBound: relation.citationBound }] : [];
+      }
+      return relation.unmappedSourceIds.some((id) => chunks.has(id))
+        && edge.sources.some((original) => sameVerifiedExcerpt(original, source)) ? [{ source, ids: [] }] : [];
+    }));
+    if (!matches.length) return [];
+    const known = [...new Set(matches.flatMap(({ ids }) => ids))];
+    return [{
+      ...edge,
+      label: matches.every(({ citationBound }) => citationBound) ? '原文关联' : edge.label,
+      properties: { ...edge.properties, source_id: known.join('<SEP>') },
+      sources: uniqueReviewSources(matches.map(({ source }) => source)),
+      fileSources: [],
+    }];
   });
   const ids = new Set(edges.flatMap(({ source, target }) => [source, target]));
-  return { nodes: graph.value.nodes.filter((node) => ids.has(node.id)), edges };
+  const nodes = graph.value.nodes.filter((node) => ids.has(node.id)).map((node) => {
+    if (!scoped) return node;
+    const sources = edges.flatMap((edge) => edge.source === node.id || edge.target === node.id ? edge.sources : []);
+    return { ...node, sources: uniqueReviewSources(sources), fileSources: [] };
+  });
+  const shownNodes = scoped ? nodes.map((node) => ({ ...node, description: '', properties: {} })) : nodes;
+  return { nodes: nameManufacturingNodes({ nodes: shownNodes, edges }), edges };
 });
 const reviewEdge = computed(() => answerGraph.value?.edges.find((edge) => edge.sources.length) || answerGraph.value?.edges[0]);
 const detail = computed(() => selected.value || (reviewEdge.value && { ...reviewEdge.value, kind: 'edge' }));
@@ -187,6 +223,15 @@ function questionFromImpact() {
     : '请核对' + center.label + '与' + names.join('、') + '的关系，说明适用范围、排除项和待确认事项，并给出原文依据。');
 }
 const types = computed(() => [...new Set(graph.value.nodes.map((node) => node.type))]);
+const quickFocusTargets = computed(() =>
+  ['L100', 'L200', 'ECO-L100-02', 'DRV-07', 'QC-DIM-01'].filter((label) =>
+    graph.value.nodes.some((node) => node.label.toUpperCase() === label),
+  ),
+);
+function quickLocate(label) {
+  search.value = label;
+  applySearch();
+}
 const browse = computed(() => browseKnowledgeGraph(graph.value, {
   search: appliedSearch.value,
   type: selectedType.value,
@@ -195,7 +240,11 @@ const browse = computed(() => browseKnowledgeGraph(graph.value, {
 const browseTarget = computed(() => browse.value.scope === 'entity'
   ? graph.value.nodes.find((node) => node.id === browse.value.focusIds[0])
   : undefined);
-const lastExpansion = computed(() => expansionSteps.value.at(-1));
+const lastExpansion = computed(() => expansionBranches.value.at(-1));
+const openAnchors = computed(() => new Set(expansionBranches.value.map(({ anchorId }) => anchorId)));
+const browseResolved = computed(() => expansionBranches.value.length
+  ? resolveGraphBranches(browse.value, expansionBranches.value)
+  : { graph: browse.value, steps: [] });
 const visible = computed(() => {
   if (answerGraph.value) return answerGraph.value;
   if (view.value === 'impact') return impact.value;
@@ -203,17 +252,14 @@ const visible = computed(() => {
     if (path.value.state === 'found' && pathOnly.value) return { nodes: path.value.nodes, edges: path.value.edges };
     return path.value.state === 'found' ? graph.value : { nodes: [], edges: [] };
   }
-  if (!expansionSteps.value.length) return browse.value;
-  return {
-    nodes: [...browse.value.nodes, ...expansionSteps.value.flatMap(({ nodes }) => nodes)],
-    edges: [...browse.value.edges, ...expansionSteps.value.flatMap(({ edges }) => edges)],
-  };
+  return browseResolved.value.graph;
 });
 function clearExpansion() {
   expansionVersion += 1;
   cameraAnchor = '';
   browseLayoutCache = null;
-  if (expansionSteps.value.length) expansionSteps.value = [];
+  if (expansionBranches.value.length) expansionBranches.value = [];
+  if (pendingBranches.value.size) pendingBranches.value = new Map();
   expansionNotice.value = '';
   if (nodeOffsets.value.size) nodeOffsets.value = new Map();
   moveNotice.value = '';
@@ -221,18 +267,26 @@ function clearExpansion() {
 function undoExpansion() {
   const step = lastExpansion.value;
   if (!step || props.loading) return;
-  cameraAnchor = step.anchorId;
-  expansionSteps.value = expansionSteps.value.slice(0, -1);
-  if (step.nodes.some(({ id }) => nodeOffsets.value.has(id))) {
-    const offsets = new Map(nodeOffsets.value);
-    step.nodes.forEach(({ id }) => offsets.delete(id));
-    nodeOffsets.value = offsets;
-  }
-  if (selected.value && ![...visible.value.nodes, ...visible.value.edges].some(({ id }) => id === selected.value.id)) {
-    selected.value = null;
-  }
-  expansionNotice.value = '已收起 ' + step.label + ' 的新增关联';
+  collapseBranch(step.anchorId);
   if (!lastExpansion.value) nextTick(() => canvas.value?.focus({ preventScroll: true }));
+}
+function collapseBranch(id) {
+  const branch = expansionBranches.value.find(({ anchorId }) => anchorId === id);
+  if (!branch) return;
+  cameraAnchor = id;
+  expansionBranches.value = resolveGraphBranches(browse.value, expansionBranches.value.filter(({ anchorId }) => anchorId !== id)).branches;
+  const kept = new Set(visible.value.nodes.map((node) => node.id));
+  if ([...nodeOffsets.value.keys()].some((key) => !kept.has(key))) {
+    nodeOffsets.value = new Map([...nodeOffsets.value].filter(([key]) => kept.has(key)));
+  }
+  for (const pending of pendingBranches.value.keys()) {
+    if (!kept.has(pending)) pendingBranches.value.delete(pending);
+  }
+  if (selected.value && !visible.value[selected.value.kind === 'node' ? 'nodes' : 'edges'].some(({ id }) => id === selected.value.id)) {
+    const anchor = visible.value.nodes.find((node) => node.id === id);
+    selected.value = anchor ? { ...anchor, kind: 'node' } : null;
+  }
+  expansionNotice.value = '已收起 ' + branch.label + ' 的新增关联';
 }
 function applySearch() {
   clearExpansion();
@@ -269,28 +323,46 @@ async function exploreNode(record) {
   if (!record?.label || props.answerReview || props.loading || view.value !== 'browse' ||
     !visible.value.nodes.some(({ id }) => id === record.id)) return;
   moveNotice.value = '';
-  const version = expansionVersion;
-  let neighborhood = graph.value;
-  if (props.loadNeighbors && (neighborhood.truncated || appliedSearch.value)) {
-    expansionNotice.value = '正在查看 ' + record.label + ' 的直接关联…';
-    const response = await props.loadNeighbors(record.label);
-    if (version !== expansionVersion) return;
-    if (!response?.ready) {
-      expansionNotice.value = '暂时无法展开 ' + record.label + '，可以重试';
-      return;
-    }
-    neighborhood = normalizeKnowledgeGraph(response, props.documents);
-  }
-  const step = graphExpansion(visible.value, neighborhood, record.id, selectedType.value);
-  if (!step.edges.length) {
-    expansionNotice.value = step.limited ? '已达到画布容量，可先收起已展开的关联'
-      : record.label + (selectedType.value ? ' 在当前类型下没有可新增的直接关联' : ' 没有可新增的直接关联');
+  if (openAnchors.value.has(record.id)) {
+    collapseBranch(record.id);
     return;
   }
-  cameraAnchor = record.id;
-  expansionSteps.value = [...expansionSteps.value, { ...step, anchorId: record.id, label: record.label }];
-  expansionNotice.value = `${record.label} · 新增 ${step.nodes.length} 个实体、${step.edges.length} 条关系`
-    + (step.limited || neighborhood.truncated ? '（部分关联）' : '');
+  const pending = pendingBranches.value;
+  if (pending.has(record.id)) {
+    pending.delete(record.id);
+    expansionNotice.value = '已取消查询 ' + record.label + ' 的关联';
+    return;
+  }
+  const request = Symbol(record.id);
+  pending.set(record.id, request);
+  const version = expansionVersion;
+  try {
+    let neighborhood = graph.value;
+    if (props.loadNeighbors && (neighborhood.truncated || appliedSearch.value)) {
+      expansionNotice.value = '正在查看 ' + record.label + ' 的直接关联…';
+      const response = await props.loadNeighbors(record.label);
+      if (version !== expansionVersion || pending.get(record.id) !== request ||
+        !visible.value.nodes.some(({ id }) => id === record.id)) return;
+      if (!response?.ready) {
+        expansionNotice.value = '暂时无法展开 ' + record.label + '，可以重试';
+        return;
+      }
+      neighborhood = normalizeKnowledgeGraph(response, props.documents);
+    }
+    const branch = graphBranch(neighborhood, record.id, selectedType.value);
+    const step = graphExpansion(visible.value, branch, record.id);
+    if (!step.edges.length) {
+      expansionNotice.value = step.limited ? '已达到画布容量，可先收起已展开的关联'
+        : record.label + (selectedType.value ? ' 在当前类型下没有可新增的直接关联' : ' 没有可新增的直接关联');
+      return;
+    }
+    cameraAnchor = record.id;
+    expansionBranches.value = [...expansionBranches.value, { ...branch, label: record.label }];
+    expansionNotice.value = `${record.label} · 新增 ${step.nodes.length} 个实体、${step.edges.length} 条关系`
+      + (step.limited || neighborhood.truncated ? '（部分关联）' : '');
+  } finally {
+    if (pending.get(record.id) === request) pending.delete(record.id);
+  }
 }
 function onGraphDoubleClick(event) {
   if (performance.now() < suppressNodeClickUntil) return;
@@ -326,6 +398,15 @@ function matchesEndpoints(relation, edge) {
   return (relation?.src_id === left && relation?.tgt_id === right)
     || (relation?.src_id === right && relation?.tgt_id === left);
 }
+function sameVerifiedExcerpt(original, source) {
+  return original.documentId === source.documentId && Number(original.version) === Number(source.version) && original.hash === source.hash
+    && original.locator === source.locator && original.text === source.text;
+}
+function uniqueReviewSources(sources) {
+  return [...new Map(sources.map((source) => [
+    JSON.stringify([source.documentId, source.version, source.hash, source.locator, source.text]), source,
+  ])).values()];
+}
 function relationUsed(edge) {
   return props.usedRelationships.some((relation) => matchesEndpoints(relation, edge));
 }
@@ -348,10 +429,12 @@ function layoutBrowseGraph(width, height, scopeCenter) {
     layout, new Map(step.nodes.map(({ id }) => [id, step.anchorId])), { edges, offsets },
   );
   let layout;
-  if (sameScope && steps.length === cache.steps.length + 1) {
-    layout = place(cache.layout, steps.at(-1), visible.value.edges);
-  } else if (sameScope && steps.length === cache.steps.length - 1) {
+  if (sameScope) {
     layout = retainGraphPositions(cache.layout, new Set(visible.value.nodes.map(({ id }) => id)), { minimumHeight: height });
+    for (const step of steps) {
+      const nodes = step.nodes.filter(({ id }) => !layout.positions.has(id));
+      if (nodes.length) layout = place(layout, { ...step, nodes }, visible.value.edges);
+    }
   } else {
     layout = layoutKnowledgeGraph(scope, { width, height, focusId: scopeCenter });
     const offsetsFor = (nodes) => new Map(nodes.filter(({ id }) => nodeOffsets.value.has(id))
@@ -593,7 +676,7 @@ async function render() {
           blur: { itemStyle: { opacity: 0.55 }, lineStyle: { opacity: 0.18 } },
           labelLayout: { hideOverlap: !evidence && !orderedPath },
           edgeLabel: {
-            show: false,
+            show: !evidence && showEdgeLabels.value && visible.value.edges.length <= 24,
             color: color('--mes-text-secondary'),
             fontFamily: color('--mes-font'),
             fontSize: 11,
@@ -604,7 +687,11 @@ async function render() {
             borderRadius: 4,
             width: 84,
             overflow: 'truncate',
-            formatter: (event) => event.data.record.label,
+            formatter: (event) => {
+              if (evidence) return manufacturingNodeCaption(event.data.record);
+              const first = String(event.data.record.label || '').split(/[,，、;\n]+/).map((s) => s.trim()).find(Boolean);
+              return first || event.data.record.label;
+            },
           },
           data: visible.value.nodes.map((node, index) => {
             const highlighted = node.id === selected.value?.id || focusIds.includes(node.id)
@@ -629,8 +716,12 @@ async function render() {
                   id: { fontWeight: 650, lineHeight: 16 },
                   kind: { fontSize: 10, lineHeight: 14, color: color('--mes-text-secondary') },
                 },
-                formatter: () => overview ? node.label
-                  : `{id|${node.label.replace(/[{}]/g, '')}}\n{kind|${node.type.replace(/[{}]/g, '')}}`,
+                formatter: () => {
+                  if (overview) return node.label;
+                  const title = evidence ? node.displayName || node.type : node.label;
+                  const caption = evidence ? node.label : node.type;
+                  return `{id|${title.replace(/[{}]/g, '')}}\n{kind|${caption.replace(/[{}]/g, '')}}`;
+                },
               },
               itemStyle: {
                 color: color(highlighted || added ? '--mes-primary-soft' : '--mes-surface'),
@@ -734,7 +825,7 @@ watch(selectedType, () => {
   render();
 });
 watch([selected, activeTheme], render, { flush: 'post' });
-watch(detailedLabels, render);
+watch([detailedLabels, showEdgeLabels], render);
 onMounted(render);
 onBeforeUnmount(() => {
   expansionVersion += 1;
@@ -747,7 +838,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section class="knowledge-graph" :class="{ 'answer-review': answerReview }" :aria-busy="loading">
+  <section class="knowledge-graph" :class="{ 'answer-review': answerReview, 'is-full-height': fullHeight }" :aria-busy="loading">
     <div v-if="!answerReview" class="graph-explore-mode" role="group" aria-label="图谱探索方式">
       <button type="button" :aria-pressed="view === 'browse'" @click="view = 'browse'">
         <AppIcon name="workflow" :size="16" />自由探索
@@ -784,6 +875,26 @@ onBeforeUnmount(() => {
         >适应窗口</el-button
       >
       <el-button title="清除筛选并恢复默认视图" @click="pickOverview">还原视图</el-button>
+      <el-button
+        v-if="visible.edges.length <= 24"
+        :type="showEdgeLabels ? 'primary' : ''"
+        plain
+        @click="showEdgeLabels = !showEdgeLabels"
+      >
+        {{ showEdgeLabels ? '隐藏关系标签' : '显示关系标签' }}
+      </el-button>
+      <div v-if="quickFocusTargets.length" class="graph-quick-focus" role="group" aria-label="快捷聚焦">
+        <span>快捷聚焦</span>
+        <button
+          v-for="label in quickFocusTargets"
+          :key="label"
+          type="button"
+          :aria-pressed="appliedSearch.toUpperCase() === label"
+          @click="quickLocate(label)"
+        >
+          {{ label }}
+        </button>
+      </div>
       <div class="graph-range" role="group" aria-label="图谱范围">
         <button type="button" :aria-pressed="!showAll && !appliedSearch" @click="pickOverview">概览</button>
         <button type="button" :aria-pressed="showAll && !appliedSearch" @click="pickFullGraph">显示全图</button>
@@ -912,7 +1023,8 @@ onBeforeUnmount(() => {
         <div class="detail-heading">
           <h3 ref="detailHeading" tabindex="-1">{{ answerReview ? '证据详情' : detail.kind === 'node' ? '节点详情' : '关系详情' }}</h3>
           <span v-if="answerReview" class="review-detail-entity">
-            {{ detail.kind === 'node' ? detail.label : `${labels.get(detail.source)} · ${labels.get(detail.target)}` }}
+            {{ detail.kind === 'node' ? manufacturingNodeCaption(detail) :
+              [detail.source, detail.target].map((id) => manufacturingNodeCaption(answerGraph?.nodes.find((node) => node.id === id))).join(' · ') }}
           </span>
           <button v-if="answerReview && selected" type="button" aria-label="清除选中关系" @click="closeDetails">
             <AppIcon name="close" :size="16" />
@@ -937,8 +1049,9 @@ onBeforeUnmount(() => {
           v-if="!answerReview && view === 'browse' && detail.kind === 'node' && visible.nodes.some(({ id }) => id === detail.id)"
           size="small"
           :loading="loading"
+          :data-graph-branch-state="openAnchors.has(detail.id) ? 'expanded' : pendingBranches.has(detail.id) ? 'pending' : 'closed'"
           @click="exploreNode(detail)"
-          >展开直接关联</el-button
+          >{{ openAnchors.has(detail.id) ? '收起此节点关联' : pendingBranches.has(detail.id) ? '取消读取关联' : '展开直接关联' }}</el-button
         >
         <el-button v-if="!answerReview && detail.kind === 'node' && (view !== 'impact' || detail.id !== impact.center?.id)" size="small"
           @click="showImpact(detail)">查看影响范围</el-button>
@@ -1555,6 +1668,36 @@ onBeforeUnmount(() => {
 .graph-canvas {
   height: clamp(320px, 40vh, 445px);
   width: 100%;
+}
+.knowledge-graph.is-full-height .graph-canvas {
+  height: clamp(460px, calc(100dvh - 360px), 760px);
+}
+.graph-quick-focus {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.graph-quick-focus > span {
+  color: var(--mes-text-secondary);
+  font-size: 12px;
+}
+.graph-quick-focus button {
+  padding: 3px 8px;
+  border: 1px solid var(--mes-border);
+  border-radius: 999px;
+  background: var(--mes-surface);
+  color: var(--mes-text-secondary);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.graph-quick-focus button:hover,
+.graph-quick-focus button[aria-pressed='true'] {
+  border-color: var(--mes-primary);
+  background: var(--mes-primary-soft);
+  color: var(--mes-primary);
+  font-weight: 600;
 }
 .graph-canvas[tabindex="0"] {
   cursor: grab;

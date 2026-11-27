@@ -1,6 +1,7 @@
 from collections import defaultdict
 import re
 
+from psycopg import sql
 from psycopg.types.json import Jsonb
 
 from .answers import graph_citations
@@ -9,6 +10,7 @@ from .ontology import identifier_pattern, missing_identifiers
 
 MAX_DISPLAY_EDGES = 600
 MAX_LOCATION_CHUNKS_PER_RECORD = 4
+MAX_ANSWER_RELATIONSHIPS = 12
 
 
 def _source_key(row):
@@ -34,12 +36,72 @@ def supported_graph_context(graph_data, graph_citations, citations):
     for kind, label_keys in (('entities', ('entity_name',)), ('relationships', ('src_id', 'tgt_id'))):
         for clue in graph_data.get(kind, []):
             chunk_ids = set(_chunk_ids(clue))
-            sources = [row for row, ids in cited_chunks if ids & chunk_ids]
+            matched = [(row, ids & chunk_ids) for row, ids in cited_chunks if ids & chunk_ids]
+            sources = [row for row, _ in matched]
             labels = ' '.join(clue.get(key) or '' for key in label_keys)
             if not sources or missing_identifiers(labels, sources):
                 continue
-            context[kind].append({**clue, 'citationIds': [row['id'] for row in sources]})
+            record = {**clue, 'citationIds': [row['id'] for row in sources]}
+            if kind == 'relationships':
+                record['citationChunkIds'] = {row['id']: sorted(ids) for row, ids in matched}
+            context[kind].append(record)
     return context
+
+
+def citation_bound_relationships(edges, chunks, citations):
+    """An existing edge may be shown only when one cited excerpt covers both endpoints."""
+    cited_locations = defaultdict(list)
+    for citation in citations:
+        key = (citation['documentId'], citation['version'], citation['hash'], citation['locator'])
+        cited_locations[key].append(citation)
+    cited_chunks = defaultdict(dict)
+    for chunk in chunks:
+        source = re.match(r'^([a-f0-9]{32}):v(\d+):([a-f0-9]{64}):', chunk['file_path'])
+        if not source:
+            continue
+        for locator, text in located_spans(chunk['content']):
+            key = (source[1], int(source[2]), source[3], locator)
+            span = ''.join(text.split())
+            for citation in cited_locations[key]:
+                excerpt = ''.join(citation['text'].split())
+                if excerpt and excerpt in span:
+                    cited_chunks[chunk['chunk_id']][citation['id']] = citation
+
+    relationships = []
+    for edge in edges:
+        matched = defaultdict(list)
+        for chunk_id in _chunk_ids(edge):
+            for citation in cited_chunks.get(chunk_id, {}).values():
+                if all(_mentions(edge[key], citation['text']) for key in ('src_id', 'tgt_id')):
+                    matched[citation['id']].append(chunk_id)
+        if matched:
+            relationships.append({**edge, 'source_id': '<SEP>'.join(dict.fromkeys(
+                chunk for ids in matched.values() for chunk in ids)),
+                'citationIds': list(matched), 'citationChunkIds': dict(matched), 'citationBound': True})
+    rank = {citation['id']: index for index, citation in enumerate(citations)}
+    relationships.sort(key=lambda edge: min(rank[citation_id] for citation_id in edge['citationIds']))
+    return relationships[:MAX_ANSWER_RELATIONSHIPS]
+
+
+def retrieve_citation_relationships(db, generation, citations):
+    """Read only the published generation and the documents already cited in this answer."""
+    graph_name = generation + '_chunk_entity_relation'
+    if not db.execute("SELECT 1 FROM ag_catalog.ag_graph WHERE name=%s", (graph_name,)).fetchone():
+        return []
+    document_versions = sorted({f"{row['documentId']}-v{row['version']}" for row in citations})
+    chunks = db.execute("""SELECT id AS chunk_id, file_path, content FROM public.lightrag_doc_chunks
+        WHERE workspace=%s AND full_doc_id=ANY(%s) AND octet_length(content)<=16384""",
+        (generation, document_versions)).fetchall()
+    if not chunks:
+        return []
+    graph = sql.Identifier(graph_name)
+    edges = db.execute(sql.SQL("""SELECT a.properties::text::jsonb->>'entity_id' AS src_id,
+        b.properties::text::jsonb->>'entity_id' AS tgt_id, r.properties::text::jsonb->>'source_id' AS source_id
+        FROM {}."DIRECTED" r JOIN {}.base a ON a.id OPERATOR(ag_catalog.=) r.start_id
+        JOIN {}.base b ON b.id OPERATOR(ag_catalog.=) r.end_id
+        WHERE string_to_array(r.properties::text::jsonb->>'source_id','<SEP>') && %s
+        ORDER BY src_id,tgt_id""").format(graph, graph, graph), ([chunk['chunk_id'] for chunk in chunks],)).fetchall()
+    return citation_bound_relationships(edges, chunks, citations)
 
 
 def attach_published_graph_sources(db, generation, graph):

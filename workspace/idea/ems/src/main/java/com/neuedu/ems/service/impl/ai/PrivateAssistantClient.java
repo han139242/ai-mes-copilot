@@ -44,7 +44,7 @@ public class PrivateAssistantClient {
     }
 
     public Object identify(String action, Map<String, Object> payload) {
-        if (!java.util.Set.of("face.identify.challenge", "face.identify.frame", "face.identify.verify").contains(action)) {
+        if (!java.util.Set.of("face.identify.challenge", "face.identify.frame", "face.identify.verify", "face.admin.statuses").contains(action)) {
             throw new IllegalArgumentException("Invalid identification action");
         }
         return send(0L, action, payload);

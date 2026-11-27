@@ -146,9 +146,15 @@ function loadLocalConversations() {
 }
 
 export const conversations = ref(loadLocalConversations());
-export const activeConversationId = ref(localStorage.getItem(storageKey(ACTIVE_BASE)) || '');
+function savedActiveId() {
+  const saved = localStorage.getItem(storageKey(ACTIVE_BASE));
+  return conversations.value.find(({ id }) => id === saved)?.id || conversations.value[0]?.id || '';
+}
+export const activeConversationId = ref(savedActiveId());
 export const sending = ref(false);
 export const historyChanging = ref(false);
+// In-memory only, like compose drafts. Keep recovery available when the page is remounted.
+export const knowledgeFailures = ref([]);
 export const mode = ref(localStorage.getItem(MODE_KEY) === 'dock' ? 'dock' : 'workbench');
 export const dockOpen = ref(localStorage.getItem(DOCK_OPEN_KEY) === 'true');
 // 后端历史是否已接管：false 时页面顶部提示「当前为本机记录」，避免把缓存当成后台数据。
@@ -160,6 +166,7 @@ let sessionRevision = 0;
 let ownerScope = accountScope();
 const questionDrafts = ref({});
 const replacedDrafts = ref({});
+const pendingRegistrations = new Map();
 
 export const activeConversation = computed(
   () => conversations.value.find((item) => item.id === activeConversationId.value) || conversations.value[0],
@@ -209,6 +216,14 @@ function clearQuestion(conversation) {
   delete replacedDrafts.value[key];
 }
 
+function hasRecoverableInput(conversation) {
+  return Boolean(conversationDraft(conversation).trim()) || knowledgeFailures.value.some(({ ownerId }) => ownerId === conversation.id);
+}
+
+function clearKnowledgeFailures(conversation) {
+  knowledgeFailures.value = knowledgeFailures.value.filter(({ ownerId }) => ownerId !== conversation.id);
+}
+
 function currentVersion(conversation) {
   return conversations.value.find(
     (item) => item.id === conversation.id || (conversation.remoteId && item.remoteId === conversation.remoteId),
@@ -221,7 +236,10 @@ async function changeConversation(conversation, remoteChange, applyChange) {
   historyChanging.value = true;
   messageRevision++;
   try {
-    if (conversation.remoteId) await remoteChange(conversation.remoteId);
+    const registering = pendingRegistrations.get(conversation.id);
+    const remoteId = conversation.remoteId || (registering ? await registering : null);
+    if (revision !== sessionRevision) return false;
+    if (remoteId) await remoteChange(remoteId);
     if (revision !== sessionRevision) return false;
     const current = currentVersion(conversation);
     if (!current) return false;
@@ -239,7 +257,7 @@ async function changeConversation(conversation, remoteChange, applyChange) {
 // 今天 / 更早分组，供侧栏会话记录使用。
 export const sessionGroups = computed(() => {
   const recent = conversations.value
-    .filter((item) => !item.archived && (item.messages.length || item.remoteId || conversationDraft(item).trim()))
+    .filter((item) => !item.archived && (item.messages.length || item.remoteId || hasRecoverableInput(item)))
     .sort((left, right) => dayjs(right.updatedAt).valueOf() - dayjs(left.updatedAt).valueOf());
   return [
     { key: 'today', label: '今天', items: recent.filter((item) => dayjs(item.updatedAt).isSame(dayjs(), 'day')) },
@@ -249,7 +267,7 @@ export const sessionGroups = computed(() => {
 
 export const archivedConversations = computed(() =>
   conversations.value
-    .filter((item) => item.archived && (item.messages.length || item.remoteId || conversationDraft(item).trim()))
+    .filter((item) => item.archived && (item.messages.length || item.remoteId || hasRecoverableInput(item)))
     .sort((left, right) => dayjs(right.updatedAt).valueOf() - dayjs(left.updatedAt).valueOf()),
 );
 
@@ -315,7 +333,8 @@ export function newConversation(capabilityId = 'general') {
   // 远端列表里的 messages=[] 表示尚未加载，不能当作空白草稿复用。
   messageRevision += 1;
   const draft = conversations.value.find(
-    (item) => !item.remoteId && !item.archived && !item.messages.length && !conversationDraft(item).trim(),
+    (item) => !item.remoteId && !item.archived && !item.messages.length && !hasRecoverableInput(item)
+      && !pendingRegistrations.has(item.id),
   );
   if (draft) {
     clearQuestion(draft);
@@ -336,6 +355,7 @@ export function clearActiveConversation() {
   const draft = conversationDraft(conversation);
   return changeConversation(conversation, deleteRemoteConversation, (current) => {
     if (conversationDraft(current) === draft) clearQuestion(current);
+    clearKnowledgeFailures(current);
     current.messages = [];
     current.title = '新对话';
     current.remoteId = null;
@@ -347,6 +367,7 @@ export function removeConversation(id) {
   const conversation = conversations.value.find((item) => item.id === id);
   return changeConversation(conversation, deleteRemoteConversation, (current) => {
     clearQuestion(current);
+    clearKnowledgeFailures(current);
     conversations.value = conversations.value.filter((item) => item.id !== current.id);
     if (!conversations.value.length) conversations.value.push(createLocalConversation());
     if (activeConversationId.value === current.id) activeConversationId.value = conversations.value[0].id;
@@ -475,13 +496,13 @@ export async function loadActiveMessages() {
 
 // 首屏先用本地缓存渲染，再尝试让后端接管会话列表与消息。
 export async function syncFromBackend() {
-  if (sending.value || historyChanging.value) {
+  if (sending.value || historyChanging.value || pendingRegistrations.size) {
     return false;
   }
   const revision = messageRevision;
   try {
     const response = await listConversations({ current: 1, size: 30, archived: false });
-    if (sending.value || revision !== messageRevision) {
+    if (sending.value || pendingRegistrations.size || revision !== messageRevision) {
       return false;
     }
     const records = Array.isArray(response?.data?.records) ? response.data.records : [];
@@ -501,15 +522,16 @@ export async function syncFromBackend() {
     const localOnly = conversations.value.filter(
       (item) =>
         (!item.remoteId &&
-          (item.messages.length || item.id === activeConversationId.value || conversationDraft(item).trim())) ||
-        (item.remoteId && !remoteIds.has(item.remoteId) && (item.archived || conversationDraft(item).trim())),
+          (item.messages.length || item.id === activeConversationId.value || hasRecoverableInput(item)
+            || pendingRegistrations.has(item.id))) ||
+        (item.remoteId && !remoteIds.has(item.remoteId) && (item.archived || hasRecoverableInput(item))),
     );
     if (remote.length || localOnly.length) {
       const previousId = activeConversationId.value;
       const previousRemote = conversations.value.find((item) => item.id === previousId)?.remoteId;
       const merged = [...localOnly, ...remote];
-      const withDrafts = merged.filter((item) => conversationDraft(item).trim());
-      const withoutDrafts = merged.filter((item) => !conversationDraft(item).trim());
+      const withDrafts = merged.filter(hasRecoverableInput);
+      const withoutDrafts = merged.filter((item) => !hasRecoverableInput(item));
       conversations.value = [
         ...withDrafts,
         ...withoutDrafts.slice(0, Math.max(0, MAX_CONVERSATIONS - withDrafts.length)),
@@ -529,25 +551,39 @@ export async function syncFromBackend() {
   }
 }
 
-// 首次发消息时把会话登记到后端，失败则本次仍按本地会话继续，不阻断提问。
-async function ensureRemoteConversation(conversation) {
-  if (conversation.remoteId) {
-    return conversation.remoteId;
-  }
+async function registerRemoteConversation(conversation) {
+  const revision = sessionRevision;
   try {
     const response = await createRemoteConversation({
       title: conversation.title === '新对话' ? undefined : conversation.title,
       capability: conversation.capabilityId,
     });
-    const record = response?.data || {};
-    if (record.conversationId) {
-      conversation.remoteId = record.conversationId;
-      return record.conversationId;
-    }
+    if (revision !== sessionRevision) return null;
+    const remoteId = response?.data?.conversationId;
+    const current = currentVersion(conversation);
+    if (!remoteId || !current) return null;
+    current.remoteId = remoteId;
+    messageRevision++;
+    persistConversations();
+    return remoteId;
   } catch {
     // 后端会话接口不可用：本轮问答仍然照常发出，只是不落库。
   }
   return null;
+}
+
+// 停止等待不会取消已发出的会话登记，同一会话的重试沿用原登记。
+async function ensureRemoteConversation(conversation) {
+  if (conversation.remoteId) return conversation.remoteId;
+  const existing = pendingRegistrations.get(conversation.id);
+  if (existing) return existing;
+  const registration = registerRemoteConversation(conversation);
+  pendingRegistrations.set(conversation.id, registration);
+  try {
+    return await registration;
+  } finally {
+    if (pendingRegistrations.get(conversation.id) === registration) pendingRegistrations.delete(conversation.id);
+  }
 }
 
 // Publish the session identity only. Private questions and evidence stay in the knowledge service.
@@ -556,12 +592,11 @@ export async function ensureKnowledgeConversation() {
   if (conversation.remoteId) return conversation.remoteId;
   const revision = sessionRevision;
   messageRevision += 1;
-  const originalTitle = conversation.title;
-  if (originalTitle === '新对话') conversation.title = '资料问答';
+  const needsTitle = conversation.title === '新对话';
+  if (needsTitle) conversation.title = '资料问答';
   const remoteId = await ensureRemoteConversation(conversation);
   if (revision !== sessionRevision || activeConversationId.value !== conversation.id) return null;
-  if (!remoteId) conversation.title = originalTitle;
-  else persistConversations();
+  if (!remoteId && needsTitle && conversation.title === '资料问答') conversation.title = '新对话';
   return remoteId;
 }
 
@@ -795,8 +830,10 @@ function resetMemory() {
   messageRevision++;
   abortController?.abort();
   abortController = null;
+  pendingRegistrations.clear();
   questionDrafts.value = {};
   replacedDrafts.value = {};
+  knowledgeFailures.value = [];
   conversations.value = [createLocalConversation()];
   activeConversationId.value = conversations.value[0].id;
   sending.value = false;
@@ -816,7 +853,7 @@ const stopAuthWatch = watch(
     conversations.value = loadLocalConversations();
     activeConversationId.value = conversations.value[0]?.id || '';
     try {
-      activeConversationId.value = localStorage.getItem(storageKey(ACTIVE_BASE)) || activeConversationId.value;
+      activeConversationId.value = savedActiveId();
     } catch {
       // 当前会话在内存中继续使用。
     }

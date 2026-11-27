@@ -1,6 +1,7 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import AppIcon from '@/components/common/AppIcon.vue';
+import { manufacturingNodeCaption, manufacturingNodeLabel, nameManufacturingNodes } from '@/utils/manufacturing-graph';
 
 const props = defineProps({
   graph: { type: Object, default: () => ({ nodes: [], edges: [] }) },
@@ -9,6 +10,9 @@ const props = defineProps({
   selection: { type: Object, default: null },
   expandedIds: { type: Array, default: () => [] },
   expandedEdgeIds: { type: Array, default: () => [] },
+  openNodeIds: { type: Array, default: () => [] },
+  pendingNodeIds: { type: Array, default: () => [] },
+  expandedParents: { type: Object, default: () => ({}) },
   loading: Boolean,
   canUndo: Boolean,
 });
@@ -51,10 +55,15 @@ const zoom = ref(100);
 const search = ref('');
 const status = ref('');
 const panning = ref(false);
+const edgeLabelOverride = ref(null);
+const edgeLabelsVisible = computed(() =>
+  edgeLabelOverride.value === null ? props.mode === 'eco' : edgeLabelOverride.value,
+);
 let observer;
 let pan;
+let placementCache;
 
-const nodes = computed(() => (props.graph.nodes || []).map((node) => {
+const nodes = computed(() => nameManufacturingNodes(props.graph).map((node) => {
   const suppliedRole = Object.hasOwn(roleMeta, node.layoutRole) ? node.layoutRole
     : Object.hasOwn(typeToRole, node.type) ? typeToRole[node.type] : 'unknown';
   const role = props.mode === 'eco' && String(node.id) === String(props.focusId) ? 'change' : suppliedRole;
@@ -65,6 +74,8 @@ const edges = computed(() => (props.graph.edges || []).filter(({ source, target 
   nodesById.value.has(String(source)) && nodesById.value.has(String(target))));
 const expanded = computed(() => new Set(props.expandedIds.map(String)));
 const expandedEdges = computed(() => new Set(props.expandedEdgeIds.map(String)));
+const openNodes = computed(() => new Set(props.openNodeIds.map(String)));
+const pendingNodes = computed(() => new Set(props.pendingNodeIds.map(String)));
 const active = computed(() => {
   const selected = props.selection;
   if (selected?.kind === 'node') return nodesById.value.get(String(selected.id));
@@ -72,6 +83,11 @@ const active = computed(() => {
   return null;
 });
 const activeNode = computed(() => props.selection?.kind === 'node' ? active.value : null);
+const activeBranchState = computed(() => {
+  const id = activeNode.value?.id;
+  if (openNodes.value.has(id)) return 'expanded';
+  return pendingNodes.value.has(id) ? 'pending' : 'closed';
+});
 const connectedEdges = computed(() => {
   if (!active.value) return [];
   const nodeId = activeNode.value?.id;
@@ -118,7 +134,7 @@ function productBands(base) {
         pending.push(next);
       }
     }
-    return { root, distances, title: root.label + ' 相关实体', nodes: [] };
+    return { root, distances, title: manufacturingNodeCaption(root) + ' 相关实体', nodes: [] };
   });
   const shared = { title: '其他关联', nodes: [] };
   for (const node of base) {
@@ -137,6 +153,51 @@ function productBands(base) {
   return shared.nodes.length ? [...tracks, shared] : tracks;
 }
 
+function placeAttachments(positions, attachments, { width, inset, columns, columnWidth, compact, cardWidth, cardHeight, rowHeight, bottom, sections }) {
+  const key = [width, props.mode, props.focusId].join(':');
+  const previous = placementCache?.key === key ? placementCache.positions : new Map();
+  const placed = new Map();
+  const overlaps = (box) => [...positions.values()].some((card) =>
+    box.x < card.x + card.w + 10 && box.x + box.w + 10 > card.x &&
+    box.y < card.y + card.h + 8 && box.y + box.h + 8 > card.y);
+  for (const node of attachments) {
+    const last = previous.get(node.id);
+    if (!last || overlaps(last)) continue;
+    const box = { ...last, node };
+    positions.set(node.id, box);
+    placed.set(node.id, box);
+  }
+  const existingBottom = Math.max(bottom, ...[...placed.values()].map(({ y, h }) => y + h + 28));
+  for (const node of attachments) {
+    if (placed.has(node.id)) continue;
+    const anchor = positions.get(String(props.expandedParents[node.id]));
+    const lane = anchor && sections.find(({ y, h }) => h && anchor.y >= y && anchor.y + anchor.h <= y + h);
+    const top = lane ? lane.y + 29 : bottom + 5;
+    const lower = lane ? lane.y + lane.h : existingBottom;
+    const roleColumn = Math.max(0, columns.findIndex(({ roles }) => roles.includes(node.role)));
+    const preferredX = compact ? (width - cardWidth) / 2 : inset + (roleColumn + 0.5) * columnWidth - cardWidth / 2;
+    const xs = compact ? [preferredX] : columns.map((_, index) => inset + (index + 0.5) * columnWidth - cardWidth / 2);
+    const near = anchor
+      ? xs.flatMap((x) => [0, 1, -1, 2, -2].map((offset) => ({ x, y: anchor.y + offset * rowHeight })))
+      : [];
+    const available = near.map((point) => ({ ...point, w: cardWidth, h: cardHeight })).filter((box) =>
+      box.y >= top && box.y + cardHeight <= lower && !overlaps(box));
+    available.sort((left, right) => {
+      const cost = (box) => Math.abs(box.y - anchor.y) * 2 + Math.abs(box.x - anchor.x) + Math.abs(box.x - preferredX) * 0.28;
+      return cost(left) - cost(right);
+    });
+    let box = available[0];
+    if (!box) {
+      box = { x: preferredX, y: bottom + 14, w: cardWidth, h: cardHeight };
+      while (box.y < existingBottom || overlaps(box)) box.y += rowHeight;
+    }
+    const entry = { ...box, node };
+    placed.set(node.id, entry);
+    positions.set(node.id, entry);
+  }
+  placementCache = { key, positions: placed };
+}
+
 const scene = computed(() => {
   const width = Math.max(230, measuredWidth.value);
   const compact = width < 680;
@@ -146,13 +207,12 @@ const scene = computed(() => {
   const bands = props.mode === 'eco'
     ? [{ title: '变更关系', nodes: base }]
     : productBands(base);
-  if (appended.length) bands.push({ title: '已展开的直接关联', nodes: appended });
   const positions = new Map(), sections = [];
   const inset = compact ? 12 : 19;
   const columnWidth = (width - inset * 2) / columns.length;
   const cardsPerRow = width < 400 ? 1 : 2;
   const cardWidth = compact ? Math.min(154, (width - inset * 2 - 16 * (cardsPerRow - 1)) / cardsPerRow)
-    : Math.min(152, columnWidth - 22);
+    : Math.min(props.mode === 'eco' ? 134 : 152, columnWidth - (props.mode === 'eco' ? 42 : 22));
   const cardHeight = 52;
   const rowHeight = 72;
   let y = compact ? 13 : 51;
@@ -177,12 +237,18 @@ const scene = computed(() => {
       const count = Math.max(1, ...buckets.map(({ length }) => length));
       y += 35;
       buckets.forEach((bucket, column) => {
+        const main = props.mode === 'product' ? bucket.find((node) => node.primary) : null;
+        const spineRow = Math.floor((count - 1) / 2);
+        const freeRows = Array.from({ length: count }, (_, index) => index)
+          .filter((index) => index !== spineRow).sort((first, second) => Math.abs(first - spineRow) - Math.abs(second - spineRow));
         bucket.forEach((node, index) => {
-          const stagger = props.mode === 'eco' ? 0 : ((count - bucket.length) * rowHeight) / 2;
+          const row = main
+            ? node === main ? spineRow : freeRows.shift()
+            : index + (props.mode === 'eco' ? 0 : (count - bucket.length) / 2);
           positions.set(node.id, {
             node,
             x: inset + (column + 0.5) * columnWidth - cardWidth / 2,
-            y: y + stagger + index * rowHeight,
+            y: y + row * rowHeight,
             w: cardWidth,
             h: cardHeight,
           });
@@ -193,9 +259,14 @@ const scene = computed(() => {
     sections.push({ text: band.title, x: inset, y: top, w: width - inset * 2, h: y - top });
     y += 15;
   }
+  if (appended.length) {
+    placeAttachments(positions, appended, { width, inset, columns, columnWidth, compact, cardWidth, cardHeight, rowHeight, bottom: y, sections });
+  } else {
+    placementCache = null;
+  }
   return {
     width,
-    height: Math.max(compact ? 318 : 352, y + 5),
+    height: Math.max(compact ? 318 : 352, y + 5, ...[...positions.values()].map(({ y, h }) => y + h + 20)),
     positions,
     sections,
     columns: compact ? [] : columns.map(({ title }, index) => ({ title, x: inset + index * columnWidth, w: columnWidth })),
@@ -224,12 +295,45 @@ function roundedPath(points) {
   return path + `L${end.x} ${end.y}`;
 }
 
+function pathMidpoint(points) {
+  if (!points || points.length < 2) return { x: 0, y: 0, span: 0 };
+  let best = { x: points[0].x, y: points[0].y, span: 0, score: -1 };
+  for (let i = 1; i < points.length; i += 1) {
+    const a = points[i - 1], b = points[i];
+    const len = Math.hypot(b.x - a.x, b.y - a.y);
+    if (len < 1) continue;
+    const isHorizontal = Math.abs(b.y - a.y) < 1;
+    const score = len * (isHorizontal ? 1.35 : 1);
+    if (score > best.score) {
+      best = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, span: len, score };
+    }
+  }
+  return { x: best.x, y: best.y, span: best.span };
+}
+
+function edgePillText(edge) {
+  if (edge.reviewRole === 'current') return '当前生效';
+  if (edge.reviewRole === 'candidate') return '候选变更';
+  if (edge.reviewRole === 'excluded') return '范围外';
+  if (edge.reviewRole === 'affected') return '需复核';
+  const raw = String(edge.relationLabel || edge.label || '')
+    .split(/[,，、;\n]+/)
+    .map((part) => part.trim())
+    .find(Boolean) || '';
+  return raw.length > 6 ? raw.slice(0, 6) : raw;
+}
+
 function linkGeometry(first, second, canvas) {
   if (first === second) {
     const start = { x: first.x + first.w, y: first.y + first.h * 0.37 };
     const end = { x: start.x, y: first.y + first.h * 0.74 };
     const offset = canvas.width - start.x > 25 ? 23 : 10;
-    return { path: `M${start.x} ${start.y} C${start.x + offset} ${start.y - 12} ${end.x + offset} ${end.y + 12} ${end.x} ${end.y}`, start, end };
+    return {
+      path: `M${start.x} ${start.y} C${start.x + offset} ${start.y - 12} ${end.x + offset} ${end.y + 12} ${end.x} ${end.y}`,
+      start,
+      end,
+      mid: { x: start.x + offset, y: (start.y + end.y) / 2 },
+    };
   }
   const obstacles = [...canvas.positions.values()].filter((card) => card !== first && card !== second);
   const horizontal = Math.abs(first.x - second.x) > 3;
@@ -267,15 +371,19 @@ function linkGeometry(first, second, canvas) {
     return { points, cost };
   });
   scored.sort((a, b) => a.cost - b.cost);
-  return { path: roundedPath(scored[0].points), start, end };
+  return { path: roundedPath(scored[0].points), start, end, mid: pathMidpoint(scored[0].points) };
 }
 
 const lines = computed(() => edges.value.map((edge) => {
   const first = scene.value.positions.get(String(edge.source));
   const second = scene.value.positions.get(String(edge.target));
+  const pill = edgePillText(edge);
   return {
     edge, tone: edge.reviewRole || '',
-    name: `${first.node.label}、${edge.label || '关联'}、${second.node.label}`,
+    semantic: edge.reviewRole === 'current' || edge.reviewRole === 'candidate' || edge.reviewRole === 'affected' || edge.reviewRole === 'excluded',
+    pill,
+    pillWidth: Math.max(36, pill.length * 10 + 10),
+    name: `${manufacturingNodeCaption(first.node)}、${edge.label || '关联'}、${manufacturingNodeCaption(second.node)}`,
     ...linkGeometry(first, second, scene.value),
   };
 }));
@@ -323,15 +431,17 @@ function locate() {
   if (!needle) return;
   const byId = nodesById.value.get(search.value.trim())
     || nodes.value.find(({ id }) => normalize(id) === needle);
-  const matches = nodes.value.filter(({ label }) => normalize(label) === needle);
-  const matchesByName = matches.length ? matches : nodes.value.filter(({ label }) => normalize(label).includes(needle));
+  const exactCodes = nodes.value.filter(({ label }) => normalize(label) === needle);
+  const nameMatches = nodes.value.filter(({ displayName }) => normalize(displayName) === needle);
+  const matchesByName = exactCodes.length ? exactCodes : nameMatches.length ? nameMatches :
+    nodes.value.filter(({ label, displayName }) => [label, displayName].some((value) => normalize(value).includes(needle)));
   const node = byId || (matchesByName.length === 1 ? matchesByName[0] : null);
   if (!node) {
-    status.value = matchesByName.length > 1 ? '有多个匹配，请输入完整编号。' : '当前画布中没有匹配实体。';
+    status.value = matchesByName.length > 1 ? '有多个匹配，请输入完整名称或编号。' : '当前画布中没有匹配实体。';
     return;
   }
   select('node', node);
-  status.value = '已定位 ' + node.label;
+  status.value = '已定位 ' + manufacturingNodeCaption(node);
   nextTick(() => {
     const element = viewport.value;
     const box = scene.value.positions.get(node.id);
@@ -340,6 +450,10 @@ function locate() {
     const target = [...element.querySelectorAll('.mg-node')].find(({ dataset }) => dataset.nodeId === node.id);
     target?.focus({ preventScroll: true });
   });
+}
+function nodeKind(node) {
+  return Object.hasOwn(reviewLabels, node.reviewRole) ? reviewLabels[node.reviewRole] :
+    node.subtitle || roleMeta[node.role].label;
 }
 function changeZoom(step) {
   const previous = zoom.value;
@@ -414,6 +528,7 @@ onBeforeUnmount(() => observer?.disconnect());
 watch([() => props.mode, () => props.focusId], () => {
   search.value = '';
   status.value = '';
+  edgeLabelOverride.value = null;
   resetView();
 });
 watch(() => props.selection, () => showBox(selectionBox()), { flush: 'post' });
@@ -425,13 +540,17 @@ defineExpose({ fit });
 </script>
 
 <template>
-  <section class="manufacturing-graph" :data-mode="mode" :aria-busy="loading">
+  <section class="manufacturing-graph" :data-mode="mode" :data-selection="active && selection?.kind" :aria-busy="loading">
     <div v-if="nodes.length" class="mg-toolbar">
       <div class="mg-legend" aria-label="实体类型">
         <span v-for="[role, item] in legend" :key="role" :data-role="role"><i />{{ item.label }}</span>
       </div>
+      <button type="button" class="mg-button mg-label-toggle" :aria-pressed="edgeLabelsVisible"
+        @click="edgeLabelOverride = !edgeLabelsVisible">
+        {{ edgeLabelsVisible ? '隐藏关系标签' : '显示关系标签' }}
+      </button>
       <form class="mg-search" @submit.prevent="locate">
-        <input v-model="search" type="search" placeholder="定位图中编号" aria-label="定位图中编号"
+        <input v-model="search" type="search" placeholder="名称或编号" aria-label="定位图中名称或编号"
           :disabled="loading" @input="status = ''" />
         <button type="submit" class="mg-button" :disabled="loading || !search.trim()">定位</button>
       </form>
@@ -455,20 +574,23 @@ defineExpose({ fit });
           </div>
           <button v-for="box in scene.positions.values()" :key="box.node.id" type="button" class="mg-node"
             :data-role="box.node.role" :data-review="box.node.reviewRole" :data-node-id="box.node.id"
-            :aria-pressed="isSelected('node', box.node)" :class="{
+            :data-primary="Boolean(box.node.primary)" :data-attachment="expanded.has(box.node.id)"
+            :data-branch-state="openNodes.has(box.node.id) ? 'expanded' : pendingNodes.has(box.node.id) ? 'pending' : 'closed'"
+            :aria-pressed="isSelected('node', box.node)" :aria-label="[manufacturingNodeCaption(box.node), nodeKind(box.node)].join(' · ')" :class="{
               'is-selected': isSelected('node', box.node),
               'is-connected': connectedNodeIds.has(box.node.id),
             }"
-            :title="box.node.label + (box.node.description ? ' · ' + box.node.description : '')" :style="styleAt(box)"
+            :title="[manufacturingNodeCaption(box.node), nodeKind(box.node), box.node.description, openNodes.has(box.node.id) ? '双击收起直接关联' : '双击展开直接关联'].filter(Boolean).join(' · ')" :style="styleAt(box)"
             @click="select('node', box.node)" @dblclick="!loading && emit('expand', box.node)">
             <span class="mg-node-icon"><AppIcon :name="roleMeta[box.node.role].icon" :size="15" /></span>
             <span class="mg-node-text">
-              <strong>{{ box.node.label }}</strong>
-              <small>{{ Object.hasOwn(reviewLabels, box.node.reviewRole) ? reviewLabels[box.node.reviewRole] : box.node.subtitle || roleMeta[box.node.role].label }}</small>
+              <strong>{{ manufacturingNodeLabel(box.node) }}</strong>
+              <small :class="{ 'mg-node-code': box.node.displayName }">{{ box.node.displayName ? box.node.label : nodeKind(box.node) }}</small>
             </span>
           </button>
           <svg class="mg-lines" :viewBox="`0 0 ${scene.width} ${scene.height}`" aria-label="实体连线">
             <g v-for="line in lines" :key="line.edge.id" class="mg-link" :class="{ 'is-selected': isSelected('edge', line.edge) }"
+              :data-primary="Boolean(line.edge.primary)" :data-attachment="expandedEdges.has(String(line.edge.id))"
               :data-context="active ? connectedEdgeIds.has(String(line.edge.id)) ? 'connected' : 'secondary' : null"
               :data-tone="line.tone" :data-edge-id="line.edge.id" :aria-label="line.name" :aria-pressed="isSelected('edge', line.edge)"
               role="button" tabindex="0" @click="select('edge', line.edge)" @keydown.enter.stop.prevent="select('edge', line.edge)"
@@ -483,14 +605,45 @@ defineExpose({ fit });
               <path class="mg-link-visible" :d="selectedLine.path" />
             </g>
           </svg>
+          <svg v-if="edgeLabelsVisible" class="mg-lines mg-lines--labels" :viewBox="`0 0 ${scene.width} ${scene.height}`" aria-hidden="true">
+            <g class="mg-edge-labels">
+              <g
+                v-for="line in lines"
+                :key="'label-' + line.edge.id"
+                class="mg-edge-pill"
+                :class="{ 'is-selected': isSelected('edge', line.edge), 'is-dim': active && !connectedEdgeIds.has(String(line.edge.id)) }"
+                :data-tone="line.tone"
+                @click="select('edge', line.edge)"
+              >
+                <rect
+                  v-if="line.pill && (isSelected('edge', line.edge) || (mode === 'eco' ? line.semantic : (line.edge.primary && (line.mid.span || 0) >= line.pillWidth + 4)))"
+                  :x="line.mid.x - line.pillWidth / 2"
+                  :y="line.mid.y - 9.5"
+                  :width="line.pillWidth"
+                  height="19"
+                  rx="9.5"
+                />
+                <text
+                  v-if="line.pill && (isSelected('edge', line.edge) || (mode === 'eco' ? line.semantic : (line.edge.primary && (line.mid.span || 0) >= line.pillWidth + 4)))"
+                  :x="line.mid.x"
+                  :y="line.mid.y + 3.5"
+                  text-anchor="middle"
+                >
+                  {{ line.pill }}
+                </text>
+              </g>
+            </g>
+          </svg>
         </div>
       </div>
     </div>
     <footer v-if="nodes.length" class="mg-footer">
       <span role="status">当前画布 {{ nodes.length }} 个实体 · {{ edges.length }} 条关系</span>
       <div class="mg-actions">
-        <button v-if="activeNode" type="button" class="mg-button" :disabled="loading" @click="emit('expand', activeNode)">
-          <AppIcon name="plus" :size="14" />展开直接关联
+        <button v-if="activeNode" type="button" class="mg-button mg-branch-button" :disabled="loading"
+          :data-graph-branch-state="activeBranchState" @click="emit('expand', activeNode)">
+          <span aria-hidden="true">{{ activeBranchState === 'closed' ? '+' : '−' }}</span>
+          {{ activeBranchState === 'expanded' ? '收起此节点关联' : activeBranchState === 'pending' ? '取消读取关联' : '展开直接关联' }}
         </button>
         <button v-if="canUndo" class="mg-button" type="button" :disabled="loading" @click="emit('undo')">收起上一步</button>
         <button v-if="active?.sources?.length" class="mg-button" type="button" @click="emit('source', active.sources[0])">查看所选原文</button>

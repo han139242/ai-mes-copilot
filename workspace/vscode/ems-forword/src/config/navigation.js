@@ -131,9 +131,11 @@ moduleCatalog.ai = {
   title: 'AI 工作台',
   icon: 'bot',
   tone: 'blue',
-  description: '业务办理、指标问答与生产资料检索',
+  description: '业务办理、私有知识 RAG 与制造知识图谱',
   entries: [
-    { label: '进入 AI 工作台', path: '/ai/workbench', icon: 'bot', permission: 'ai:assistant:use' },
+    { label: 'AI 智能对话', path: '/ai/workbench', icon: 'bot', permission: 'ai:assistant:use', description: 'MES 实时业务问答、文档 RAG 与 GraphRAG 融合对话' },
+    { label: '私有知识库', path: '/ai/knowledge', icon: 'database', permission: 'ai:assistant:use', description: '每人独立私有库、五格式实时向量化、扫描件 OCR 与研判工作单' },
+    { label: '知识图谱', path: '/ai/graph', icon: 'workflow', permission: 'ai:assistant:use', description: 'Apache AGE 制造知识图谱：产品全景、变更研判与关联路径' },
     { label: '执行监控', path: '/ai/agent-monitor', icon: 'monitor', permission: 'ai:assistant:use' },
     { label: '自动化规则', path: '/ai/automation', icon: 'workflow', permission: 'ai:assistant:use' },
     { label: '自动化任务', path: '/ai/tasks', icon: 'workflow', permission: 'ai:assistant:use' },
@@ -145,11 +147,46 @@ moduleCatalog.ai = {
 // 侧边栏菜单的业务分组顺序，最终还会经过filterItem递归权限过滤。
 export const navigationGroups = [
   {
-    label: '重点能力',
+    label: 'AI 与阶段二核心',
     items: [
-      { label: 'AI 工作台', icon: 'bot', path: '/ai/workbench', featured: true, permission: 'ai:assistant:use' },
-      // 预警中心要在侧边栏能直接点到：它的"改限度"就在页面里的规则页签，
-      // 只放在模块目录里等于没有入口。
+      {
+        label: 'AI 智能对话',
+        icon: 'bot',
+        path: '/ai/workbench',
+        featured: true,
+        description: 'MES 业务办理、文档 RAG 与 GraphRAG 融合问答',
+        permission: 'ai:assistant:use',
+      },
+      {
+        label: '私有知识库',
+        icon: 'database',
+        path: '/ai/knowledge',
+        featured: true,
+        description: '一人一库私有资料、512 维向量化流水线与 OCR 入库',
+        permission: 'ai:assistant:use',
+      },
+      {
+        label: '知识图谱',
+        icon: 'workflow',
+        path: '/ai/graph',
+        featured: true,
+        description: 'Apache AGE 产品全景、变更研判与自由探索路径',
+        permission: 'ai:assistant:use',
+      },
+      {
+        label: '人脸认证安全',
+        icon: 'shield-check',
+        path: '/account/security',
+        description: '128 维免账号刷脸录入、隐私管控与管理员状态管理',
+      },
+      {
+        label: 'Dify 质检工作流',
+        icon: 'activity',
+        path: '/ai/dify',
+        featured: true,
+        description: '课堂质检预设、编排执行报告与真实节点轨迹',
+        permission: 'ai:assistant:use',
+      },
       { label: '预警中心', icon: 'bell', path: '/ai/alert', permission: 'ai:assistant:use' },
       {
         label: '可视化大屏',

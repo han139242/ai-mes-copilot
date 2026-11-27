@@ -1,6 +1,7 @@
 <script setup>
 import { computed } from 'vue';
 import AppIcon from '@/components/common/AppIcon.vue';
+import { manufacturingNodeCaption, manufacturingNodeLabel, nameManufacturingNodes } from '@/utils/manufacturing-graph';
 
 const props = defineProps({
   mode: { type: String, required: true },
@@ -12,7 +13,7 @@ const props = defineProps({
 });
 const emit = defineEmits(['open-source', 'select', 'summary', 'review', 'question']);
 
-const nodesById = computed(() => new Map(props.graph.nodes.map((node) => [String(node.id), node])));
+const nodesById = computed(() => new Map(nameManufacturingNodes(props.graph).map((node) => [String(node.id), node])));
 const selectedNode = computed(() => props.selection?.kind === 'node' ? nodesById.value.get(String(props.selection.id)) : null);
 const selectedEdge = computed(() => props.selection?.kind === 'edge'
   ? props.graph.edges.find(({ id }) => String(id) === String(props.selection.id)) : null);
@@ -47,10 +48,14 @@ function sourceKey(source) {
   return [source.documentId, source.version, source.hash, source.locator].join('|');
 }
 function nodeLabel(id) {
-  return nodesById.value.get(String(id))?.label || '';
+  return manufacturingNodeCaption(nodesById.value.get(String(id)));
 }
 function relatedLabel(edge) {
   return nodeLabel(String(edge.source) === String(selectedNode.value?.id) ? edge.target : edge.source);
+}
+function relationSummary(edge) {
+  const labels = (edge.relationLabel || edge.label || '').split(/[,，、]+/).map((label) => label.trim()).filter(Boolean);
+  return labels.length > 2 ? labels.slice(0, 2).join('、') + ' 等 ' + labels.length + ' 项' : labels.join('、');
 }
 function select(kind, id) {
   if (id) emit('select', { kind, id });
@@ -70,56 +75,57 @@ function askWithEvidence() {
     </header>
     <template v-if="selected">
       <div class="manufacturing-fact">
-        <strong v-if="selectedNode">{{ selectedNode.label }}</strong>
+        <strong v-if="selectedNode">{{ manufacturingNodeLabel(selectedNode) }}</strong>
         <strong v-else>{{ nodeLabel(selectedEdge.source) }} · {{ nodeLabel(selectedEdge.target) }}</strong>
-        <span>{{ selectedNode?.type || selectedEdge?.relationLabel || selectedEdge?.label }}</span>
+        <span>{{ selectedNode?.displayName ? [selectedNode.label, selectedNode.type].filter(Boolean).join(' · ') :
+          selectedNode?.type || selectedEdge?.relationLabel || selectedEdge?.label }}</span>
       </div>
     </template>
     <template v-else-if="mode === 'eco' && review">
       <div class="manufacturing-fact" :class="{ 'is-pending': review.status?.label }">
         <strong>{{ reviewConclusion }}</strong>
         <span v-if="review.current?.length === 1 && review.candidate?.length === 1">
-          {{ review.current[0].node.label }} 仍生效，{{ review.candidate[0].node.label }} 为候选变更。
+          {{ manufacturingNodeCaption(review.current[0].node) }} 仍生效，{{ manufacturingNodeCaption(review.candidate[0].node) }} 为候选变更。
         </span>
-        <span v-else>{{ review.node?.label }}</span>
+        <span v-else>{{ manufacturingNodeCaption(review.node) }}</span>
       </div>
       <div v-if="review.current?.length || review.candidate?.length" class="manufacturing-materials">
         <div v-if="review.current?.length">
           <span>当前生效</span>
           <button v-for="item in review.current" :key="item.node.id" type="button" @click="select('edge', item.edge?.id)">
-            {{ item.node.label }}
+            {{ manufacturingNodeCaption(item.node) }}
           </button>
         </div>
         <div v-if="review.candidate?.length">
           <span>候选变更</span>
           <button v-for="item in review.candidate" :key="item.node.id" class="candidate-material" type="button"
             @click="select('edge', item.edge?.id)">
-            {{ item.node.label }}
+            {{ manufacturingNodeCaption(item.node) }}
           </button>
         </div>
       </div>
       <div v-if="review.affected?.length" class="manufacturing-rows">
         <h4>需要复核</h4>
         <button v-for="item in review.affected.slice(0, 6)" :key="item.node.id" type="button" @click="select('edge', item.edge?.id)">
-          <span>{{ item.node.label }} <small>{{ item.node.type }}</small></span><AppIcon name="arrow" :size="14" />
+          <span>{{ manufacturingNodeCaption(item.node) }}</span><AppIcon name="arrow" :size="14" />
         </button>
       </div>
       <div v-if="review.excluded?.length" class="manufacturing-rows manufacturing-excluded">
         <h4>明确不涉及</h4>
         <button v-for="item in review.excluded" :key="item.node.id" type="button" @click="select('edge', item.edge?.id)">
-          <span>{{ item.node.label }}</span><AppIcon name="arrow" :size="14" />
+          <span>{{ manufacturingNodeCaption(item.node) }}</span><AppIcon name="arrow" :size="14" />
         </button>
       </div>
     </template>
     <template v-else-if="mode === 'product' && choices.length">
       <div class="manufacturing-fact">
-        <strong>沿型号查看制造关系</strong>
+        <strong>选择要核对的型号</strong>
         <span>选择型号、物料或工序，核对它的关联和原文。</span>
       </div>
       <div class="manufacturing-rows">
         <h4>已识别型号</h4>
         <button v-for="choice in choices" :key="choice.id" type="button" @click="select('node', choice.id)">
-          <span>{{ choice.label }}</span><AppIcon name="arrow" :size="14" />
+          <span>{{ nodeLabel(choice.id) || choice.label }}</span><AppIcon name="arrow" :size="14" />
         </button>
       </div>
     </template>
@@ -139,10 +145,11 @@ function askWithEvidence() {
       </button>
     </div>
     <p v-else-if="selected" class="manufacturing-note">这条记录暂无可回查的原文。</p>
-    <div v-if="related.length" class="manufacturing-rows">
+    <div v-if="related.length" class="manufacturing-rows manufacturing-related">
       <h4>画布中的关联</h4>
       <button v-for="edge in related" :key="edge.id" type="button" @click="select('edge', edge.id)">
-        <span>{{ relatedLabel(edge) }} <small>{{ edge.relationLabel || edge.label }}</small></span>
+        <strong>{{ relatedLabel(edge) }}</strong>
+        <small :title="edge.relationLabel || edge.label">{{ relationSummary(edge) }}</small>
         <AppIcon name="arrow" :size="14" />
       </button>
     </div>
@@ -216,6 +223,16 @@ function askWithEvidence() {
   font-size: 12px;
 }
 .manufacturing-rows button small { color: var(--mes-text-secondary); font-size: 11px; }
+.manufacturing-related button {
+  display: grid;
+  grid-template-columns: minmax(68px, 1fr) minmax(0, 2fr) auto;
+  gap: 8px;
+  min-height: 29px;
+  padding-block: 3px;
+  border-bottom: 1px solid var(--mes-border);
+}
+.manufacturing-related button strong { font-weight: 650; overflow-wrap: anywhere; }
+.manufacturing-related button small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .manufacturing-excluded { padding-top: 8px; border-top: 1px solid var(--mes-border); }
 .manufacturing-sources { gap: 6px; }
 .manufacturing-sources button, .manufacturing-review-button {
