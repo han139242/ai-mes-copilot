@@ -311,12 +311,59 @@ test('interactive graph adds and removes available neighbors and renders text-on
   assert.deepEqual(c.displayedGraph.value.edges, []);
   assert.match(c.branchNotice.value, /已收起/);
 
-  const option = c.buildOption();
+  const option = c.buildOption(true);
   const tooltip = option.tooltip;
   assert.equal(tooltip.renderMode, 'richText');
   assert.match(tooltip.formatter({ data: { record: { id: '1', label: '测试标签', type: '物料' } } }), /测试标签 · 物料/);
+  assert.equal(option.series[0].layout, 'none');
   assert.equal(option.series[0].roam, 'move');
   assert.equal(option.series[0].roamTrigger, 'global');
-  assert.equal(option.series[0].force.initLayout, 'circular');
-  assert.ok(option.series[0].force.repulsion >= 900);
+  assert.equal(option.series[0].draggable, true);
+  assert.equal(option.series[0].zoom, 1);
+});
+
+test('interactive graph deterministic layout keeps disconnected components compact and never collapses on selection', async (t) => {
+  const nodes = Array.from({ length: 16 }, (_, i) => ({
+    id: `n${i}`,
+    properties: { entity_id: `N-${i}`, entity_type: i % 2 ? '产品' : '物料' },
+  }));
+  // Main connected cluster (n0..n11) + disconnected cluster (n12..n15)
+  const edges = [
+    ...Array.from({ length: 11 }, (_, i) => ({
+      id: `e${i}`, source: `n${Math.floor(i / 2)}`, target: `n${i + 1}`, properties: { keywords: '关联' },
+    })),
+    { id: 'd1', source: 'n12', target: 'n13', properties: { keywords: '关联' } },
+    { id: 'd2', source: 'n13', target: 'n14', properties: { keywords: '关联' } },
+    { id: 'd3', source: 'n14', target: 'n15', properties: { keywords: '关联' } },
+  ];
+  const props = vue.reactive({
+    value: { ...published, nodes, edges },
+    publishedValue: { ...published, nodes, edges },
+    documents: [],
+  });
+  const { c, dispose } = interactiveGraph(props);
+  t.after(dispose);
+
+  const initial = c.buildOption(true);
+  const pts = initial.series[0].data.map((d) => [d.x, d.y]);
+  assert.equal(pts.length, 16);
+  for (const [x, y] of pts) {
+    assert.ok(Number.isFinite(x) && Number.isFinite(y));
+  }
+  // No two nodes should collapse on top of each other
+  for (let i = 0; i < pts.length; i += 1) {
+    for (let j = i + 1; j < pts.length; j += 1) {
+      const dist = Math.hypot(pts[i][0] - pts[j][0], pts[i][1] - pts[j][1]);
+      assert.ok(dist >= 55, `nodes ${i} and ${j} are too close: ${dist}`);
+    }
+  }
+  // Selecting a node preserves identical coordinates and zoom=1 (no collapse)
+  c.selected.value = { kind: 'node', id: 'n0', record: c.displayedGraph.value.nodes[0] };
+  const afterSelect = c.buildOption(false);
+  assert.equal(afterSelect.series[0].layout, 'none');
+  assert.equal(afterSelect.series[0].zoom, 1);
+  assert.deepEqual(
+    afterSelect.series[0].data.map((d) => [d.x, d.y]),
+    pts,
+  );
 });

@@ -81,9 +81,9 @@ let wheelInput;
 let lastTopologyKey = '';
 let pointerDownPos = null;
 let suppressBlankClickUntil = 0;
-let pendingAutoFit = false;
-let autoFitTimer = null;
-const pinnedPositions = new Map();
+let suppressNodeClickUntil = 0;
+let cameraAnchorId = '';
+let nodePositions = new Map();
 
 function normalize(value) {
   const graph = normalizeKnowledgeGraph(value, props.documents);
@@ -446,7 +446,6 @@ function askAboutPath() {
 
 function zoomBy(factor, originX = chart?.getWidth() / 2, originY = chart?.getHeight() / 2) {
   if (!chart) return;
-  cancelAutoFit();
   chart.dispatchAction({
     type: 'graphRoam',
     zoom: factor,
@@ -457,83 +456,289 @@ function zoomBy(factor, originX = chart?.getWidth() / 2, originY = chart?.getHei
   zoomPercent.value = Math.round(current * 100);
 }
 
-function cancelAutoFit() {
-  pendingAutoFit = false;
-  if (autoFitTimer !== null) {
-    clearTimeout(autoFitTimer);
-    autoFitTimer = null;
-  }
-}
-
 function topologyKeyOf(nodes, edges) {
   return `${layoutMode.value}|${nodes.map((n) => n.id).join(',')}|${edges.map((e) => e.id).join(',')}`;
 }
 
-function snapshotNodePositions() {
-  const positions = new Map();
-  const series = chart?.getModel?.()?.getSeriesByIndex(0);
-  const data = series?.getData?.();
-  if (!data?.count?.()) return positions;
-  data.each((index) => {
-    const id = data.getId(index);
-    const pt = data.getItemLayout(index);
-    if (id != null && Array.isArray(pt) && pt.length >= 2 && Number.isFinite(pt[0]) && Number.isFinite(pt[1])) {
-      positions.set(id, [pt[0], pt[1]]);
+/**
+ * 确定性分连通分量力导向 + 中文标签防重叠排布（纯 JS 计算，配合 ECharts layout:'none'）。
+ * 彻底消除 ECharts 运行时 force 模拟导致的：
+ * 1) 孤立分量飞远后被缩放压成 32% 小团；
+ * 2) 拖拽节点松手回弹或触发重排；
+ * 3) 点击节点/切换边标签时坐标体系切换引发的双重缩放坍缩。
+ */
+function computeForcePositions(nodes, edges) {
+  const result = new Map();
+  if (!nodes.length) return result;
+  if (nodes.length === 1) {
+    result.set(nodes[0].id, [0, 0]);
+    return result;
+  }
+
+  const adj = new Map(nodes.map((n) => [n.id, new Set()]));
+  for (const e of edges) {
+    if (adj.has(e.source) && adj.has(e.target) && e.source !== e.target) {
+      adj.get(e.source).add(e.target);
+      adj.get(e.target).add(e.source);
     }
+  }
+
+  // 1. 拆分为连通分量，大分量在前，孤立/小分量统一紧凑排布在右侧，避免被斥力推飞
+  const visited = new Set();
+  const components = [];
+  for (const node of nodes) {
+    if (visited.has(node.id)) continue;
+    const comp = [];
+    const queue = [node];
+    visited.add(node.id);
+    while (queue.length) {
+      const cur = queue.shift();
+      comp.push(cur);
+      for (const nextId of adj.get(cur.id) || []) {
+        if (!visited.has(nextId)) {
+          visited.add(nextId);
+          const nextNode = nodes.find((n) => n.id === nextId);
+          if (nextNode) queue.push(nextNode);
+        }
+      }
+    }
+    components.push(comp);
+  }
+  components.sort((a, b) => b.length - a.length);
+
+  const compLayouts = components.map((comp) => {
+    const k = comp.length;
+    if (k === 1) {
+      return {
+        coords: new Map([[comp[0].id, [0, 0]]]),
+        width: 110,
+        height: 70,
+      };
+    }
+
+    const sorted = [...comp].sort(
+      (a, b) => (a.type || '').localeCompare(b.type || '') || (adj.get(b.id)?.size || 0) - (adj.get(a.id)?.size || 0),
+    );
+    const idSet = new Set(sorted.map((n) => n.id));
+    const compEdges = edges.filter((e) => idSet.has(e.source) && idSet.has(e.target) && e.source !== e.target);
+
+    const idealLen = Math.max(125, Math.min(175, 105 + Math.sqrt(k) * 14));
+    const initRadius = Math.max(120, (k * 38) / (2 * Math.PI));
+    const pos = new Map();
+    sorted.forEach((n, idx) => {
+      const angle = (2 * Math.PI * idx) / k - Math.PI / 2;
+      const deg = adj.get(n.id)?.size || 0;
+      // 核心高连接度节点初始略靠内，减少交叉
+      const r = deg >= 4 ? initRadius * 0.58 : initRadius;
+      pos.set(n.id, [Math.cos(angle) * r, Math.sin(angle) * r]);
+    });
+
+    const iterations = k > 60 ? 130 : 180;
+    const minSepX = 114;
+    const minSepY = 66;
+    for (let iter = 0; iter < iterations; iter += 1) {
+      const temp = idealLen * 0.45 * (1 - iter / iterations) + 1.5;
+      const disp = new Map(sorted.map((n) => [n.id, [0, 0]]));
+
+      for (let i = 0; i < k; i += 1) {
+        const idA = sorted[i].id;
+        const [ax, ay] = pos.get(idA);
+        const da = disp.get(idA);
+        for (let j = i + 1; j < k; j += 1) {
+          const idB = sorted[j].id;
+          const [bx, by] = pos.get(idB);
+          let dx = ax - bx;
+          let dy = ay - by;
+          const distSq = dx * dx + dy * dy;
+          const dist = Math.sqrt(distSq) || 0.01;
+          if (dist < 0.02) {
+            dx = ((i + 1) % 3 - 1) * 0.5;
+            dy = ((j + 1) % 3 - 1) * 0.5;
+          }
+          let force = (idealLen * idealLen) / dist;
+          // 针对中文宽标签做额外椭圆排斥
+          if (Math.abs(dx) < minSepX && Math.abs(dy) < minSepY) {
+            force *= 1.85;
+          }
+          const fx = (dx / dist) * force;
+          const fy = (dy / dist) * force;
+          da[0] += fx;
+          da[1] += fy;
+          const db = disp.get(idB);
+          db[0] -= fx;
+          db[1] -= fy;
+        }
+      }
+
+      for (const e of compEdges) {
+        const pA = pos.get(e.source);
+        const pB = pos.get(e.target);
+        if (!pA || !pB) continue;
+        const dx = pA[0] - pB[0];
+        const dy = pA[1] - pB[1];
+        const dist = Math.hypot(dx, dy) || 0.01;
+        const force = (dist * dist) / (idealLen * 1.15);
+        const fx = (dx / dist) * force;
+        const fy = (dy / dist) * force;
+        const da = disp.get(e.source);
+        const db = disp.get(e.target);
+        da[0] -= fx;
+        da[1] -= fy;
+        db[0] += fx;
+        db[1] += fy;
+      }
+
+      for (const n of sorted) {
+        const p = pos.get(n.id);
+        const d = disp.get(n.id);
+        // 温和向心引力，防止叶节点漂移过远
+        d[0] -= p[0] * 0.045;
+        d[1] -= p[1] * 0.045;
+        const len = Math.hypot(d[0], d[1]) || 1;
+        const step = Math.min(len, temp);
+        p[0] += (d[0] / len) * step;
+        p[1] += (d[1] / len) * step;
+      }
+    }
+
+    // 2. 确定性中文标签盒防重叠微调
+    for (let pass = 0; pass < 32; pass += 1) {
+      let moved = false;
+      for (let i = 0; i < k; i += 1) {
+        const pA = pos.get(sorted[i].id);
+        for (let j = i + 1; j < k; j += 1) {
+          const pB = pos.get(sorted[j].id);
+          const dx = pA[0] - pB[0];
+          const dy = pA[1] - pB[1];
+          const overlapX = minSepX - Math.abs(dx);
+          const overlapY = minSepY - Math.abs(dy);
+          if (overlapX > 0 && overlapY > 0) {
+            moved = true;
+            if (overlapX < overlapY) {
+              const push = (overlapX * 0.52) * (dx >= 0 ? 1 : -1);
+              pA[0] += push;
+              pB[0] -= push;
+            } else {
+              const push = (overlapY * 0.52) * (dy >= 0 ? 1 : -1);
+              pA[1] += push;
+              pB[1] -= push;
+            }
+          }
+        }
+      }
+      if (!moved) break;
+    }
+
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    for (const [x, y] of pos.values()) {
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+    }
+    const normalizedCoords = new Map();
+    for (const [id, [x, y]] of pos.entries()) {
+      normalizedCoords.set(id, [x - minX, y - minY]);
+    }
+    return {
+      coords: normalizedCoords,
+      width: Math.max(110, maxX - minX + 110),
+      height: Math.max(70, maxY - minY + 70),
+    };
   });
-  return positions;
+
+  // 3. 将主分量置于左侧核心，小分量整齐排在右侧一列（而非推到数千像素外）
+  const main = compLayouts[0];
+  for (const [id, [x, y]] of main.coords.entries()) {
+    result.set(id, [x, y]);
+  }
+  let sideY = 0;
+  const sideX = main.width + 64;
+  for (let i = 1; i < compLayouts.length; i += 1) {
+    const comp = compLayouts[i];
+    for (const [id, [x, y]] of comp.coords.entries()) {
+      result.set(id, [sideX + x, sideY + y]);
+    }
+    sideY += comp.height + 52;
+  }
+  return result;
+}
+
+function computeCircularPositions(nodes) {
+  const result = new Map();
+  if (!nodes.length) return result;
+  if (nodes.length === 1) {
+    result.set(nodes[0].id, [0, 0]);
+    return result;
+  }
+  const ordered = [...nodes].sort(
+    (a, b) => (a.type || '').localeCompare(b.type || '') || (degreeById.value.get(b.id) || 0) - (degreeById.value.get(a.id) || 0),
+  );
+  const radius = Math.max(220, (ordered.length * 64) / (2 * Math.PI));
+  ordered.forEach((node, idx) => {
+    const angle = (2 * Math.PI * idx) / ordered.length - Math.PI / 2;
+    result.set(node.id, [Math.cos(angle) * radius, Math.sin(angle) * radius]);
+  });
+  return result;
+}
+
+function ensureLayoutPositions(nodes, edges, fresh = false) {
+  const nextTopology = topologyKeyOf(nodes, edges);
+  const topologyChanged = fresh || nextTopology !== lastTopologyKey;
+  if (!topologyChanged && nodes.every((n) => nodePositions.has(n.id))) {
+    return { topologyChanged: false };
+  }
+  if (layoutMode.value === 'circular') {
+    nodePositions = computeCircularPositions(nodes);
+    return { topologyChanged: true };
+  }
+  if (fresh || !nodePositions.size) {
+    nodePositions = computeForcePositions(nodes, edges);
+    return { topologyChanged: true };
+  }
+  // 增量展开邻居时保留已有节点坐标，仅在父节点附近放置新增节点
+  const computed = computeForcePositions(nodes, edges);
+  const next = new Map();
+  let sumX = 0;
+  let sumY = 0;
+  let keptCount = 0;
+  for (const n of nodes) {
+    const existing = nodePositions.get(n.id);
+    if (existing) {
+      next.set(n.id, existing);
+      sumX += existing[0];
+      sumY += existing[1];
+      keptCount += 1;
+    }
+  }
+  if (!keptCount) {
+    nodePositions = computed;
+    return { topologyChanged: true };
+  }
+  const cx = sumX / keptCount;
+  const cy = sumY / keptCount;
+  let addedIdx = 0;
+  for (const n of nodes) {
+    if (next.has(n.id)) continue;
+    const neighborEdge = edges.find((e) => (e.source === n.id && next.has(e.target)) || (e.target === n.id && next.has(e.source)));
+    const anchorId = neighborEdge ? (neighborEdge.source === n.id ? neighborEdge.target : neighborEdge.source) : null;
+    const anchor = anchorId ? next.get(anchorId) : [cx, cy];
+    const angle = (addedIdx * 2.39996) % (2 * Math.PI);
+    const radius = 135 + Math.floor(addedIdx / 6) * 55;
+    next.set(n.id, [anchor[0] + Math.cos(angle) * radius, anchor[1] + Math.sin(angle) * radius]);
+    addedIdx += 1;
+  }
+  nodePositions = next;
+  return { topologyChanged: true };
 }
 
 function fitViewport() {
   if (!chart) return;
-  const series = chart.getModel?.()?.getSeriesByIndex(0);
-  const data = series?.getData?.();
-  const coordinate = series?.coordinateSystem;
-  if (!data?.count?.() || !coordinate?.dataToPoint) return;
-  const positions = [];
-  const pixels = [];
-  data.each((index) => {
-    const pos = data.getItemLayout(index);
-    if (!Array.isArray(pos) || pos.length < 2 || !pos.every(Number.isFinite)) return;
-    positions.push(pos);
-    pixels.push(coordinate.dataToPoint(pos));
-  });
-  if (!positions.length) return;
-  const width = chart.getWidth();
-  const height = chart.getHeight();
-  const xs = pixels.map((p) => p[0]);
-  const ys = pixels.map((p) => p[1]);
-  const spanX = Math.max(1, Math.max(...xs) - Math.min(...xs));
-  const spanY = Math.max(1, Math.max(...ys) - Math.min(...ys));
-  // 预留顶部统计浮层与右下角缩放控件的安全边距
-  const availW = Math.max(120, width - 130);
-  const availH = Math.max(120, height - 150);
-  const scale = positions.length === 1 ? 1 : Math.min(1.25, availW / spanX, availH / spanY);
-  const currentZoom = chart.getOption()?.series?.[0]?.zoom || 1;
-  const nextZoom = Math.max(0.32, Math.min(2.2, currentZoom * scale));
-  const dataXs = positions.map((p) => p[0]);
-  const dataYs = positions.map((p) => p[1]);
-  const center = [(Math.min(...dataXs) + Math.max(...dataXs)) / 2, (Math.min(...dataYs) + Math.max(...dataYs)) / 2];
-  chart.setOption({ series: [{ zoom: nextZoom, center }] });
-  const [cx, cy] = chart.getModel().getSeriesByIndex(0).coordinateSystem.dataToPoint(center);
-  chart.dispatchAction({
-    type: 'graphRoam',
-    dx: width / 2 - cx,
-    dy: (height + 16) / 2 - cy,
-  });
-  const finalZoom = chart.getOption()?.series?.[0]?.zoom || nextZoom;
-  zoomPercent.value = Math.round(finalZoom * 100);
-}
-
-function scheduleAutoFit() {
-  cancelAutoFit();
-  pendingAutoFit = true;
-  autoFitTimer = setTimeout(() => {
-    autoFitTimer = null;
-    if (!pendingAutoFit || !chart) return;
-    pendingAutoFit = false;
-    fitViewport();
-  }, 420);
+  chart.setOption({ series: [{ zoom: 1, center: ['50%', '50%'] }] });
+  zoomPercent.value = 100;
 }
 
 function captureDraggedNode(event) {
@@ -554,8 +759,14 @@ function captureDraggedNode(event) {
   const id = data.getId(index);
   const pt = data.getItemLayout(index);
   if (id == null || !Array.isArray(pt) || pt.length < 2 || !pt.every(Number.isFinite)) return;
-  cancelAutoFit();
-  pinnedPositions.set(id, [pt[0], pt[1]]);
+  const prev = nodePositions.get(id);
+  const movedDist = prev ? Math.hypot(pt[0] - prev[0], pt[1] - prev[1]) * (series.option.zoom || 1) : 0;
+  if (movedDist < 3) return;
+  nodePositions.set(id, [pt[0], pt[1]]);
+  // 锚定另一个未移动节点，防止拖拽扩展包围盒后下次刷新视角偏移
+  const otherId = [...nodePositions.keys()].find((key) => key !== id);
+  cameraAnchorId = otherId || '';
+  suppressNodeClickUntil = performance.now() + 260;
   suppressBlankClickUntil = performance.now() + 260;
 }
 
@@ -588,8 +799,8 @@ function onGraphKeydown(event) {
 }
 
 function resetCameraAndLayout() {
-  cancelAutoFit();
-  pinnedPositions.clear();
+  cameraAnchorId = '';
+  nodePositions = new Map();
   lastTopologyKey = '';
   layoutSeed += 1;
   zoomPercent.value = 100;
@@ -598,6 +809,7 @@ function resetCameraAndLayout() {
 
 function buildOption(fresh = false) {
   const { nodes, edges } = displayedGraph.value;
+  ensureLayoutPositions(nodes, edges, fresh);
   const colors = graphTheme.value;
   const pathColor = colors.status.running;
   const focusColor = colors.palette[0];
@@ -605,11 +817,6 @@ function buildOption(fresh = false) {
   const maxDegree = Math.max(1, ...nodes.map((n) => degreeById.value.get(n.id) || 1));
   const highlightNodes = focusHighlightSet.value;
   const hasPath = pathNodeIds.value.size > 0;
-  const currentTopology = topologyKeyOf(nodes, edges);
-  const existingPositions = !fresh && chart ? snapshotNodePositions() : new Map();
-  const styleOnlyUpdate = Boolean(
-    !fresh && chart && currentTopology === lastTopologyKey && existingPositions.size === nodes.length && nodes.length > 0,
-  );
 
   // 为双向或重复边分配不同曲率，避免重叠
   const pairCount = new Map();
@@ -630,17 +837,16 @@ function buildOption(fresh = false) {
     const isPathNode = pathNodeIds.value.has(node.id);
     const isFocused = !highlightNodes || highlightNodes.has(node.id);
     const isTypeMuted = Boolean(activeType.value && (node.type || '其他') !== activeType.value && !isSelected);
-    const size = Math.round(22 + (deg / maxDegree) * 20) + (isSelected ? 6 : isPathNode ? 4 : 0);
-    const pinned = !fresh && layoutMode.value === 'force' ? pinnedPositions.get(node.id) : null;
-    const preserved = !fresh ? (pinned || existingPositions.get(node.id)) : null;
+    const size = Math.round(22 + (deg / maxDegree) * 18) + (isSelected ? 6 : isPathNode ? 4 : 0);
+    const [x, y] = nodePositions.get(node.id) || [0, 0];
 
     return {
       id: node.id,
       name: node.label,
       record: node,
       value: deg,
-      ...(preserved ? { x: preserved[0], y: preserved[1] } : {}),
-      ...(pinned ? { fixed: true } : {}),
+      x,
+      y,
       symbol: 'circle',
       symbolSize: size,
       itemStyle: {
@@ -711,12 +917,9 @@ function buildOption(fresh = false) {
   });
 
   const existingSeries = !fresh && chart ? chart.getOption()?.series?.[0] : null;
-  const initialZoom = nodes.length > 28 ? 0.78 : nodes.length > 18 ? 0.9 : 1.05;
 
   return {
-    animation: !styleOnlyUpdate,
-    animationDuration: 320,
-    animationDurationUpdate: 220,
+    animation: false,
     backgroundColor: 'transparent',
     textStyle: { fontFamily: colors.fontFamily, fontSize: colors.fontSize },
     tooltip: {
@@ -745,27 +948,20 @@ function buildOption(fresh = false) {
       {
         id: `kg-network-${layoutMode.value}-${layoutSeed}`,
         type: 'graph',
-        layout: styleOnlyUpdate ? 'none' : layoutMode.value,
+        layout: 'none',
+        left: 44,
+        right: 44,
+        top: 64,
+        bottom: 48,
         roam: 'move',
         roamTrigger: 'global',
         draggable: true,
-        scaleLimit: { min: 0.3, max: 3.5 },
-        zoom: fresh ? initialZoom : (existingSeries?.zoom || initialZoom),
-        center: fresh ? undefined : existingSeries?.center,
+        scaleLimit: { min: 0.35, max: 3.5 },
+        zoom: fresh ? 1 : (existingSeries?.zoom || 1),
+        center: fresh ? ['50%', '50%'] : (existingSeries?.center || ['50%', '50%']),
         // LightRAG sorts endpoints for undirected relationships.
         edgeSymbol: ['none', 'none'],
         labelLayout: { moveOverlap: 'shiftY' },
-        force: {
-          initLayout: 'circular',
-          repulsion: nodes.length > 25 ? 1280 : 920,
-          edgeLength: nodes.length > 25 ? [145, 240] : [130, 210],
-          gravity: 0.055,
-          friction: 0.6,
-          layoutAnimation: true,
-        },
-        circular: {
-          rotateLabel: false,
-        },
         emphasis: {
           focus: hasPath ? 'none' : 'adjacency',
           scale: 1.12,
@@ -785,21 +981,21 @@ function buildOption(fresh = false) {
 
 function renderChart(fresh = false) {
   if (!canvasEl.value || !canvasEl.value.clientWidth || !canvasEl.value.clientHeight) return;
-  if (fresh) pinnedPositions.clear();
   if (!chart) {
     chart = init(canvasEl.value, null, { renderer: 'canvas' });
     chart.on('click', (params) => {
+      if (performance.now() < suppressNodeClickUntil) return;
       const rec = params.data?.record;
       if (!rec) return;
       if (params.dataType === 'edge') selectEdge(rec);
       else selectNode(rec);
     });
     chart.on('dblclick', (params) => {
+      if (performance.now() < suppressNodeClickUntil) return;
       const rec = params.data?.record;
       if (params.dataType === 'node' && rec) toggleNeighbors(rec);
     });
     chart.on('graphroam', () => {
-      cancelAutoFit();
       const z = chart?.getOption()?.series?.[0]?.zoom || 1;
       zoomPercent.value = Math.round(z * 100);
     });
@@ -820,16 +1016,31 @@ function renderChart(fresh = false) {
       }
     });
   }
+  const anchorPoint = (id) => {
+    const series = chart?.getModel?.()?.getSeriesByIndex(0);
+    const pt = series?.getGraph?.()?.getNodeById(id)?.getLayout?.();
+    return pt && series.coordinateSystem?.dataToPoint ? series.coordinateSystem.dataToPoint(pt) : null;
+  };
+  const anchor = !fresh && cameraAnchorId ? cameraAnchorId : '';
+  const prevAnchor = anchor ? anchorPoint(anchor) : null;
+  cameraAnchorId = '';
+
   const { nodes, edges } = displayedGraph.value;
-  const nextTopology = topologyKeyOf(nodes, edges);
-  const topologyChanged = fresh || nextTopology !== lastTopologyKey;
   chart.setOption(buildOption(fresh), fresh);
-  lastTopologyKey = nextTopology;
+  lastTopologyKey = topologyKeyOf(nodes, edges);
+
+  if (prevAnchor) {
+    const nextAnchor = anchorPoint(anchor);
+    if (nextAnchor) {
+      chart.dispatchAction({
+        type: 'graphRoam',
+        dx: prevAnchor[0] - nextAnchor[0],
+        dy: prevAnchor[1] - nextAnchor[1],
+      });
+    }
+  }
   const z = chart.getOption()?.series?.[0]?.zoom || 1;
   zoomPercent.value = Math.round(z * 100);
-  if (topologyChanged && nodes.length > 1) {
-    scheduleAutoFit();
-  }
 }
 
 onMounted(async () => {
@@ -850,7 +1061,6 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   searchSequence += 1;
-  cancelAutoFit();
   pendingBranches.value = new Map();
   if (wheelFrame !== null) cancelAnimationFrame(wheelFrame);
   resizeObserver?.disconnect();
