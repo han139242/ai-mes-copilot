@@ -86,7 +86,6 @@ const PrivateKnowledge = defineAsyncComponent(() => import('./private-knowledge.
 const knowledgePanel = ref();
 const evidencePanel = ref(null);
 const evidenceHeading = ref();
-const workbenchSplit = ref();
 const conversationScroll = ref();
 const composer = ref();
 const sourceChoice = ref(route.query.scope === 'knowledge' ? 'knowledge' : 'auto');
@@ -612,7 +611,7 @@ const welcomeQueries = computed(() =>
     : activeCapability.value.quickPrompts.map((prompt) => ({ icon: activeCapability.value.icon, prompt })),
 );
 
-// 目录和首屏入口均从当前账号可用的后端命令筛出。
+// 目录和置顶入口均从当前账号可用的后端命令筛出。
 const catalogLoading = computed(() => !previewMode && ['idle', 'loading'].includes(businessCommandsState.value));
 const catalogError = computed(() => businessCommandsState.value === 'error');
 const pinnedActions = ref([]);
@@ -691,7 +690,7 @@ function togglePinnedAction(key) {
   } else if (current.length < workbenchShortcutLimit) {
     pinnedActions.value = [...current, key];
   } else {
-    ElMessage.info(`首屏最多置顶 ${workbenchShortcutLimit} 项，请先取消一项`);
+    ElMessage.info(`最多置顶 ${workbenchShortcutLimit} 项，请先取消一项`);
     return;
   }
   try {
@@ -1527,7 +1526,6 @@ async function askKnowledge(content, decision, followup, options = {}) {
   const context = decision.reason === 'follow-up' ? followup : null;
   const library = options.explicitLibrary || resolvedDocumentLibrary(source, document, context);
   const retrievalMode = options.explicitRetrievalMode || retrievalChoice.value;
-  const panelWasClosed = !evidencePanel.value;
   const scoped = document || (context?.library === library ? context?.sourceScope : null);
   const previous = context?.valid !== false && context?.library === library
     && (context.sourceScope?.documentId || null) === (scoped?.documentId || null)
@@ -1570,10 +1568,6 @@ async function askKnowledge(content, decision, followup, options = {}) {
     const keys = new Set(rows.map(({ key }) => key));
     knowledgeTurns.value = [...knowledgeTurns.value.filter(({ key }) => !keys.has(key)), ...rows];
     refreshPrivateSessionTitles();
-    if (panelWasClosed && !evidencePanel.value && panel.hasWorkbenchRelationships(rows[1])
-      && workbenchSplit.value?.clientWidth > 790) {
-      showKnowledgeView('answer', { message: rows[1], keepFocus: true });
-    }
   } catch (error) {
     if (current()) {
       pushKnowledgeFailure(request, error?.message || '资料问答未完成，可恢复原问题或按原条件重试。');
@@ -1768,10 +1762,10 @@ onBeforeUnmount(() => {
                 <span>模型</span><b>{{ modelLabel }}</b>
               </div>
               <div v-if="usage" class="foot-row">
-                <span>累计调用</span><b>{{ usage.totalCalls ?? 0 }}</b>
+                <span>累计调用</span><b class="mes-num">{{ usage.totalCalls ?? 0 }}</b>
               </div>
               <div v-if="usage" class="foot-row">
-                <span>估算 Token</span><b>{{ usage.estimatedTokens ?? 0 }}</b>
+                <span>估算 Token</span><b class="mes-num">{{ usage.estimatedTokens ?? 0 }}</b>
               </div>
               <div class="foot-row">
                 <span>历史</span><b>{{ historySynced ? '后台记录' : '本机记录' }}</b>
@@ -1859,16 +1853,14 @@ onBeforeUnmount(() => {
       </div>
 
       <div v-show="!showDockNotice" class="wb-split"
-        ref="workbenchSplit"
         :class="{ 'has-evidence': evidencePanel && !graphWorkspace, 'wide-evidence': evidenceWide && !graphWorkspace, 'is-graph-space': graphWorkspace }">
       <div v-show="!graphWorkspace" class="wb-content" :class="{ 'is-welcome': showWelcome }">
         <template v-if="showWelcome">
           <section class="welcome" aria-labelledby="workbench-ask-title">
             <h2 id="workbench-ask-title">
-              {{ activeCapability.id === 'general' ? 'MES 业务 · 私有 RAG · GraphRAG 统一对话' : activeCapability.label }}
+              {{ activeCapability.id === 'general' ? '有什么要查？' : activeCapability.label }}
             </h2>
             <p v-if="activeCapability.id !== 'general'">{{ activeCapability.description }}</p>
-            <p v-else>默认自动识别 MES 业务与私有知识库；点击输入框下方「提问设置」可随时切换文档 RAG、图谱 GraphRAG 或融合模式。</p>
           </section>
         </template>
         <el-scrollbar v-else ref="conversationScroll" class="chat-scroll">
@@ -2312,11 +2304,33 @@ onBeforeUnmount(() => {
           <p v-if="!showWelcome" class="compose-hint">Enter 发送 · Shift+Enter 换行</p>
         </div>
 
+        <section v-if="showWelcome" class="welcome-queries" aria-label="常用查询">
+          <div class="wb-quick-queries">
+            <button v-for="item in welcomeQueries" :key="item.prompt" type="button" :title="item.prompt"
+              :disabled="!serviceUsable || historyChanging" @click="selectQuickPrompt(item.prompt, item.selectText)">
+              <AppIcon :name="item.icon" :size="17" />
+              <span>{{ item.topic || item.label || item.prompt }}</span>
+            </button>
+          </div>
+          <details v-if="activeCapability.id === 'general'" class="welcome-examples">
+            <summary>更多示例</summary>
+            <div class="welcome-pills">
+              <button
+                v-for="example in moreQuestions"
+                :key="example"
+                type="button"
+                :disabled="!serviceUsable || historyChanging"
+                @click="selectQuickPrompt(example)"
+              >
+                {{ example }}
+              </button>
+            </div>
+          </details>
+        </section>
         <details v-if="showWelcome && !previewMode && activeCapability.id === 'general'" class="welcome-queries wb-classroom-cases">
           <summary class="wb-classroom-summary">
             <span>
-              <strong>课堂演示案例</strong>
-              <small>4 项预设（文档 RAG · GraphRAG 变更研判 · 防幻觉 · 系统追溯），点选自动切换设置</small>
+              <strong>课堂演示示例</strong>
             </span>
             <AppIcon name="chevron" :size="14" class="wb-classroom-chevron" />
           </summary>
@@ -2341,80 +2355,6 @@ onBeforeUnmount(() => {
             </button>
           </div>
         </details>
-
-        <section v-if="showWelcome" class="welcome-queries" aria-labelledby="workbench-query-label">
-          <div class="query-heading">
-            <h3 id="workbench-query-label">MES 实时业务查询</h3>
-            <span>读取 MySQL 实时工单、库存与批次追溯</span>
-          </div>
-          <div class="query-grid">
-            <button
-              v-for="item in welcomeQueries"
-              :key="item.prompt"
-              type="button"
-              class="query-item"
-              :disabled="!serviceUsable || historyChanging"
-              @click="selectQuickPrompt(item.prompt, item.selectText)"
-            >
-              <span class="query-mark"><AppIcon :name="item.icon" :size="18" /></span>
-              <span class="query-text">
-                <strong v-if="item.topic">{{ item.topic }}</strong>
-                <span>{{ item.label || item.prompt }}</span>
-              </span>
-              <AppIcon name="arrow" :size="15" class="query-arrow" />
-            </button>
-          </div>
-          <details v-if="activeCapability.id === 'general'" class="welcome-examples">
-            <summary>更多示例</summary>
-            <div class="welcome-pills">
-              <button
-                v-for="example in moreQuestions"
-                :key="example"
-                type="button"
-                :disabled="!serviceUsable || historyChanging"
-                @click="selectQuickPrompt(example)"
-              >
-                {{ example }}
-              </button>
-            </div>
-          </details>
-        </section>
-        <section v-if="showWelcome" class="front-actions" aria-labelledby="workbench-actions-title">
-          <header class="front-actions-head">
-            <div>
-              <h2 id="workbench-actions-title">快捷办理</h2>
-              <p>办理先预览，再确认执行。</p>
-            </div>
-            <button class="catalog-link" type="button" aria-haspopup="dialog" @click="openSidebar('actions')">
-              全部办理<span v-if="actionCount" class="catalog-total">{{ actionCount }}</span>
-              <AppIcon name="arrow" :size="15" />
-            </button>
-          </header>
-          <div v-if="shortcuts.length" class="front-actions-grid">
-            <button
-              v-for="item in shortcuts"
-              :key="item.flowKey"
-              type="button"
-              class="front-action"
-              :disabled="actionsDisabled"
-              @click="openActionForm(item)"
-            >
-              <span class="front-action-icon">
-                <AppIcon :name="shortcutIcons[item.code] || actionIcons[item.phaseId]" :size="18" />
-              </span>
-              <span class="front-action-label"><strong>{{ item.label }}</strong><small>{{ item.phase }}</small></span>
-              <AppIcon
-                v-if="pinnedActions.includes(item.flowKey)"
-                class="front-action-pin"
-                name="pin"
-                :size="13"
-              />
-            </button>
-          </div>
-          <p v-else class="catalog-message" role="status">
-            {{ catalogLoading ? '正在读取可办理事项…' : catalogError ? '办理目录暂未读到，可打开全部办理重试。' : '当前账号暂无办理权限。' }}
-          </p>
-        </section>
       </div>
       <aside v-if="!previewMode" v-show="evidencePanel" class="wb-evidence" aria-labelledby="wb-evidence-title" @keydown.esc.stop="closeEvidence()">
         <header v-show="!graphWorkspace" class="wb-evidence-head">
@@ -2470,13 +2410,20 @@ onBeforeUnmount(() => {
 
     <el-drawer
       v-model="sidebarOpen"
-      :title="sidebarSection === 'actions' ? '快捷办理' : '会话记录'"
-      :size="sidebarSection === 'actions' ? 'min(480px, 100vw)' : 'min(390px, 100vw)'"
+      title="对话与办理"
+      direction="ltr"
+      size="min(440px, 100vw)"
       class="wb-drawer"
       append-to-body
       @opened="focusActionSearch"
     >
       <div class="wb-body">
+        <div class="wb-drawer-switch" role="group" aria-label="会话与办理">
+          <button type="button" :aria-pressed="sidebarSection === 'history'"
+            @click="refreshPrivateSessionTitles(); openSidebar('history')">会话记录</button>
+          <button type="button" :aria-pressed="sidebarSection === 'actions'"
+            @click="openSidebar('actions'); nextTick(focusActionSearch)">快捷办理</button>
+        </div>
         <div v-if="sidebarSection === 'actions'" class="wb-group-catalog" :aria-busy="catalogLoading">
           <div class="catalog-filters">
             <label class="catalog-search">
@@ -2512,7 +2459,7 @@ onBeforeUnmount(() => {
           </div>
           <p v-else-if="!actionGroups.length" class="catalog-message">当前账号暂无可办理入口。</p>
           <p v-else-if="shortcutStorageKey" class="catalog-message" role="status">
-            置顶 {{ visiblePinnedCount }}/{{ workbenchShortcutLimit }} 项，显示在工作台首屏。
+            全部办理 <span class="mes-num">{{ actionCount }}</span> 项 · 置顶 <span class="mes-num">{{ visiblePinnedCount }}/{{ workbenchShortcutLimit }}</span>
           </p>
           <p v-if="uniqueCatalogAction" id="workbench-action-key-help" class="catalog-message" role="status">
             按 Enter 打开「{{ uniqueCatalogAction.label }}」表单。
@@ -2525,6 +2472,18 @@ onBeforeUnmount(() => {
             没有匹配的办理入口<button class="text-button" type="button" @click="actionSearch = ''">清除搜索</button>
             <button v-if="actionPhase" class="text-button" type="button" @click="actionPhase = ''">搜索全部环节</button>
           </div>
+          <section v-if="visiblePinnedCount && !actionPhase && !actionSearch.trim()" class="catalog-phase" aria-label="已置顶">
+            <h3 class="catalog-phase-title">已置顶</h3>
+            <div class="catalog-grid">
+              <button v-for="item in shortcuts.filter(({ flowKey }) => pinnedActions.includes(flowKey))"
+                :key="item.flowKey" class="command-chip wb-pinned-action" type="button" :disabled="actionsDisabled"
+                @click="openActionForm(item)">
+                <AppIcon :name="shortcutIcons[item.code] || actionIcons[item.phaseId]" :size="16" />
+                <strong>{{ item.label }}</strong>
+                <AppIcon name="chevron" :size="14" />
+              </button>
+            </div>
+          </section>
           <section v-for="group in filteredActionGroups" :key="group.id" class="catalog-phase" :aria-label="group.label">
             <h3 class="catalog-phase-title">{{ group.label }}</h3>
             <div class="catalog-grid">
@@ -2545,7 +2504,7 @@ onBeforeUnmount(() => {
                   class="catalog-pin"
                   :aria-label="`置顶 ${item.label}`"
                   :aria-pressed="pinnedActions.includes(item.flowKey)"
-                  :title="pinnedActions.includes(item.flowKey) ? '取消置顶' : '置顶到工作台'"
+                  :title="pinnedActions.includes(item.flowKey) ? '取消置顶' : '置顶到快捷办理顶部'"
                   @click="togglePinnedAction(item.flowKey)"
                 >
                   <AppIcon name="pin" :size="16" />
@@ -2619,7 +2578,7 @@ onBeforeUnmount(() => {
                   @click="openConversation(conversation.id)"
                 >
                   <span class="session-title">{{ conversation.title }}</span>
-                  <small>{{ conversationTime(conversation.updatedAt) }}</small>
+                  <small class="mes-num">{{ conversationTime(conversation.updatedAt) }}</small>
                 </button>
                 <div class="session-actions">
                   <el-tooltip content="恢复会话" placement="top">

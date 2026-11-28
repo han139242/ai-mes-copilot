@@ -1369,6 +1369,13 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .alert-page {
+  --ap-line: var(--mes-border);
+  --ap-line-soft: var(--mes-border-subtle);
+  --ap-bg: var(--mes-surface-muted);
+  --ap-panel: var(--mes-surface);
+  --ap-text-1: var(--mes-text);
+  --ap-text-2: var(--mes-text-secondary);
+  --ap-text-3: var(--mes-text-muted);
   display: flex;
   min-width: 0;
   flex-direction: column;
@@ -1377,7 +1384,7 @@ onBeforeUnmount(() => {
 
 .refresh-time {
   color: var(--ap-text-3);
-  font-size: 11px;
+  font-size: var(--mes-font-small);
   font-variant-numeric: tabular-nums;
 }
 
@@ -1387,18 +1394,18 @@ onBeforeUnmount(() => {
   gap: 7px;
   margin: 0;
   padding: 8px 11px;
-  color: var(--mes-warning, #d98a00);
-  border: 1px solid #f3e2be;
-  border-radius: 6px;
-  background: #fdf7e9;
-  font-size: 12px;
+  color: var(--mes-warning);
+  border: 1px solid var(--mes-warning-border);
+  border-radius: var(--mes-radius-sm);
+  background: var(--mes-warning-soft);
+  font-size: var(--mes-font-small);
 }
 
 .metric-strip {
   display: grid;
   grid-template-columns: repeat(6, minmax(0, 1fr));
   border: 1px solid var(--ap-line);
-  border-radius: 7px;
+  border-radius: var(--mes-radius);
   background: var(--ap-panel);
 }
 
@@ -1420,7 +1427,7 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 5px;
   color: var(--ap-text-3);
-  font-size: 11.5px;
+  font-size: var(--mes-font-small);
 }
 
 .metric-cell > strong {
@@ -1434,20 +1441,20 @@ onBeforeUnmount(() => {
 .metric-cell > strong em {
   margin-left: 5px;
   color: var(--ap-text-3);
-  font-size: 11px;
+  font-size: var(--mes-font-small);
   font-style: normal;
   font-weight: 400;
   letter-spacing: 0;
 }
 
-.metric-cell.is-success .metric-label :deep(svg) { color: var(--mes-success, #17a673); }
-.metric-cell.is-warning .metric-label :deep(svg) { color: var(--mes-warning, #d98a00); }
-.metric-cell.is-danger .metric-label :deep(svg) { color: var(--mes-danger, #d64545); }
+.metric-cell.is-success .metric-label :deep(svg) { color: var(--mes-success); }
+.metric-cell.is-warning .metric-label :deep(svg) { color: var(--mes-warning); }
+.metric-cell.is-danger .metric-label :deep(svg) { color: var(--mes-danger); }
 
 .panel {
   min-width: 0;
   border: 1px solid var(--ap-line);
-  border-radius: 7px;
+  border-radius: var(--mes-radius);
   background: var(--ap-panel);
 }
 
@@ -1512,22 +1519,22 @@ onBeforeUnmount(() => {
 }
 
 .count-pair .sep { color: var(--ap-text-3); }
-.count-pair .is-success { color: var(--mes-success, #17a673); }
-.count-pair .is-warning { color: var(--mes-warning, #d98a00); }
-.count-pair .is-danger { color: var(--mes-danger, #d64545); }
+.count-pair .is-success { color: var(--mes-success); }
+.count-pair .is-warning { color: var(--mes-warning); }
+.count-pair .is-danger { color: var(--mes-danger); }
 
 .unit-hint {
   margin-left: 4px;
   color: var(--ap-text-3);
-  font-size: 11px;
+  font-size: var(--mes-font-small);
   font-style: normal;
 }
 
 .panel :deep(.el-table) { font-size: 12.5px; }
 
 .panel :deep(.el-table th.el-table__cell) {
-  background: #f7f9fc;
-  color: #55637a;
+  background: var(--mes-surface-muted);
+  color: var(--mes-text-secondary);
   font-weight: 600;
 }
 
@@ -1537,13 +1544,13 @@ onBeforeUnmount(() => {
   justify-content: space-between;
   padding: 10px 0 12px;
   color: var(--ap-text-3);
-  font-size: 11.5px;
+  font-size: var(--mes-font-small);
 }
 
 .threshold-note {
   margin: 10px 0 14px;
   color: var(--ap-text-3);
-  font-size: 11.5px;
+  font-size: var(--mes-font-small);
   line-height: 1.7;
 }
 
@@ -1556,7 +1563,7 @@ onBeforeUnmount(() => {
 .form-unit {
   margin-left: 8px;
   color: var(--ap-text-3);
-  font-size: 11.5px;
+  font-size: var(--mes-font-small);
 }
 
 .action-field { display: flex; flex-direction: column; gap: 6px; }
@@ -1564,7 +1571,7 @@ onBeforeUnmount(() => {
 .action-tip {
   margin-left: 4px;
   font-style: normal;
-  font-size: 11px;
+  font-size: var(--mes-font-small);
 }
 .action-tip.is-off { color: var(--ap-text-3); }
 .inline-fields {
@@ -1573,12 +1580,12 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 6px;
   color: var(--ap-text-2);
-  font-size: 12px;
+  font-size: var(--mes-font-small);
 }
 
 .link-text {
-  color: var(--mes-primary, #2f6fed);
-  font-size: 12px;
+  color: var(--mes-primary);
+  font-size: var(--mes-font-small);
   text-decoration: none;
 }
 

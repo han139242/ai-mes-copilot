@@ -107,13 +107,13 @@ function openEntry(entry) {
 
 .tone-green {
   --tone-color: var(--mes-data);
-  --tone-border: #b9d7e7;
+  --tone-border: var(--mes-primary-border);
   --tone-soft: var(--mes-data-soft);
 }
 
 .tone-teal {
   --tone-color: var(--mes-data);
-  --tone-border: #b9d7e7;
+  --tone-border: var(--mes-primary-border);
   --tone-soft: var(--mes-data-soft);
 }
 
@@ -125,7 +125,7 @@ function openEntry(entry) {
 
 .tone-amber {
   --tone-color: var(--mes-warning);
-  --tone-border: #ead0a8;
+  --tone-border: var(--mes-warning-border);
   --tone-soft: var(--mes-warning-soft);
 }
 
@@ -143,7 +143,7 @@ function openEntry(entry) {
   border: 1px solid var(--mes-border);
   border-left: 1px solid var(--mes-primary);
   border-radius: var(--mes-radius);
-  background: #fff;
+  background: var(--mes-surface);
 }
 
 .overview-label {
@@ -154,7 +154,7 @@ function openEntry(entry) {
 
 .overview-label span {
   color: var(--mes-text-secondary);
-  font-size: 12px;
+  font-size: var(--mes-font-small);
 }
 
 .overview-label strong {
@@ -164,7 +164,7 @@ function openEntry(entry) {
 
 .entry-count {
   color: var(--mes-text-muted);
-  font-size: 11px;
+  font-size: var(--mes-font-small);
 }
 
 .entry-grid {
@@ -183,7 +183,7 @@ function openEntry(entry) {
   border: 0;
   border-right: 1px solid var(--mes-border);
   border-bottom: 1px solid var(--mes-border);
-  background: #fff;
+  background: var(--mes-surface);
   text-align: left;
   cursor: pointer;
 }
@@ -193,7 +193,7 @@ function openEntry(entry) {
 }
 
 .entry-grid button:hover {
-  background: #f3f7fc;
+  background: var(--mes-surface-hover);
 }
 
 .entry-grid button:hover .entry-name,
@@ -203,13 +203,13 @@ function openEntry(entry) {
 
 .entry-index {
   color: var(--mes-text-muted);
-  font-size: 10px;
+  font-size: var(--mes-font-small);
   font-variant-numeric: tabular-nums;
 }
 
 .entry-name {
   overflow: hidden;
-  font-size: 13px;
+  font-size: var(--mes-font-label);
   font-weight: 580;
   text-overflow: ellipsis;
   white-space: nowrap;

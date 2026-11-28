@@ -248,18 +248,18 @@ onMounted(load);
 <style scoped>
 /* 跨层资源冲突页：与自动化规则、异常闭环同一套描边 + 小圆角 + 单一主色。 */
 .conflict-page {
-  --cp-line: var(--mes-border, var(--mes-border));
-  --cp-line-soft: var(--mes-border-light, #eef1f5);
-  --cp-panel: var(--mes-surface, #fff);
-  --cp-text: var(--mes-text, var(--mes-text));
-  --cp-text-2: var(--mes-text-secondary, #646a73);
-  --cp-text-3: var(--mes-text-muted, var(--mes-text-muted));
+  --cp-line: var(--mes-border);
+  --cp-line-soft: var(--mes-border-subtle);
+  --cp-panel: var(--mes-surface);
+  --cp-text: var(--mes-text);
+  --cp-text-2: var(--mes-text-secondary);
+  --cp-text-3: var(--mes-text-muted);
   display: flex;
   min-width: 0;
   flex-direction: column;
   gap: 14px;
   color: var(--cp-text);
-  font-size: 13px;
+  font-size: var(--mes-font-label);
 }
 
 .range-picker {
@@ -272,18 +272,18 @@ onMounted(load);
   gap: 7px;
   margin: 0;
   padding: 9px 12px;
-  color: var(--mes-warning, #d98a00);
-  border: 1px solid rgb(169 109 0 / 24%);
-  border-radius: 6px;
-  background: var(--mes-warning-soft, #fff8e8);
-  font-size: 11.5px;
+  color: var(--mes-warning);
+  border: 1px solid var(--mes-warning-border);
+  border-radius: var(--mes-radius-sm);
+  background: var(--mes-warning-soft);
+  font-size: var(--mes-font-small);
 }
 
 .metric-strip {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   border: 1px solid var(--cp-line);
-  border-radius: 7px;
+  border-radius: var(--mes-radius);
   background: var(--cp-panel);
 }
 
@@ -306,7 +306,7 @@ onMounted(load);
   gap: 5px;
   overflow: hidden;
   color: var(--cp-text-3);
-  font-size: 11.5px;
+  font-size: var(--mes-font-small);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -332,24 +332,24 @@ onMounted(load);
 
 .metric-cell > strong em {
   color: var(--cp-text-3);
-  font-size: 11px;
+  font-size: var(--mes-font-small);
   font-style: normal;
   font-weight: 400;
   letter-spacing: 0;
 }
 
 .metric-cell.is-warning .metric-label :deep(svg) {
-  color: var(--mes-warning, #d98a00);
+  color: var(--mes-warning);
 }
 .metric-cell.is-danger .metric-label :deep(svg) {
-  color: var(--mes-danger, #d64545);
+  color: var(--mes-danger);
 }
 
 .panel {
   min-width: 0;
   overflow: hidden;
   border: 1px solid var(--cp-line);
-  border-radius: 6px;
+  border-radius: var(--mes-radius);
   background: var(--cp-panel);
 }
 
@@ -379,7 +379,7 @@ onMounted(load);
 .panel-title small {
   overflow: hidden;
   color: var(--cp-text-3);
-  font-size: 11px;
+  font-size: var(--mes-font-small);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -402,18 +402,18 @@ onMounted(load);
 .cell-sub {
   display: block;
   color: var(--cp-text-3);
-  font-size: 10.5px;
+  font-size: var(--mes-font-small);
   font-variant-numeric: tabular-nums;
 }
 
 .gap-value {
   color: var(--cp-text-2);
-  font-size: 12px;
+  font-size: var(--mes-font-small);
   font-variant-numeric: tabular-nums;
 }
 
 .gap-value.is-late {
-  color: var(--mes-danger, #d64545);
+  color: var(--mes-danger);
   font-weight: 600;
 }
 
@@ -429,16 +429,16 @@ onMounted(load);
   padding: 1px 7px;
   color: var(--cp-text-3);
   border: 1px solid var(--cp-line);
-  border-radius: 4px;
+  border-radius: var(--mes-radius-sm);
   background: var(--cp-panel);
-  font-size: 10.5px;
+  font-size: var(--mes-font-small);
   line-height: 1.6;
 }
 
 .reason-box p {
   margin: 0;
   color: var(--cp-text-2);
-  font-size: 12px;
+  font-size: var(--mes-font-small);
   line-height: 1.7;
 }
 

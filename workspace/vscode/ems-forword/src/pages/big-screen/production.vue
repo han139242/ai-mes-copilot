@@ -11,10 +11,32 @@ import { appShortName } from '@/config/branding';
 import { isFrameworkPreview } from '@/utils/auth';
 import { hasPermission } from '@/utils/permission';
 import { productionScreenLayout } from '@/utils/production-screen-layout';
+import { getChartThemeTokens } from '@/utils/chart-theme';
+import { activeThemeKey } from '@/utils/theme';
 
 // 生产大屏面向车间看板，以固定1920x1080设计稿等比缩放，并每分钟刷新生产运营数据。
 const router = useRouter();
 const previewMode = isFrameworkPreview();
+const SCREEN_MODE_STORAGE_KEY = 'mes_big_screen_mode';
+
+function readInitialScreenMode() {
+  try {
+    return localStorage.getItem(SCREEN_MODE_STORAGE_KEY) === 'light' ? 'light' : 'dark';
+  } catch {
+    return 'dark';
+  }
+}
+
+const screenMode = ref(readInitialScreenMode());
+
+function toggleScreenMode() {
+  screenMode.value = screenMode.value === 'dark' ? 'light' : 'dark';
+  try {
+    localStorage.setItem(SCREEN_MODE_STORAGE_KEY, screenMode.value);
+  } catch {
+    // 浏览器禁用存储时仅在当前会话保持切换结果。
+  }
+}
 
 // scale和offset控制固定画布在不同屏幕上的缩放与居中；其余ref保存接口数据和加载状态。
 const scale = ref(1);
@@ -515,79 +537,89 @@ const attentionItems = computed(() => [
 ]);
 
 // 生产趋势图同时使用柱状图展示产量、折线图展示合格率，并使用双Y轴。
-const trendOption = computed(() => ({
-  animationDuration: 500,
-  color: ['#176fa7', '#23734f'],
-  tooltip: {
-    trigger: 'axis',
-    axisPointer: { type: 'shadow' },
-    backgroundColor: '#fffefa',
-    borderColor: '#e6e4dd',
-    padding: [10, 12],
-    textStyle: { color: '#343b3e', fontSize: 16 },
-  },
-  legend: {
-    top: 4,
-    right: 10,
-    itemWidth: 18,
-    itemHeight: 10,
-    textStyle: { color: '#5e6669', fontSize: 16 },
-    data: ['报工产量', '报工合格率'],
-  },
-  grid: { top: 62, right: 72, bottom: 42, left: 76 },
-  xAxis: {
-    type: 'category',
-    data: trendRows.value.map((item) => dayjs(item.date).format('MM-DD')),
-    axisLine: { lineStyle: { color: '#e6e4dd' } },
-    axisTick: { show: false },
-    axisLabel: { color: '#5e6669', fontSize: 16, margin: 14 },
-  },
-  yAxis: [
-    {
-      type: 'value',
-      name: '产量（件）',
-      minInterval: 1,
-      nameTextStyle: { color: '#5e6669', fontSize: 15, padding: [0, 0, 4, 0] },
-      axisLine: { show: false },
+const screenChartTheme = computed(() => {
+  void activeThemeKey.value;
+  return getChartThemeTokens(screenMode.value);
+});
+
+const trendOption = computed(() => {
+  const tokens = screenChartTheme.value;
+  const labelColor = tokens.label || tokens.muted;
+  return {
+    animationDuration: 500,
+    color: [tokens.palette[0], tokens.status.running],
+    tooltip: {
+      trigger: 'axis',
+      axisPointer: { type: 'shadow' },
+      backgroundColor: tokens.surface,
+      borderColor: tokens.border,
+      borderWidth: 1,
+      padding: [10, 12],
+      textStyle: { color: tokens.text, fontSize: 16 },
+    },
+    legend: {
+      top: 4,
+      right: 10,
+      itemWidth: 18,
+      itemHeight: 10,
+      textStyle: { color: labelColor, fontSize: 16 },
+      data: ['报工产量', '报工合格率'],
+    },
+    grid: { top: 62, right: 72, bottom: 42, left: 76 },
+    xAxis: {
+      type: 'category',
+      data: trendRows.value.map((item) => dayjs(item.date).format('MM-DD')),
+      axisLine: { lineStyle: { color: tokens.axis } },
       axisTick: { show: false },
-      axisLabel: { color: '#5e6669', fontSize: 15 },
-      splitLine: { lineStyle: { color: '#e6e4dd', type: 'dashed' } },
+      axisLabel: { color: labelColor, fontSize: 16, margin: 14 },
     },
-    {
-      type: 'value',
-      name: '合格率（%）',
-      min: 0,
-      max: 100,
-      interval: 25,
-      nameTextStyle: { color: '#5e6669', fontSize: 15, padding: [0, 0, 4, 0] },
-      axisLine: { show: false },
-      axisTick: { show: false },
-      axisLabel: { color: '#5e6669', fontSize: 15, formatter: '{value}%' },
-      splitLine: { show: false },
-    },
-  ],
-  series: [
-    {
-      name: '报工产量',
-      type: 'bar',
-      barMaxWidth: 44,
-      itemStyle: { borderRadius: [4, 4, 0, 0] },
-      tooltip: { valueFormatter: (value) => `${formatNumber(value)} 件` },
-      data: trendRows.value.map((item) => item.output),
-    },
-    {
-      name: '报工合格率',
-      type: 'line',
-      yAxisIndex: 1,
-      smooth: true,
-      symbol: 'circle',
-      symbolSize: 8,
-      lineStyle: { width: 3 },
-      tooltip: { valueFormatter: (value) => (value === null ? '--' : `${Number(value).toFixed(1)}%`) },
-      data: trendRows.value.map((item) => item.passRate),
-    },
-  ],
-}));
+    yAxis: [
+      {
+        type: 'value',
+        name: '产量（件）',
+        minInterval: 1,
+        nameTextStyle: { color: labelColor, fontSize: 15, padding: [0, 0, 4, 0] },
+        axisLine: { show: false },
+        axisTick: { show: false },
+        axisLabel: { color: labelColor, fontSize: 15 },
+        splitLine: { lineStyle: { color: tokens.grid, type: 'dashed' } },
+      },
+      {
+        type: 'value',
+        name: '合格率（%）',
+        min: 0,
+        max: 100,
+        interval: 25,
+        nameTextStyle: { color: labelColor, fontSize: 15, padding: [0, 0, 4, 0] },
+        axisLine: { show: false },
+        axisTick: { show: false },
+        axisLabel: { color: labelColor, fontSize: 15, formatter: '{value}%' },
+        splitLine: { show: false },
+      },
+    ],
+    series: [
+      {
+        name: '报工产量',
+        type: 'bar',
+        barMaxWidth: 44,
+        itemStyle: { borderRadius: [4, 4, 0, 0] },
+        tooltip: { valueFormatter: (value) => `${formatNumber(value)} 件` },
+        data: trendRows.value.map((item) => item.output),
+      },
+      {
+        name: '报工合格率',
+        type: 'line',
+        yAxisIndex: 1,
+        smooth: true,
+        symbol: 'circle',
+        symbolSize: 8,
+        lineStyle: { width: 3 },
+        tooltip: { valueFormatter: (value) => (value === null ? '--' : `${Number(value).toFixed(1)}%`) },
+        data: trendRows.value.map((item) => item.passRate),
+      },
+    ],
+  };
+});
 
 // 将数量转换为中文千分位格式，并最多保留一位小数。
 function formatNumber(value) {
@@ -1010,13 +1042,16 @@ onBeforeUnmount(() => {
 
 <template>
   <!-- stage内部始终按1920x1080布局，外层页面只负责缩放；各数据区由computed结构循环渲染。 -->
-  <div class="big-screen-page">
+  <div class="big-screen-page" :data-screen-mode="screenMode">
     <div class="screen-mobile-toolbar" :inert="scheduleExpanded">
       <div>
         <strong>生产概况</strong>
         <span role="status">{{ syncText }}<template v-if="lastUpdated"> · {{ updateText }}</template></span>
       </div>
-      <button type="button" @click="exitBigScreen">返回首页</button>
+      <div class="screen-mobile-toolbar-actions">
+        <button type="button" @click="toggleScreenMode">{{ screenMode === 'dark' ? '浅色' : '深色' }}</button>
+        <button type="button" @click="exitBigScreen">返回首页</button>
+      </div>
     </div>
     <section class="screen-mobile-metrics" aria-label="生产关键指标" :inert="scheduleExpanded">
       <dl>
@@ -1070,6 +1105,17 @@ onBeforeUnmount(() => {
             <span>{{ weekdayText }}</span>
             <b>{{ timeText }}</b>
           </div>
+          <button
+            class="exit-button mode-toggle-button"
+            type="button"
+            :title="screenMode === 'dark' ? '切换为浅色大屏' : '切换为深色控制室大屏'"
+            :aria-label="screenMode === 'dark' ? '切换为浅色大屏' : '切换为深色控制室大屏'"
+            :aria-pressed="screenMode === 'dark'"
+            @click="toggleScreenMode"
+          >
+            <AppIcon name="palette" :size="19" />
+            <span>{{ screenMode === 'dark' ? '浅色' : '深色' }}</span>
+          </button>
           <button
             class="icon-button"
             type="button"
@@ -1479,7 +1525,7 @@ onBeforeUnmount(() => {
               </aside>
             </header>
             <div class="trend-chart-wrap compact-chart">
-              <MesChart v-if="hasTrendData" :option="trendOption" height="100%" />
+              <MesChart v-if="hasTrendData" :option="trendOption" :theme-mode="screenMode" height="100%" />
               <div v-if="!hasTrendData" class="empty-overlay compact-empty">
                 <AppIcon name="activity" :size="24" />
                 <strong>近 7 日暂无最终包装报工</strong>

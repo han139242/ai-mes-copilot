@@ -442,12 +442,13 @@ onBeforeUnmount(() => {
             Apache AGE (PostgreSQL)
           </span>
           <span v-if="service?.database" class="gc-badge">
-            <AppIcon name="lock" :size="13" />独立私库 {{ service.database }}
+            <AppIcon name="lock" :size="13" />独立私库 <span class="mes-mono">{{ service.database }}</span>
           </span>
-          <span v-if="service" class="gc-badge">已发布文档 {{ publishedDocCount }} 份</span>
+          <span v-if="service" class="gc-badge">已发布文档 <span class="mes-num">{{ publishedDocCount }}</span> 份</span>
           <span v-if="!graphPlaceholder" class="gc-badge is-strong">
             {{ mode === 'explore' && searchGraph ? '当前搜索' : normalizedGraph.truncated ? '已读取' : '已发布' }}
-            {{ normalizedGraph.nodes.length }} 实体 · {{ normalizedGraph.edges.length }} 关系
+            <span class="mes-num">{{ normalizedGraph.nodes.length }}</span> 实体 ·
+            <span class="mes-num">{{ normalizedGraph.edges.length }}</span> 关系
           </span>
           <button
             v-if="service"
@@ -641,18 +642,16 @@ onBeforeUnmount(() => {
   height: max(540px, calc(100dvh - var(--mes-header-height) - var(--mes-tabs-height) - var(--mes-content-inset)));
   min-width: 0;
   border: 1px solid var(--mes-border);
-  border-radius: var(--mes-radius-lg);
+  border-radius: var(--mes-radius);
   background: var(--mes-surface);
   overflow: hidden;
 }
 
 .gc-telemetry {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px 16px;
-  padding: 12px 18px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--mes-space-3);
+  padding: var(--mes-space-3) var(--mes-space-4);
   border-bottom: 1px solid var(--mes-border);
   background: var(--mes-surface);
 }
@@ -670,7 +669,7 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 8px;
   margin: 0;
-  font-size: 17px;
+  font-size: var(--mes-font-page-title);
   font-weight: 700;
   color: var(--mes-text);
 }
@@ -692,10 +691,10 @@ onBeforeUnmount(() => {
   gap: 5px;
   padding: 3px 9px;
   border: 1px solid var(--mes-border);
-  border-radius: 999px;
+  border-radius: var(--mes-radius-pill);
   background: var(--mes-surface-muted);
   color: var(--mes-text-secondary);
-  font-size: 12px;
+  font-size: var(--mes-font-small);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -720,7 +719,7 @@ onBeforeUnmount(() => {
 .gc-dot {
   width: 7px;
   height: 7px;
-  border-radius: 50%;
+  border-radius: var(--mes-radius-pill);
   background: var(--mes-warning);
 }
 
@@ -732,7 +731,8 @@ onBeforeUnmount(() => {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px 12px;
+  justify-content: space-between;
+  gap: var(--mes-space-2) var(--mes-space-3);
 }
 
 .gc-mode-switch {
@@ -753,7 +753,7 @@ onBeforeUnmount(() => {
   background: transparent;
   color: var(--mes-text-secondary);
   font: inherit;
-  font-size: 13px;
+  font-size: var(--mes-font-label);
   font-weight: 600;
   cursor: pointer;
 }
@@ -795,7 +795,7 @@ onBeforeUnmount(() => {
   padding: 10px 18px;
   background: var(--mes-primary-soft);
   color: var(--mes-text-secondary);
-  font-size: 13px;
+  font-size: var(--mes-font-label);
 }
 
 .gc-banner.is-error {
@@ -840,11 +840,54 @@ onBeforeUnmount(() => {
   max-height: none;
 }
 
+.gc-canvas-col :deep(.mg-node) {
+  padding-block: var(--mes-space-1);
+  gap: var(--mes-space-1);
+  border-radius: var(--mes-radius);
+}
+
+.gc-canvas-col :deep(.mg-node-text) {
+  gap: 0;
+}
+
+.gc-canvas-col :deep(.mg-node-text strong) {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.15;
+}
+
+.gc-canvas-col :deep(.mg-node-code) {
+  font-family: var(--mes-font-mono);
+  font-size: var(--mes-font-small);
+  letter-spacing: normal;
+}
+
 .gc-explore-wrap {
+  display: flex;
+  flex-direction: column;
   min-width: 0;
   min-height: 0;
-  overflow: auto;
-  padding: 14px 18px 18px;
+  overflow: hidden;
+  padding: 12px 16px 14px;
+}
+
+.gc-explore-wrap > :deep(.ikg-root) {
+  flex: 1;
+  min-height: 0;
+}
+
+.gc-explore-wrap :deep(.ikg-main) {
+  flex: 1;
+  min-height: 0;
+}
+
+.gc-explore-wrap :deep(.ikg-stage-wrap),
+.gc-explore-wrap :deep(.ikg-inspector) {
+  height: 100%;
+  min-height: 360px;
 }
 
 .gc-side-col {
@@ -868,7 +911,7 @@ onBeforeUnmount(() => {
   border-top: 1px solid var(--mes-border);
   background: var(--mes-surface);
   color: var(--mes-text-secondary);
-  font-size: 12px;
+  font-size: var(--mes-font-small);
 }
 
 .gc-empty {
@@ -885,7 +928,7 @@ onBeforeUnmount(() => {
 
 .gc-empty strong {
   color: var(--mes-text);
-  font-size: 16px;
+  font-size: var(--mes-font-section);
 }
 
 .gc-source-reader {
@@ -907,15 +950,20 @@ onBeforeUnmount(() => {
 
 .gc-source-head h3 {
   margin: 0;
-  font-size: 15px;
+  font-size: var(--mes-font-body);
   color: var(--mes-text);
+  overflow-wrap: anywhere;
+}
+
+.gc-source-head > .gc-text-btn {
+  flex: none;
 }
 
 .gc-source-head small {
   display: block;
   margin-top: 3px;
   color: var(--mes-text-secondary);
-  font-size: 12px;
+  font-size: var(--mes-font-small);
 }
 
 .gc-source-tools {
@@ -934,7 +982,7 @@ onBeforeUnmount(() => {
   background: transparent;
   color: var(--mes-primary);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--mes-font-small);
   cursor: pointer;
 }
 
@@ -968,21 +1016,21 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: space-between;
   margin: 0 0 6px;
-  font-size: 12px;
+  font-size: var(--mes-font-small);
   color: var(--mes-text-secondary);
 }
 
 .gc-source-pieces h4 span {
   padding: 1px 6px;
-  border-radius: 4px;
+  border-radius: var(--mes-radius-sm);
   background: var(--mes-primary);
-  color: #fff;
-  font-size: 11px;
+  color: var(--mes-text-inverse);
+  font-size: var(--mes-font-small);
 }
 
 .gc-source-pieces p {
   margin: 0;
-  font-size: 13px;
+  font-size: var(--mes-font-label);
   line-height: 1.65;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -990,15 +1038,15 @@ onBeforeUnmount(() => {
 
 .gc-source-pieces mark {
   padding: 0 2px;
-  border-radius: 3px;
-  background: #fde68a;
-  color: #1f2937;
+  border-radius: var(--mes-radius-sm);
+  background: var(--mes-warning-soft);
+  color: var(--mes-text);
 }
 
 .gc-source-status,
 .gc-source-error {
   margin: 12px 0 0;
-  font-size: 13px;
+  font-size: var(--mes-font-label);
 }
 
 .gc-source-error {
@@ -1006,14 +1054,49 @@ onBeforeUnmount(() => {
 }
 
 @media (max-width: 960px) {
+  .graph-center {
+    height: auto;
+    overflow: visible;
+  }
   .gc-body,
   .gc-body.is-explore.with-source {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(360px, 1fr) minmax(240px, 42%);
+  }
+  .gc-canvas-col :deep(.mg-viewport),
+  .gc-empty {
+    min-height: 320px;
+  }
+  .gc-canvas-col :deep(.mg-viewport) {
+    max-height: max(320px, 55dvh);
+  }
+  .gc-explore-wrap {
+    overflow: visible;
+    padding: var(--mes-space-3);
+  }
+  .gc-explore-wrap :deep(.ikg-stage-wrap),
+  .gc-explore-wrap :deep(.ikg-inspector) {
+    height: auto;
+    min-height: 440px;
   }
   .gc-side-col {
     border-left: 0;
     border-top: 1px solid var(--mes-border);
+  }
+}
+
+@media (max-width: 480px) {
+  .gc-mode-switch {
+    display: grid;
+    width: 100%;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .gc-mode-switch button {
+    min-height: var(--mes-touch-target);
+    padding-inline: var(--mes-space-1);
+    line-height: 1.35;
+  }
+  .gc-actions :deep(.el-button) {
+    min-height: var(--mes-touch-target);
   }
 }
 </style>

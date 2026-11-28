@@ -500,24 +500,24 @@ onBeforeUnmount(() => {
 <style scoped>
 /* 异常闭环页：与自动化规则、执行监控同一套描边与密度，表格紧凑可读。 */
 .anomaly-page {
-  --ap-line: var(--mes-border, var(--mes-border));
-  --ap-line-soft: var(--mes-border-light, #eef1f5);
-  --ap-bg: var(--mes-surface-muted, #f7f8fa);
-  --ap-panel: var(--mes-surface, #fff);
-  --ap-text: var(--mes-text, var(--mes-text));
-  --ap-text-2: var(--mes-text-secondary, #646a73);
-  --ap-text-3: var(--mes-text-muted, var(--mes-text-muted));
+  --ap-line: var(--mes-border);
+  --ap-line-soft: var(--mes-border-subtle);
+  --ap-bg: var(--mes-surface-muted);
+  --ap-panel: var(--mes-surface);
+  --ap-text: var(--mes-text);
+  --ap-text-2: var(--mes-text-secondary);
+  --ap-text-3: var(--mes-text-muted);
   display: flex;
   min-width: 0;
   flex-direction: column;
   gap: 14px;
   color: var(--ap-text);
-  font-size: 13px;
+  font-size: var(--mes-font-label);
 }
 
 .refresh-time {
   color: var(--ap-text-3);
-  font-size: 11px;
+  font-size: var(--mes-font-small);
   font-variant-numeric: tabular-nums;
 }
 
@@ -527,18 +527,18 @@ onBeforeUnmount(() => {
   gap: 7px;
   margin: 0;
   padding: 8px 11px;
-  color: var(--mes-warning, #d98a00);
-  border: 1px solid #f3e2be;
-  border-radius: 6px;
-  background: #fdf7e9;
-  font-size: 12px;
+  color: var(--mes-warning);
+  border: 1px solid var(--mes-warning-border);
+  border-radius: var(--mes-radius-sm);
+  background: var(--mes-warning-soft);
+  font-size: var(--mes-font-small);
 }
 
 .metric-strip {
   display: grid;
   grid-template-columns: repeat(6, minmax(0, 1fr));
   border: 1px solid var(--ap-line);
-  border-radius: 7px;
+  border-radius: var(--mes-radius);
   background: var(--ap-panel);
 }
 
@@ -562,7 +562,7 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 5px;
   color: var(--ap-text-3);
-  font-size: 11.5px;
+  font-size: var(--mes-font-small);
 }
 
 .metric-cell > strong {
@@ -576,26 +576,26 @@ onBeforeUnmount(() => {
 .metric-cell > strong em {
   margin-left: 5px;
   color: var(--ap-text-3);
-  font-size: 11px;
+  font-size: var(--mes-font-small);
   font-style: normal;
   font-weight: 400;
   letter-spacing: 0;
 }
 
 .metric-cell.is-success .metric-label :deep(svg) {
-  color: var(--mes-success, #17a673);
+  color: var(--mes-success);
 }
 .metric-cell.is-warning .metric-label :deep(svg) {
-  color: var(--mes-warning, #d98a00);
+  color: var(--mes-warning);
 }
 .metric-cell.is-danger .metric-label :deep(svg) {
-  color: var(--mes-danger, #d64545);
+  color: var(--mes-danger);
 }
 
 .panel {
   min-width: 0;
   border: 1px solid var(--ap-line);
-  border-radius: 7px;
+  border-radius: var(--mes-radius);
   background: var(--ap-panel);
 }
 
@@ -649,10 +649,10 @@ onBeforeUnmount(() => {
   color: var(--ap-text-3);
 }
 .count-pair .is-success {
-  color: var(--mes-success, #17a673);
+  color: var(--mes-success);
 }
 .count-pair .is-danger {
-  color: var(--mes-danger, #d64545);
+  color: var(--mes-danger);
 }
 
 .panel :deep(.el-table) {
@@ -660,8 +660,8 @@ onBeforeUnmount(() => {
 }
 
 .panel :deep(.el-table th.el-table__cell) {
-  background: #f7f9fc;
-  color: #55637a;
+  background: var(--mes-surface-muted);
+  color: var(--mes-text-secondary);
   font-weight: 600;
 }
 
@@ -671,7 +671,7 @@ onBeforeUnmount(() => {
   justify-content: space-between;
   padding: 10px 0 12px;
   color: var(--ap-text-3);
-  font-size: 11.5px;
+  font-size: var(--mes-font-small);
 }
 
 @media (max-width: 1180px) {

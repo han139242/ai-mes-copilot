@@ -409,14 +409,14 @@ onBeforeUnmount(() => { loadSequence += 1; unreadSequence += 1; });
 .notification-summary {
   overflow: hidden;
   color: var(--mes-text-secondary);
-  font-size: 12px;
+  font-size: var(--mes-font-small);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .notification-meta {
   gap: 14px;
   color: var(--mes-text-muted);
-  font-size: 10px;
+  font-size: var(--mes-font-small);
 }
 .notification-row-actions {
   position: relative;
@@ -433,7 +433,7 @@ onBeforeUnmount(() => { loadSequence += 1; unreadSequence += 1; });
 }
 .notification-pagination > span {
   color: var(--mes-text-muted);
-  font-size: 11px;
+  font-size: var(--mes-font-small);
 }
 @media (max-width: 700px) {
     .notification-toolbar {

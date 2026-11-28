@@ -338,23 +338,36 @@ const timelineCanvasWidth = computed(() => {
 const timelineZoomPercent = computed(() => Math.round((timelineZoom.value / TIMELINE_ZOOM_DEFAULT) * 100));
 // 根据可视范围和画布宽度动态生成日期时间刻度。
 const timelineTicks = computed(() => {
-  // 根据可视时间范围和画布宽度选择合适刻度，缩放后仍保持刻度数量可读。
   const segments = timelineDisplaySegments.value;
   if (!segments.length) {
     return [];
   }
   let previousDate = '';
-  return segments.map((segment) => {
+  const ticks = segments.map((segment) => {
     const tickPoint = dayjs(segment.start);
     const dateKey = tickPoint.format('YYYY-MM-DD');
+    const percent = timelineVisualPosition(tickPoint);
     const tick = {
       key: tickPoint.valueOf(),
-      left: `${timelineVisualPosition(tickPoint)}%`,
+      left: `${percent}%`,
+      position: percent * timelineCanvasWidth.value / 100,
       date: dateKey === previousDate ? '' : tickPoint.format('MM-DD'),
       detail: tickPoint.format('HH:mm'),
     };
     previousDate = dateKey;
     return tick;
+  });
+  // 保留所有时间网格线，并给换日标签预留显示空间。
+  const labelGap = 44;
+  const datePositions = ticks.filter((tick) => tick.date).map((tick) => tick.position);
+  let nextDate = 0;
+  let lastLabel = -Infinity;
+  return ticks.map((tick) => {
+    if (tick.date) nextDate += 1;
+    const untilDate = (datePositions[nextDate] ?? Infinity) - tick.position;
+    const showLabel = tick.position - lastLabel >= labelGap && (Boolean(tick.date) || untilDate >= labelGap);
+    if (showLabel) lastLabel = tick.position;
+    return { ...tick, showLabel };
   });
 });
 
@@ -1274,7 +1287,7 @@ onMounted(refreshWorkbench);
           v-loading="loading"
           :data="filteredPendingOrders"
           size="small"
-          height="335"
+          max-height="335"
           class="compact-table"
         >
           <el-table-column label="序号" width="58" align="center" fixed="left"
@@ -1282,15 +1295,15 @@ onMounted(refreshWorkbench);
           >
           <el-table-column label="订单 / 型号" min-width="180"
             ><template #default="{ row }"
-              ><strong>{{ row.productionOrderNo }}</strong
+              ><strong class="mes-mono" :title="row.productionOrderNo">{{ row.productionOrderNo }}</strong
               ><small>{{ productLabel(row.productId) }}</small></template
             ></el-table-column
           >
           <el-table-column label="数量" width="92" align="right"
-            ><template #default="{ row }">{{ formatNumber(row.orderQuantity, 4) }}</template></el-table-column
+            ><template #default="{ row }"><span class="mes-num">{{ formatNumber(row.orderQuantity, 4) }}</span></template></el-table-column
           >
           <el-table-column label="交期" width="104"
-            ><template #default="{ row }">{{ row.deliveryDate || '--' }}</template></el-table-column
+            ><template #default="{ row }"><span class="mes-mono order-date">{{ row.deliveryDate || '--' }}</span></template></el-table-column
           >
           <el-table-column label="状态" width="76"
             ><template #default="{ row }"
@@ -1330,26 +1343,26 @@ onMounted(refreshWorkbench);
           <div class="tone-pending">
             <span class="overview-icon"><AppIcon name="clipboard" :size="22" /></span
             ><span class="overview-copy"
-              ><small>待排订单</small><strong>{{ unscheduledPendingOrders.length }}<em>单</em></strong></span
+              ><small>待排订单</small><strong><span class="mes-num">{{ unscheduledPendingOrders.length }}</span><em>单</em></strong></span
             >
           </div>
           <div class="tone-formal">
             <span class="overview-icon"><AppIcon name="factory" :size="22" /></span
             ><span class="overview-copy"
-              ><small>生产计划</small><strong>{{ productionPlanItems.length }}<em>项</em></strong></span
+              ><small>生产计划</small><strong><span class="mes-num">{{ productionPlanItems.length }}</span><em>项</em></strong></span
             >
           </div>
           <div class="tone-manual">
             <span class="overview-icon"><AppIcon name="edit" :size="22" /></span
             ><span class="overview-copy"
-              ><small>手工安排</small><strong>{{ manualItems.length }}<em>项</em></strong></span
+              ><small>手工安排</small><strong><span class="mes-num">{{ manualItems.length }}</span><em>项</em></strong></span
             >
           </div>
-          <div class="tone-risk">
+          <div :class="board?.conflictCount ? 'tone-risk' : board?.lateCount ? 'tone-late' : 'tone-pending'">
             <span class="overview-icon"><AppIcon name="alert" :size="22" /></span
             ><span class="overview-copy"
               ><small>冲突 / 延期</small
-              ><strong>{{ board?.conflictCount || 0 }} / {{ board?.lateCount || 0 }}</strong></span
+              ><strong class="mes-num">{{ board?.conflictCount || 0 }} / {{ board?.lateCount || 0 }}</strong></span
             >
           </div>
         </div>
@@ -1357,13 +1370,13 @@ onMounted(refreshWorkbench);
           <div class="tone-start">
             <span class="overview-icon"><AppIcon name="calendar" :size="21" /></span
             ><span class="overview-copy"
-              ><small>当前计划最早开始</small><strong>{{ formatDateTime(board?.horizonStart) }}</strong></span
+              ><small>当前计划最早开始</small><strong class="mes-mono">{{ formatDateTime(board?.horizonStart) }}</strong></span
             >
           </div>
           <div class="tone-end">
             <span class="overview-icon"><AppIcon name="calendar" :size="21" /></span
             ><span class="overview-copy"
-              ><small>当前计划最晚结束</small><strong>{{ formatDateTime(board?.horizonEnd) }}</strong></span
+              ><small>当前计划最晚结束</small><strong class="mes-mono">{{ formatDateTime(board?.horizonEnd) }}</strong></span
             >
           </div>
         </div>
@@ -1372,15 +1385,16 @@ onMounted(refreshWorkbench);
           <span class="overview-copy"
             ><small>当前 AI 草案</small
             ><strong
-              >{{ aiBatchScheduledItems.length }}<em>可确认</em> / {{ aiBatchConflictItems.length }}<em>冲突</em> /
-              {{ aiBatchLateItems.length }}<em>延期</em></strong
+              ><span><b class="mes-num">{{ aiBatchScheduledItems.length }}</b> 可确认</span>
+              <span><b class="mes-num">{{ aiBatchConflictItems.length }}</b> 冲突</span>
+              <span><b class="mes-num">{{ aiBatchLateItems.length }}</b> 延期</span></strong
             ></span
           >
         </div>
         <div class="overview-lines tone-lines">
           <span class="overview-icon"><AppIcon name="route" :size="22" /></span
           ><span class="overview-copy"
-            ><small>展示产线</small><strong>{{ lineGroups.length }}<em>条</em></strong></span
+            ><small>展示产线</small><strong><span class="mes-num">{{ lineGroups.length }}</span><em>条</em></strong></span
           >
         </div>
       </section>
@@ -1390,7 +1404,7 @@ onMounted(refreshWorkbench);
       <div class="mes-panel-header">
         <div>
           <h2 class="mes-panel-title">生产排程总览</h2>
-          <span>{{ formatDateTime(horizonStart) }} 至 {{ formatDateTime(horizonEnd) }}</span>
+          <span><span class="mes-mono">{{ formatDateTime(horizonStart) }}</span> 至 <span class="mes-mono">{{ formatDateTime(horizonEnd) }}</span></span>
         </div>
         <div class="timeline-actions">
           <el-button @click="addLineOpen = true"><AppIcon name="plus" :size="15" />添加产线</el-button>
@@ -1399,7 +1413,7 @@ onMounted(refreshWorkbench);
       <div class="timeline-toolbar">
         <div class="timeline-legend">
           <span><i class="manual" />手工安排</span><span><i class="ai" />AI 草案</span
-          ><span><i class="formal" />生产计划</span><span><i class="risk" />风险安排</span>
+          ><span><i class="formal" />生产计划</span><span><i class="late" />延期</span><span><i class="risk" />冲突</span>
         </div>
         <div class="timeline-zoom-controls" aria-label="时间轴缩放">
           <el-tooltip content="缩小时间轴" placement="top"
@@ -1446,9 +1460,13 @@ onMounted(refreshWorkbench);
                 class="axis-tick"
                 :class="{ 'has-date': tick.date }"
                 :style="{ left: tick.left }"
-                ><b v-if="tick.date">{{ tick.date }}</b
-                ><small>{{ tick.detail }}</small></span
+                :title="[tick.date, tick.detail].filter(Boolean).join(' ')"
               >
+                <template v-if="tick.showLabel">
+                  <b v-if="tick.date" class="mes-mono">{{ tick.date }}</b>
+                  <small class="mes-mono">{{ tick.detail }}</small>
+                </template>
+              </span>
             </div>
           </div>
           <div v-for="group in lineGroups" :key="group.lineId" class="timeline-row">
@@ -1467,9 +1485,9 @@ onMounted(refreshWorkbench);
               >
                 <template #content>
                   <strong>{{ scheduledOrderLabel(item) }}</strong>
-                  <span v-if="item.planNo">计划：{{ item.planNo }}</span>
-                  <span>开始：{{ formatDateTime(item.plannedStartTime) }}</span>
-                  <span>结束：{{ formatDateTime(item.plannedEndTime) }}</span>
+                  <span v-if="item.planNo">计划：<span class="mes-mono">{{ item.planNo }}</span></span>
+                  <span>开始：<span class="mes-mono">{{ formatDateTime(item.plannedStartTime) }}</span></span>
+                  <span>结束：<span class="mes-mono">{{ formatDateTime(item.plannedEndTime) }}</span></span>
                 </template>
                 <button
                   type="button"
@@ -1484,8 +1502,11 @@ onMounted(refreshWorkbench);
                   :style="timelineBlockStyle(item)"
                   @click="openPlacement(item)"
                 >
-                  <strong>{{ scheduledOrderLabel(item) }}</strong
-                  ><span>{{ scheduledProductLabel(item) }} · {{ formatDateTime(item.plannedStartTime) }}</span>
+                  <strong v-if="item.status === 'CONFLICT' || Number(item.tardinessMinutes || 0) > 0">
+                    {{ item.status === 'CONFLICT' ? '冲突' : '延期' }} · <span class="mes-mono">{{ scheduledOrderLabel(item) }}</span>
+                  </strong>
+                  <strong v-else class="mes-mono">{{ scheduledOrderLabel(item) }}</strong>
+                  <span>{{ scheduledProductLabel(item) }} · <span class="mes-mono">{{ formatDateTime(item.plannedStartTime) }}</span></span>
                 </button>
               </el-tooltip>
             </div>

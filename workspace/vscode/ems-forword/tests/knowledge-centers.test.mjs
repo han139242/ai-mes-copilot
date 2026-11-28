@@ -7,6 +7,7 @@ import * as graphLayout from '../src/utils/knowledge-graph-layout.js';
 import * as handoff from '../src/utils/business-handoff.js';
 import * as knowledge from '../src/utils/private-knowledge.js';
 import { buildManufacturingView, nameManufacturingNodes } from '../src/utils/manufacturing-graph.js';
+import { getChartThemeTokens } from '../src/utils/chart-theme.js';
 
 const token = 'synthetic-center-user';
 
@@ -56,8 +57,11 @@ function interactiveGraph(props) {
   const source = readFileSync(new URL('../src/components/ai/InteractiveKnowledgeGraph.vue', import.meta.url), 'utf8');
   const script = source.match(/<script setup>([\s\S]*?)<\/script>/)[1].replace(/^import[\s\S]*?;\r?$/gm, '');
   const scope = vue.effectScope();
-  const mount = new Function('vue', 'knowledge', 'graphLayout', 'nameManufacturingNodes', 'injectedProps', `
+  const mount = new Function('vue', 'knowledge', 'graphLayout', 'nameManufacturingNodes', 'getChartThemeTokens', 'injectedProps', `
     const { computed, nextTick, ref, watch } = vue;
+    const activeThemeKey = ref('blue');
+    const document = { documentElement: {} };
+    const getComputedStyle = () => ({ getPropertyValue: () => '6px' });
     const { normalizeKnowledgeGraph, findKnowledgePath } = knowledge;
     const { graphBranch, graphExpansion, resolveGraphBranches } = graphLayout;
     const use = () => {}, GraphChart = 0, TooltipComponent = 0, CanvasRenderer = 0;
@@ -68,7 +72,7 @@ function interactiveGraph(props) {
       onSearchInput, onSearchSubmit, clearSearch, toggleNeighbors, buildOption };
   `);
   return {
-    c: scope.run(() => mount(vue, knowledge, graphLayout, nameManufacturingNodes, props)),
+    c: scope.run(() => mount(vue, knowledge, graphLayout, nameManufacturingNodes, () => getChartThemeTokens('dark'), props)),
     dispose: () => scope.stop(),
   };
 }
@@ -307,7 +311,12 @@ test('interactive graph adds and removes available neighbors and renders text-on
   assert.deepEqual(c.displayedGraph.value.edges, []);
   assert.match(c.branchNotice.value, /已收起/);
 
-  const tooltip = c.buildOption().tooltip;
+  const option = c.buildOption();
+  const tooltip = option.tooltip;
   assert.equal(tooltip.renderMode, 'richText');
   assert.match(tooltip.formatter({ data: { record: { id: '1', label: '测试标签', type: '物料' } } }), /测试标签 · 物料/);
+  assert.equal(option.series[0].roam, 'move');
+  assert.equal(option.series[0].roamTrigger, 'global');
+  assert.equal(option.series[0].force.initLayout, 'circular');
+  assert.ok(option.series[0].force.repulsion >= 900);
 });

@@ -7,6 +7,7 @@ import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { browseKnowledgeGraph, layoutKnowledgeGraph, routeKnowledgeGraphEdges } from '../src/utils/knowledge-graph-layout.js';
+import { getChartThemeTokens } from '../src/utils/chart-theme.js';
 
 await test('graph camera, zoom controls and merged graph records', async () => {
   const frontend = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -62,7 +63,7 @@ await test('graph camera, zoom controls and merged graph records', async () => {
       'const init=()=>actualInit(null,null,{renderer:"svg",ssr:true,width:800,height:500});',
       'const ResizeObserver=class { observe(){} disconnect(){} };',
       'const document={documentElement:{}};',
-      'const getComputedStyle=()=>({getPropertyValue:(name)=>name==="--mes-font"?"Arial":"#176fa7"});',
+      'const getComputedStyle=()=>({getPropertyValue:(name)=>name==="--mes-radius-sm"?"6px":"#176fa7"});',
       'const defineProps=()=>injectedProps;const defineExpose=()=>{};',
       'const defineEmits=()=> (...args)=>events.push(args);',
       'const onMounted=()=>{}; const onBeforeUnmount=(fn)=>cleanup.push(fn);',
@@ -85,6 +86,7 @@ await test('graph camera, zoom controls and merged graph records', async () => {
         'browseKnowledgeGraph',
         'layoutKnowledgeGraph',
         'routeKnowledgeGraphEdges',
+        'getChartThemeTokens',
         'injectedProps',
         'injectedTheme',
         'actualInit',
@@ -93,7 +95,8 @@ await test('graph camera, zoom controls and merged graph records', async () => {
         'requestAnimationFrame',
         'cancelAnimationFrame',
         setup,
-      )(vue, findKnowledgePath, knowledgeNeighborhood, normalizeKnowledgeGraph, browseKnowledgeGraph, layoutKnowledgeGraph, routeKnowledgeGraphEdges, props, theme, core.init, cleanup, events, requestFrame, cancelFrame),
+      )(vue, findKnowledgePath, knowledgeNeighborhood, normalizeKnowledgeGraph, browseKnowledgeGraph, layoutKnowledgeGraph, routeKnowledgeGraphEdges,
+        () => ({ ...getChartThemeTokens('dark'), fontFamily: 'Arial' }), props, theme, core.init, cleanup, events, requestFrame, cancelFrame),
     );
     state.canvas.value = { clientWidth: 800, clientHeight: 500 };
     return {

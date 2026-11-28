@@ -1094,24 +1094,24 @@ onBeforeUnmount(() => {
 <style scoped>
 /* 自动化规则页：沿用执行监控的 1px 描边 + 小圆角 + 单一主色，表格保持紧凑可读。 */
 .automation-page {
-  --ap-line: var(--mes-border, var(--mes-border));
-  --ap-line-soft: var(--mes-border-light, #eef1f5);
-  --ap-bg: var(--mes-surface-muted, #f7f8fa);
-  --ap-panel: var(--mes-surface, #fff);
-  --ap-text: var(--mes-text, var(--mes-text));
-  --ap-text-2: var(--mes-text-secondary, #646a73);
-  --ap-text-3: var(--mes-text-muted, var(--mes-text-muted));
+  --ap-line: var(--mes-border);
+  --ap-line-soft: var(--mes-border-subtle);
+  --ap-bg: var(--mes-surface-muted);
+  --ap-panel: var(--mes-surface);
+  --ap-text: var(--mes-text);
+  --ap-text-2: var(--mes-text-secondary);
+  --ap-text-3: var(--mes-text-muted);
   display: flex;
   min-width: 0;
   flex-direction: column;
   gap: 14px;
   color: var(--ap-text);
-  font-size: 13px;
+  font-size: var(--mes-font-label);
 }
 
 .refresh-time {
   color: var(--ap-text-3);
-  font-size: 11px;
+  font-size: var(--mes-font-small);
   font-variant-numeric: tabular-nums;
 }
 
@@ -1121,12 +1121,12 @@ onBeforeUnmount(() => {
   gap: 7px;
   margin: 0;
   padding: 8px 11px;
-  color: var(--mes-warning, #d98a00);
-  font-size: 11.5px;
+  color: var(--mes-warning);
+  font-size: var(--mes-font-small);
   line-height: 1.6;
-  border: 1px solid var(--mes-warning, #d98a00);
-  border-radius: 5px;
-  background: var(--mes-warning-soft, #fff5e0);
+  border: 1px solid var(--mes-warning-border);
+  border-radius: var(--mes-radius-sm);
+  background: var(--mes-warning-soft);
 }
 
 .offline-notice svg {
@@ -1139,7 +1139,7 @@ onBeforeUnmount(() => {
   display: grid;
   grid-template-columns: repeat(6, minmax(0, 1fr));
   border: 1px solid var(--ap-line);
-  border-radius: 7px;
+  border-radius: var(--mes-radius);
   background: var(--ap-panel);
 }
 
@@ -1162,7 +1162,7 @@ onBeforeUnmount(() => {
   gap: 5px;
   overflow: hidden;
   color: var(--ap-text-3);
-  font-size: 11.5px;
+  font-size: var(--mes-font-small);
   line-height: 1.3;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1189,27 +1189,27 @@ onBeforeUnmount(() => {
 
 .metric-cell > strong em {
   color: var(--ap-text-3);
-  font-size: 11px;
+  font-size: var(--mes-font-small);
   font-style: normal;
   font-weight: 400;
   letter-spacing: 0;
 }
 
 .metric-cell.is-success .metric-label :deep(svg) {
-  color: var(--mes-success, #17a673);
+  color: var(--mes-success);
 }
 .metric-cell.is-warning .metric-label :deep(svg) {
-  color: var(--mes-warning, #d98a00);
+  color: var(--mes-warning);
 }
 .metric-cell.is-danger .metric-label :deep(svg) {
-  color: var(--mes-danger, #d64545);
+  color: var(--mes-danger);
 }
 
 /* 主面板 */
 .panel {
   min-width: 0;
   border: 1px solid var(--ap-line);
-  border-radius: 6px;
+  border-radius: var(--mes-radius);
   background: var(--ap-panel);
 }
 
@@ -1264,14 +1264,14 @@ onBeforeUnmount(() => {
 
 .mono {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 11.5px;
+  font-size: var(--mes-font-small);
 }
 
 .muted {
   color: var(--ap-text-3);
 }
 .is-danger {
-  color: var(--mes-danger, #d64545);
+  color: var(--mes-danger);
 }
 
 .count-pair {
@@ -1285,7 +1285,7 @@ onBeforeUnmount(() => {
   color: var(--ap-text-3);
 }
 .count-pair .is-success {
-  color: var(--mes-success, #17a673);
+  color: var(--mes-success);
 }
 
 .scope-text {
@@ -1343,7 +1343,7 @@ onBeforeUnmount(() => {
 
 .pagination-bar > span {
   color: var(--ap-text-3);
-  font-size: 11px;
+  font-size: var(--mes-font-small);
 }
 
 /* 表单 */
@@ -1366,7 +1366,7 @@ onBeforeUnmount(() => {
 .preview-lead {
   margin: 0 0 10px;
   color: var(--ap-text-2);
-  font-size: 12px;
+  font-size: var(--mes-font-small);
   line-height: 1.6;
 }
 
@@ -1376,12 +1376,12 @@ onBeforeUnmount(() => {
   gap: 7px;
   margin: 12px 0 0;
   padding: 9px 11px;
-  color: var(--mes-warning, #d98a00);
-  font-size: 11.5px;
+  color: var(--mes-warning);
+  font-size: var(--mes-font-small);
   line-height: 1.6;
-  border: 1px solid var(--mes-warning, #d98a00);
-  border-radius: 5px;
-  background: var(--mes-warning-soft, #fff5e0);
+  border: 1px solid var(--mes-warning-border);
+  border-radius: var(--mes-radius-sm);
+  background: var(--mes-warning-soft);
 }
 
 .preview-summary svg {
@@ -1412,14 +1412,14 @@ onBeforeUnmount(() => {
   flex: none;
   width: 62px;
   color: var(--ap-text-3);
-  font-size: 11.5px;
+  font-size: var(--mes-font-small);
 }
 
 .detail-grid dd {
   overflow: hidden;
   margin: 0;
   color: var(--ap-text);
-  font-size: 12px;
+  font-size: var(--mes-font-small);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -1428,10 +1428,10 @@ onBeforeUnmount(() => {
   margin: 12px 0 0;
   padding: 8px 10px;
   color: var(--ap-text-2);
-  font-size: 11.5px;
+  font-size: var(--mes-font-small);
   line-height: 1.6;
   border: 1px solid var(--ap-line-soft);
-  border-radius: 5px;
+  border-radius: var(--mes-radius-sm);
   background: var(--ap-bg);
 }
 
@@ -1441,12 +1441,12 @@ onBeforeUnmount(() => {
   gap: 6px;
   margin: 12px 0 0;
   padding: 8px 10px;
-  color: var(--mes-danger, #d64545);
-  font-size: 11.5px;
+  color: var(--mes-danger);
+  font-size: var(--mes-font-small);
   line-height: 1.6;
-  border: 1px solid var(--mes-danger, #d64545);
-  border-radius: 5px;
-  background: var(--mes-danger-soft, #fdeeee);
+  border: 1px solid var(--mes-danger-border);
+  border-radius: var(--mes-radius-sm);
+  background: var(--mes-danger-soft);
 }
 
 .detail-error svg {
@@ -1503,8 +1503,8 @@ onBeforeUnmount(() => {
 }
 
 .step-timeline li.is-failed .step-dot {
-  border-color: var(--mes-danger, #d64545);
-  background: var(--mes-danger, #d64545);
+  border-color: var(--mes-danger);
+  background: var(--mes-danger);
 }
 
 .step-main {
@@ -1522,23 +1522,23 @@ onBeforeUnmount(() => {
 }
 
 .step-title strong {
-  font-size: 12px;
+  font-size: var(--mes-font-small);
   font-weight: 600;
 }
 
 .step-elapsed {
   color: var(--ap-text-3);
-  font-size: 11px;
+  font-size: var(--mes-font-small);
   font-variant-numeric: tabular-nums;
 }
 
 .step-meta {
   color: var(--ap-text-3);
-  font-size: 11px;
+  font-size: var(--mes-font-small);
 }
 .step-message {
   color: var(--ap-text-2);
-  font-size: 11.5px;
+  font-size: var(--mes-font-small);
   line-height: 1.5;
 }
 

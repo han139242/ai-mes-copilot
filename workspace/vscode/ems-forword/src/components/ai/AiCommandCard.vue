@@ -396,17 +396,17 @@ onBeforeUnmount(() => {
 <style scoped>
 /* 命令卡片沿用系统视觉基线：1px 描边、小圆角、单一主色，不用渐变和阴影光效。 */
 .ai-command-card {
-  --cmd-line: var(--mes-border, var(--mes-border));
-  --cmd-line-soft: var(--mes-border-light, #eef1f5);
-  --cmd-bg: var(--mes-surface-muted, #f7f8fa);
-  --cmd-text: var(--mes-text, var(--mes-text));
-  --cmd-text-2: var(--mes-text-secondary, #646a73);
-  --cmd-text-3: var(--mes-text-muted, var(--mes-text-muted));
+  --cmd-line: var(--mes-border);
+  --cmd-line-soft: var(--mes-border-subtle);
+  --cmd-bg: var(--mes-surface-muted);
+  --cmd-text: var(--mes-text);
+  --cmd-text-2: var(--mes-text-secondary);
+  --cmd-text-3: var(--mes-text-muted);
   margin-top: 12px;
   padding: 12px 13px 11px;
   border: 1px solid var(--cmd-line);
-  border-radius: 6px;
-  background: var(--mes-surface, #fff);
+  border-radius: var(--mes-radius);
+  background: var(--mes-surface);
 }
 
 .cmd-head {
@@ -423,9 +423,9 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: center;
   color: var(--mes-primary);
-  border: 1px solid var(--mes-primary-border, #bcd3fb);
-  border-radius: 5px;
-  background: var(--mes-primary-soft, #eaf2ff);
+  border: 1px solid var(--mes-primary-border);
+  border-radius: var(--mes-radius-sm);
+  background: var(--mes-primary-soft);
 }
 
 .cmd-title {
@@ -439,7 +439,7 @@ onBeforeUnmount(() => {
 .cmd-title strong {
   overflow: hidden;
   color: var(--cmd-text);
-  font-size: 13px;
+  font-size: var(--mes-font-label);
   font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -448,7 +448,7 @@ onBeforeUnmount(() => {
 .cmd-target {
   overflow: hidden;
   color: var(--cmd-text-3);
-  font-size: 11.5px;
+  font-size: var(--mes-font-small);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -456,15 +456,15 @@ onBeforeUnmount(() => {
 .cmd-check {
   flex: none;
   padding: 2px 7px;
-  color: var(--mes-warning, #d98a00);
-  font-size: 11px;
-  border: 1px solid var(--mes-warning, #d98a00);
-  border-radius: 20px;
+  color: var(--mes-warning);
+  font-size: var(--mes-font-small);
+  border: 1px solid var(--mes-warning);
+  border-radius: var(--mes-radius-pill);
 }
 
 .cmd-check.is-pass {
-  color: var(--mes-success, #17a673);
-  border-color: var(--mes-success, #17a673);
+  color: var(--mes-success);
+  border-color: var(--mes-success);
 }
 
 .cmd-impacts {
@@ -481,7 +481,7 @@ onBeforeUnmount(() => {
   align-items: flex-start;
   gap: 6px;
   color: var(--cmd-text-2);
-  font-size: 12px;
+  font-size: var(--mes-font-small);
   line-height: 1.6;
 }
 
@@ -489,23 +489,23 @@ onBeforeUnmount(() => {
   flex: none;
   margin-top: 1px;
   padding: 0 5px;
-  font-size: 10.5px;
-  line-height: 16px;
+  font-size: var(--mes-font-small);
+  line-height: 18px;
   border: 1px solid var(--cmd-line);
-  border-radius: 3px;
+  border-radius: var(--mes-radius-sm);
   background: var(--cmd-bg);
 }
 
 .impact-tag.is-high {
-  color: var(--mes-danger, #d64545);
-  border-color: var(--mes-danger, #d64545);
-  background: var(--mes-danger-soft, #fdeeee);
+  color: var(--mes-danger);
+  border-color: var(--mes-danger-border);
+  background: var(--mes-danger-soft);
 }
 
 .impact-tag.is-medium {
-  color: var(--mes-warning, #d98a00);
-  border-color: var(--mes-warning, #d98a00);
-  background: var(--mes-warning-soft, #fff5e0);
+  color: var(--mes-warning);
+  border-color: var(--mes-warning-border);
+  background: var(--mes-warning-soft);
 }
 
 .impact-tag.is-low {
@@ -519,7 +519,7 @@ onBeforeUnmount(() => {
   margin: 10px 0 0;
   padding: 9px 10px;
   border: 1px solid var(--cmd-line-soft);
-  border-radius: 4px;
+  border-radius: var(--mes-radius-sm);
   background: var(--cmd-bg);
 }
 
@@ -533,14 +533,14 @@ onBeforeUnmount(() => {
 .cmd-params dt {
   flex: none;
   color: var(--cmd-text-3);
-  font-size: 11px;
+  font-size: var(--mes-font-small);
 }
 
 .cmd-params dd {
   overflow: hidden;
   margin: 0;
   color: var(--cmd-text);
-  font-size: 11.5px;
+  font-size: var(--mes-font-small);
   font-variant-numeric: tabular-nums;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -559,7 +559,7 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: flex-start;
   gap: 6px;
-  font-size: 12px;
+  font-size: var(--mes-font-small);
   line-height: 1.55;
 }
 
@@ -571,14 +571,14 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: center;
   margin-top: 1px;
-  color: var(--mes-success, #17a673);
-  border: 1px solid var(--mes-success, #17a673);
+  color: var(--mes-success);
+  border: 1px solid var(--mes-success);
   border-radius: 50%;
 }
 
 .cmd-checks li.is-failed .check-icon {
-  color: var(--mes-danger, #d64545);
-  border-color: var(--mes-danger, #d64545);
+  color: var(--mes-danger);
+  border-color: var(--mes-danger);
 }
 
 .check-text {
@@ -590,12 +590,12 @@ onBeforeUnmount(() => {
 }
 
 .cmd-checks li.is-failed .check-text {
-  color: var(--mes-danger, #d64545);
+  color: var(--mes-danger);
 }
 
 .check-text small {
   color: var(--cmd-text-3);
-  font-size: 11px;
+  font-size: var(--mes-font-small);
 }
 
 .cmd-warn {
@@ -603,8 +603,8 @@ onBeforeUnmount(() => {
   align-items: flex-start;
   gap: 6px;
   margin: 9px 0 0;
-  color: var(--mes-warning, #d98a00);
-  font-size: 11.5px;
+  color: var(--mes-warning);
+  font-size: var(--mes-font-small);
   line-height: 1.55;
 }
 
@@ -619,15 +619,15 @@ onBeforeUnmount(() => {
   margin-top: 10px;
   padding: 8px 10px;
   color: var(--cmd-text-2);
-  border: 1px solid var(--mes-success, #17a673);
-  border-radius: 4px;
-  background: var(--mes-success-soft, #e7f7f0);
+  border: 1px solid var(--mes-success-border);
+  border-radius: var(--mes-radius-sm);
+  background: var(--mes-success-soft);
 }
 
 .cmd-result > svg {
   flex: none;
   margin-top: 1px;
-  color: var(--mes-success, #17a673);
+  color: var(--mes-success);
 }
 
 .cmd-result div {
@@ -639,17 +639,17 @@ onBeforeUnmount(() => {
 
 .cmd-result strong {
   color: var(--cmd-text);
-  font-size: 12px;
+  font-size: var(--mes-font-small);
   font-weight: 600;
 }
 
 .cmd-result span {
-  font-size: 11.5px;
+  font-size: var(--mes-font-small);
   line-height: 1.5;
 }
 .cmd-result small {
   color: var(--cmd-text-3);
-  font-size: 10.5px;
+  font-size: var(--mes-font-small);
 }
 
 .cmd-error {
@@ -658,12 +658,12 @@ onBeforeUnmount(() => {
   gap: 6px;
   margin: 9px 0 0;
   padding: 7px 9px;
-  color: var(--mes-danger, #d64545);
-  font-size: 11.5px;
+  color: var(--mes-danger);
+  font-size: var(--mes-font-small);
   line-height: 1.55;
-  border: 1px solid var(--mes-danger, #d64545);
-  border-radius: 4px;
-  background: var(--mes-danger-soft, #fdeeee);
+  border: 1px solid var(--mes-danger-border);
+  border-radius: var(--mes-radius-sm);
+  background: var(--mes-danger-soft);
 }
 
 .cmd-error svg {
@@ -684,7 +684,7 @@ onBeforeUnmount(() => {
 
 .cmd-expire {
   color: var(--cmd-text-3);
-  font-size: 11px;
+  font-size: var(--mes-font-small);
   font-variant-numeric: tabular-nums;
 }
 
@@ -697,10 +697,10 @@ onBeforeUnmount(() => {
 .cmd-button {
   padding: 4px 11px;
   color: var(--cmd-text-2);
-  font-size: 12px;
+  font-size: var(--mes-font-small);
   border: 1px solid var(--cmd-line);
-  border-radius: 4px;
-  background: var(--mes-surface, #fff);
+  border-radius: var(--mes-radius-sm);
+  background: var(--mes-surface);
   cursor: pointer;
   transition:
     background-color 140ms ease,
@@ -712,13 +712,13 @@ onBeforeUnmount(() => {
 }
 
 .cmd-button.is-primary {
-  color: #fff;
+  color: var(--mes-text-inverse);
   border-color: var(--mes-primary);
   background: var(--mes-primary);
 }
 
 .cmd-button.is-primary:hover:not(:disabled) {
-  background: var(--mes-primary-hover, #1859c4);
+  background: var(--mes-primary-hover);
 }
 
 .cmd-button:disabled {
@@ -729,8 +729,8 @@ onBeforeUnmount(() => {
 }
 
 .cmd-blocked {
-  color: var(--mes-danger, #d64545);
-  font-size: 11px;
+  color: var(--mes-danger);
+  font-size: var(--mes-font-small);
 }
 
 @media (prefers-reduced-motion: reduce) {

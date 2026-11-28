@@ -9,6 +9,46 @@
   letter-spacing: 0;
 }
 
+/* 独立深色控制室作用域：克制高对比，严禁霓虹发光与装饰网格。 */
+.big-screen-page[data-screen-mode='dark'] {
+  --mes-bg: #0b1220;
+  --mes-header-bg: #0f1829;
+  --mes-surface: #111b2e;
+  --mes-surface-muted: #16233a;
+  --mes-surface-elevated: #182741;
+  --mes-surface-hover: #1d2e4c;
+  --mes-border: #22324d;
+  --mes-border-subtle: #1b2940;
+  --mes-border-strong: #32496e;
+  --mes-text: #edf3fb;
+  --mes-text-secondary: #94a8c4;
+  --mes-text-muted: #768ca8;
+  --mes-text-inverse: #ffffff;
+  --mes-primary: #3b82f6;
+  --mes-primary-hover: #60a5fa;
+  --mes-primary-soft: rgba(59, 130, 246, 0.16);
+  --mes-primary-border: rgba(96, 165, 250, 0.36);
+  --mes-success: #22c55e;
+  --mes-success-soft: rgba(34, 197, 94, 0.16);
+  --mes-success-border: rgba(34, 197, 94, 0.34);
+  --mes-warning: #f59e0b;
+  --mes-warning-soft: rgba(245, 158, 11, 0.16);
+  --mes-warning-border: rgba(245, 158, 11, 0.34);
+  --mes-danger: #f87171;
+  --mes-danger-soft: rgba(248, 113, 113, 0.16);
+  --mes-danger-border: rgba(248, 113, 113, 0.34);
+  --mes-info: #94a3b8;
+  --mes-info-soft: rgba(148, 163, 184, 0.16);
+  --mes-info-border: rgba(148, 163, 184, 0.3);
+  --mes-shadow-md: 0 18px 42px rgba(2, 6, 23, 0.65);
+}
+
+.screen-mobile-toolbar-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .big-screen-stage {
   position: absolute;
   top: 0;
@@ -223,6 +263,7 @@
   overflow: hidden;
   padding: 15px 16px;
   border: 1px solid var(--mes-border);
+  border-top: 2px solid var(--accent);
   border-radius: var(--mes-radius);
 
   background: var(--mes-surface);
@@ -610,7 +651,7 @@
   font-size: 13px;
 }
 .schedule-bar.compact small {
-  font-size: 10px;
+  font-size: 12px;
 }
 
 .schedule-empty {

@@ -382,8 +382,8 @@ const summaryRows = computed(() =>
   flex-direction: column;
   gap: 16px;
   margin: 0 auto;
-  color: var(--mes-text, #17243a);
-  font-size: 13px;
+  color: var(--mes-text);
+  font-size: var(--mes-font-label);
 }
 
 .po-overview {
@@ -397,9 +397,9 @@ const summaryRows = computed(() =>
   align-items: flex-start;
   gap: 11px;
   padding: 14px 16px;
-  border: 1px solid var(--mes-border, var(--mes-border));
-  border-radius: 8px;
-  background: var(--mes-surface, #fff);
+  border: 1px solid var(--mes-border);
+  border-radius: var(--mes-radius);
+  background: var(--mes-surface);
 }
 
 .po-stat-icon {
@@ -409,9 +409,9 @@ const summaryRows = computed(() =>
   flex: none;
   align-items: center;
   justify-content: center;
-  color: var(--mes-primary, var(--mes-primary));
-  border-radius: 6px;
-  background: var(--mes-primary-soft, #eaf2ff);
+  color: var(--mes-primary);
+  border-radius: var(--mes-radius-sm);
+  background: var(--mes-primary-soft);
 }
 
 .po-stat-body {
@@ -422,13 +422,13 @@ const summaryRows = computed(() =>
 }
 
 .po-stat-label {
-  color: var(--mes-text-secondary, #646a73);
-  font-size: 12px;
+  color: var(--mes-text-secondary);
+  font-size: var(--mes-font-small);
 }
 
 .po-stat-value {
   margin: 0;
-  color: var(--mes-text, var(--mes-text));
+  color: var(--mes-text);
   font-size: 24px;
   font-weight: 600;
   line-height: 1.2;
@@ -437,23 +437,23 @@ const summaryRows = computed(() =>
 
 .po-stat-value em {
   margin-left: 3px;
-  color: var(--mes-text-muted, var(--mes-text-muted));
-  font-size: 12px;
+  color: var(--mes-text-muted);
+  font-size: var(--mes-font-small);
   font-style: normal;
   font-weight: 400;
 }
 
 .po-stat-hint {
-  color: var(--mes-text-muted, var(--mes-text-muted));
-  font-size: 11px;
+  color: var(--mes-text-muted);
+  font-size: var(--mes-font-small);
 }
 
 /* ---------- 分组 ---------- */
 .po-group {
   padding: 16px 18px 18px;
-  border: 1px solid var(--mes-border, var(--mes-border));
-  border-radius: 8px;
-  background: var(--mes-surface, #fff);
+  border: 1px solid var(--mes-border);
+  border-radius: var(--mes-radius);
+  background: var(--mes-surface);
 }
 
 .po-group-head {
@@ -461,12 +461,12 @@ const summaryRows = computed(() =>
   align-items: flex-start;
   gap: 12px;
   padding-bottom: 14px;
-  border-bottom: 1px solid var(--mes-border-light, #eef1f5);
+  border-bottom: 1px solid var(--mes-border-subtle);
 }
 
 .po-index {
   flex: none;
-  color: var(--mes-primary, var(--mes-primary));
+  color: var(--mes-primary);
   font-size: 22px;
   font-weight: 700;
   line-height: 1;
@@ -490,25 +490,25 @@ const summaryRows = computed(() =>
 }
 
 .po-group-title h2 :deep(svg) {
-  color: var(--mes-primary, var(--mes-primary));
+  color: var(--mes-primary);
 }
 
 .po-pain {
   margin: 6px 0 0;
-  color: var(--mes-text-secondary, #646a73);
-  font-size: 12px;
+  color: var(--mes-text-secondary);
+  font-size: var(--mes-font-small);
   line-height: 1.65;
 }
 
 .po-pain strong {
   margin-right: 7px;
   padding: 1px 6px;
-  color: var(--mes-warning, #d98a00);
-  font-size: 11px;
+  color: var(--mes-warning);
+  font-size: var(--mes-font-small);
   font-weight: 500;
-  border: 1px solid var(--mes-warning, #d98a00);
-  border-radius: 3px;
-  background: var(--mes-warning-soft, #fff5e0);
+  border: 1px solid var(--mes-warning-border);
+  border-radius: var(--mes-radius-sm);
+  background: var(--mes-warning-soft);
 }
 
 /* ---------- 左右对比 ---------- */
@@ -526,19 +526,19 @@ const summaryRows = computed(() =>
   flex-direction: column;
   gap: 12px;
   padding: 14px 16px;
-  border: 1px solid var(--mes-border, var(--mes-border));
-  border-radius: 8px;
-  background: var(--mes-surface, #fff);
+  border: 1px solid var(--mes-border);
+  border-radius: var(--mes-radius);
+  background: var(--mes-surface);
 }
 
 /* 优化前用中性灰，优化后用主色描边，一眼能看出改造方向。 */
 .po-card.is-before {
-  background: var(--mes-surface-muted, #f7f8fa);
+  background: var(--mes-surface-muted);
 }
 
 .po-card.is-after {
-  border-color: var(--mes-primary-border, var(--mes-primary-border));
-  box-shadow: inset 0 0 0 1px rgb(51 112 255 / 6%);
+  border-color: var(--mes-primary-border);
+  box-shadow: inset 0 0 0 1px rgb(var(--mes-primary-rgb) / 6%);
 }
 
 .po-card-head {
@@ -547,26 +547,26 @@ const summaryRows = computed(() =>
   align-items: center;
   gap: 8px;
   padding-bottom: 10px;
-  border-bottom: 1px dashed var(--mes-border, var(--mes-border));
+  border-bottom: 1px dashed var(--mes-border);
 }
 
 .po-card-tag {
   padding: 2px 9px;
-  color: var(--mes-text-secondary, #646a73);
-  font-size: 12px;
+  color: var(--mes-text-secondary);
+  font-size: var(--mes-font-small);
   font-weight: 600;
-  border-radius: 3px;
-  background: var(--mes-info-soft, #eef2f7);
+  border-radius: var(--mes-radius-sm);
+  background: var(--mes-info-soft);
 }
 
 .po-card.is-after .po-card-tag {
-  color: #fff;
-  background: var(--mes-primary, var(--mes-primary));
+  color: var(--mes-text-inverse);
+  background: var(--mes-primary);
 }
 
 .po-card-mode {
-  color: var(--mes-text-muted, var(--mes-text-muted));
-  font-size: 11.5px;
+  color: var(--mes-text-muted);
+  font-size: var(--mes-font-small);
 }
 
 /* 流程示意：左侧序号 + 竖线连接，纯 CSS，不依赖图片。 */
@@ -593,12 +593,12 @@ const summaryRows = computed(() =>
   bottom: -3px;
   left: 9px;
   width: 1px;
-  background: var(--mes-border, var(--mes-border));
+  background: var(--mes-border);
   content: '';
 }
 
 .po-card.is-after .po-flow li:not(:last-child)::before {
-  background: var(--mes-primary-border, var(--mes-primary-border));
+  background: var(--mes-primary-border);
 }
 
 .po-step-no {
@@ -609,29 +609,29 @@ const summaryRows = computed(() =>
   flex: none;
   align-items: center;
   justify-content: center;
-  color: var(--mes-text-secondary, #646a73);
-  font-size: 10.5px;
+  color: var(--mes-text-secondary);
+  font-size: var(--mes-font-small);
   font-weight: 600;
-  border: 1px solid var(--mes-border-strong, #cbd6e2);
-  border-radius: 50%;
-  background: var(--mes-surface, #fff);
+  border: 1px solid var(--mes-border-strong);
+  border-radius: var(--mes-radius-pill);
+  background: var(--mes-surface);
   font-variant-numeric: tabular-nums;
 }
 
 .po-card.is-after .po-step-no {
-  color: var(--mes-primary, var(--mes-primary));
-  border-color: var(--mes-primary-border, var(--mes-primary-border));
-  background: var(--mes-primary-soft, #eaf2ff);
+  color: var(--mes-primary);
+  border-color: var(--mes-primary-border);
+  background: var(--mes-primary-soft);
 }
 
 .po-step-text {
-  color: var(--mes-text, var(--mes-text));
+  color: var(--mes-text);
   font-size: 12.5px;
   line-height: 19px;
 }
 
 .po-card.is-before .po-step-text {
-  color: var(--mes-text-secondary, #646a73);
+  color: var(--mes-text-secondary);
 }
 
 .po-points {
@@ -640,15 +640,15 @@ const summaryRows = computed(() =>
   gap: 6px;
   margin: 0;
   padding: 10px 0 0;
-  border-top: 1px dashed var(--mes-border, var(--mes-border));
+  border-top: 1px dashed var(--mes-border);
   list-style: none;
 }
 
 .po-points li {
   position: relative;
   padding-left: 13px;
-  color: var(--mes-text-secondary, #646a73);
-  font-size: 11.5px;
+  color: var(--mes-text-secondary);
+  font-size: var(--mes-font-small);
   line-height: 1.7;
 }
 
@@ -658,13 +658,13 @@ const summaryRows = computed(() =>
   left: 2px;
   width: 4px;
   height: 4px;
-  border-radius: 50%;
-  background: var(--mes-border-strong, #cbd6e2);
+  border-radius: var(--mes-radius-pill);
+  background: var(--mes-border-strong);
   content: '';
 }
 
 .po-card.is-after .po-points li::before {
-  background: var(--mes-primary, var(--mes-primary));
+  background: var(--mes-primary);
 }
 
 /* 中间箭头列 */
@@ -681,7 +681,7 @@ const summaryRows = computed(() =>
   width: 1px;
   flex: 1;
   min-height: 18px;
-  background: var(--mes-border, var(--mes-border));
+  background: var(--mes-border);
 }
 
 .po-arrow-badge {
@@ -691,16 +691,16 @@ const summaryRows = computed(() =>
   flex: none;
   align-items: center;
   justify-content: center;
-  color: var(--mes-primary, var(--mes-primary));
-  border: 1px solid var(--mes-primary-border, var(--mes-primary-border));
-  border-radius: 50%;
-  background: var(--mes-primary-soft, #eaf2ff);
+  color: var(--mes-primary);
+  border: 1px solid var(--mes-primary-border);
+  border-radius: var(--mes-radius-pill);
+  background: var(--mes-primary-soft);
 }
 
 .po-arrow-text {
   flex: none;
-  color: var(--mes-primary, var(--mes-primary));
-  font-size: 10.5px;
+  color: var(--mes-primary);
+  font-size: var(--mes-font-small);
   white-space: nowrap;
 }
 
@@ -711,9 +711,9 @@ const summaryRows = computed(() =>
   gap: 1px;
   margin-top: 14px;
   overflow: hidden;
-  border: 1px solid var(--mes-border, var(--mes-border));
-  border-radius: 8px;
-  background: var(--mes-border, var(--mes-border));
+  border: 1px solid var(--mes-border);
+  border-radius: var(--mes-radius);
+  background: var(--mes-border);
 }
 
 .po-metric {
@@ -722,12 +722,12 @@ const summaryRows = computed(() =>
   flex-direction: column;
   gap: 6px;
   padding: 11px 14px;
-  background: var(--mes-surface, #fff);
+  background: var(--mes-surface);
 }
 
 .po-metric-label {
-  color: var(--mes-text-muted, var(--mes-text-muted));
-  font-size: 11.5px;
+  color: var(--mes-text-muted);
+  font-size: var(--mes-font-small);
 }
 
 .po-metric-values {
@@ -738,18 +738,18 @@ const summaryRows = computed(() =>
 }
 
 .po-metric-before {
-  color: var(--mes-text-muted, var(--mes-text-muted));
-  font-size: 12px;
+  color: var(--mes-text-muted);
+  font-size: var(--mes-font-small);
   text-decoration: line-through;
-  text-decoration-color: var(--mes-border-strong, #cbd6e2);
+  text-decoration-color: var(--mes-border-strong);
 }
 
 .po-metric-arrow {
-  color: var(--mes-border-strong, #cbd6e2);
+  color: var(--mes-border-strong);
 }
 
 .po-metric-after {
-  color: var(--mes-primary, var(--mes-primary));
+  color: var(--mes-primary);
   font-size: 12.5px;
   font-weight: 600;
 }
@@ -757,9 +757,9 @@ const summaryRows = computed(() =>
 /* ---------- 汇总表 ---------- */
 .po-summary {
   padding: 16px 18px 18px;
-  border: 1px solid var(--mes-border, var(--mes-border));
-  border-radius: 8px;
-  background: var(--mes-surface, #fff);
+  border: 1px solid var(--mes-border);
+  border-radius: var(--mes-radius);
+  background: var(--mes-surface);
 }
 
 .po-summary-head {

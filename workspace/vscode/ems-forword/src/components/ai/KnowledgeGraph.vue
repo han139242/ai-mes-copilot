@@ -9,6 +9,7 @@ import AppIcon from '@/components/common/AppIcon.vue';
 import { findKnowledgePath, knowledgeNeighborhood, normalizeKnowledgeGraph } from '@/utils/private-knowledge';
 import { browseKnowledgeGraph, extendGraphLayout, graphBranch, graphExpansion, layoutKnowledgeGraph, moveGraphNode, resolveGraphBranches, retainGraphPositions, routeKnowledgeGraphEdges } from '@/utils/knowledge-graph-layout';
 import { activeTheme } from '@/utils/theme';
+import { getChartThemeTokens } from '@/utils/chart-theme';
 use([GraphChart, TooltipComponent, CanvasRenderer]);
 
 const props = defineProps({
@@ -532,8 +533,20 @@ function fitInitialGraph() {
   const [x, y] = chart.getModel().getSeriesByIndex(0).coordinateSystem.dataToPoint(center);
   chart.dispatchAction({ type: 'graphRoam', dx: chart.getWidth() / 2 - x, dy: chart.getHeight() / 2 - y });
 }
+function ensureResizeObserver() {
+  if (observer || !canvas.value || typeof ResizeObserver === 'undefined') return;
+  observer = new ResizeObserver(() => {
+    const element = canvas.value;
+    if (element?.clientWidth && element.clientHeight
+      && (!chart || element.clientWidth !== chart.getWidth() || element.clientHeight !== chart.getHeight())) {
+      render();
+    }
+  });
+  observer.observe(canvas.value);
+}
 async function render() {
   await nextTick();
+  ensureResizeObserver();
   if (!canvas.value?.clientWidth || !canvas.value?.clientHeight) return;
   if (resetCamera) clearWheelInput();
   const width = canvas.value.clientWidth;
@@ -561,9 +574,7 @@ async function render() {
   if (!canvas.value?.clientWidth || !canvas.value?.clientHeight) return;
   const root = getComputedStyle(document.documentElement);
   const color = (name) => root.getPropertyValue(name).trim();
-  const palette = ['--mes-primary', '--mes-data', '--mes-success', '--mes-warning', '--mes-accent', '--mes-info'].map(
-    color,
-  );
+  const { palette, fontSize, fontFamily: labelFont } = getChartThemeTokens();
   if (!chart) {
     chart = init(canvas.value, null, { renderer: 'canvas' });
     chart.on('click', (event) => {
@@ -589,13 +600,8 @@ async function render() {
     });
     chart.getZr().on('dragend', finishNodeDrag);
     chart.on('graphroam', syncZoom);
-    observer = new ResizeObserver(() => {
-      const element = canvas.value;
-      if (element?.clientWidth && element.clientHeight
-        && (element.clientWidth !== chart?.getWidth() || element.clientHeight !== chart?.getHeight())) render();
-    });
-    observer.observe(canvas.value);
   }
+  ensureResizeObserver();
   const camera = resetCamera ? null : chart.getOption()?.series?.[0];
   const anchor = camera && cameraAnchor ? cameraAnchor : '';
   const anchorPosition = (id) => {
@@ -614,7 +620,6 @@ async function render() {
   const nodeHeight = layout?.nodeHeight || 56;
   const compactNode = nodeWidth <= 90;
   const labelWidth = compactNode ? Math.max(1, nodeWidth - 4) : layout?.labelWidth || 108;
-  const labelFont = color('--mes-font');
   const defaultCurveness = ({ source, target }) => !orderedPath && !impactView
     && layout?.positions.get(source)?.y !== layout?.positions.get(target)?.y ? 0.08 : 0;
   const candidatesForRouting = evidence || (browsing && visible.value.nodes.length <= 48)
@@ -665,7 +670,7 @@ async function render() {
             show: true,
             color: color('--mes-text'),
             fontFamily: labelFont,
-            fontSize: 12,
+            fontSize,
             position: 'inside',
             lineHeight: 16,
             width: labelWidth,
@@ -678,13 +683,13 @@ async function render() {
           edgeLabel: {
             show: !evidence && showEdgeLabels.value && visible.value.edges.length <= 24,
             color: color('--mes-text-secondary'),
-            fontFamily: color('--mes-font'),
-            fontSize: 11,
+            fontFamily: labelFont,
+            fontSize,
             padding: [3, 5],
             backgroundColor: color('--mes-surface'),
             borderColor: color('--mes-border'),
             borderWidth: 1,
-            borderRadius: 4,
+            borderRadius: Number.parseFloat(color('--mes-radius-sm')) || 6,
             width: 84,
             overflow: 'truncate',
             formatter: (event) => {
@@ -714,7 +719,7 @@ async function render() {
                   ? `"Segoe UI", ${labelFont}` : labelFont,
                 rich: {
                   id: { fontWeight: 650, lineHeight: 16 },
-                  kind: { fontSize: 10, lineHeight: 14, color: color('--mes-text-secondary') },
+                  kind: { fontSize, lineHeight: 16, color: color('--mes-text-secondary') },
                 },
                 formatter: () => {
                   if (overview) return node.label;
@@ -1221,7 +1226,7 @@ onBeforeUnmount(() => {
   min-width: 39px;
   text-align: center;
   color: var(--mes-text-secondary);
-  font-size: 12px;
+  font-size: var(--mes-font-small);
   font-variant-numeric: tabular-nums;
 }
 .graph-explore-mode {
@@ -1293,14 +1298,14 @@ onBeforeUnmount(() => {
 }
 .impact-heading h3 {
   margin: 0;
-  font-size: 17px;
+  font-size: var(--mes-font-section);
 }
 .impact-status {
   padding: 3px 7px;
   border-radius: var(--mes-radius-sm);
   background: var(--mes-primary-soft);
   color: var(--mes-text);
-  font-size: 12px;
+  font-size: var(--mes-font-small);
 }
 .impact-exclusions {
   margin: 0;
@@ -1308,7 +1313,7 @@ onBeforeUnmount(() => {
   border: 1px dashed var(--mes-border);
   border-radius: var(--mes-radius-sm);
   color: var(--mes-text-secondary);
-  font-size: 13px;
+  font-size: var(--mes-font-label);
 }
 .impact-exclusions strong {
   margin-left: 6px;
@@ -1317,7 +1322,7 @@ onBeforeUnmount(() => {
 .impact-panel header p {
   margin: 0;
   line-height: 1.5;
-  font-size: 13px;
+  font-size: var(--mes-font-label);
   color: var(--mes-text-secondary);
 }
 .impact-relations {
@@ -1340,7 +1345,7 @@ onBeforeUnmount(() => {
   padding: 4px 7px;
   color: var(--mes-text-secondary);
   background: var(--mes-surface-muted);
-  font-size: 12px;
+  font-size: var(--mes-font-small);
   white-space: nowrap;
 }
 .impact-relation-state.is-active {
@@ -1369,7 +1374,7 @@ onBeforeUnmount(() => {
   min-width: 180px;
   flex: 1;
   color: var(--mes-text-secondary);
-  font-size: 13px;
+  font-size: var(--mes-font-label);
 }
 .path-inputs > svg {
   align-self: center;
@@ -1381,7 +1386,7 @@ onBeforeUnmount(() => {
 }
 .path-instruction {
   color: var(--mes-text-secondary);
-  font-size: 13px;
+  font-size: var(--mes-font-label);
   line-height: 1.8;
   margin: 16px 0;
 }
@@ -1399,11 +1404,11 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
 }
 .path-result-heading strong {
-  font-size: 17px;
+  font-size: var(--mes-font-section);
   color: var(--mes-text);
 }
 .path-result-heading > span {
-  font-size: 13px;
+  font-size: var(--mes-font-label);
   color: var(--mes-text-secondary);
 }
 .path-result-heading .el-switch {
@@ -1444,17 +1449,17 @@ onBeforeUnmount(() => {
   place-items: center;
   width: 26px;
   height: 26px;
-  border-radius: 50%;
+  border-radius: var(--mes-radius-pill);
   color: var(--mes-primary);
   background: var(--mes-surface);
-  font-size: 12px;
+  font-size: var(--mes-font-small);
 }
 .path-node strong {
-  font-size: 14px;
+  font-size: var(--mes-font-body);
   overflow-wrap: anywhere;
 }
 .path-node small {
-  font-size: 12px;
+  font-size: var(--mes-font-small);
   color: var(--mes-text-secondary);
 }
 .path-relation {
@@ -1483,10 +1488,10 @@ onBeforeUnmount(() => {
   overflow-wrap: anywhere;
 }
 .path-relation strong {
-  font-size: 13px;
+  font-size: var(--mes-font-label);
 }
 .path-relation small {
-  font-size: 12px;
+  font-size: var(--mes-font-small);
   color: var(--mes-text-secondary);
 }
 .path-relation svg {
@@ -1503,7 +1508,7 @@ onBeforeUnmount(() => {
 }
 .path-result-footer > span {
   color: var(--mes-text-secondary);
-  font-size: 12px;
+  font-size: var(--mes-font-small);
   line-height: 1.8;
 }
 .path-result-footer .el-button {
@@ -1584,7 +1589,7 @@ onBeforeUnmount(() => {
   color: var(--mes-text-secondary);
   background: transparent;
   font: inherit;
-  font-size: 13px;
+  font-size: var(--mes-font-label);
   white-space: nowrap;
   cursor: pointer;
 }
@@ -1600,7 +1605,7 @@ onBeforeUnmount(() => {
 .graph-count {
   margin-left: auto;
   color: var(--mes-text-secondary);
-  font-size: 12px;
+  font-size: var(--mes-font-small);
   font-variant-numeric: tabular-nums;
 }
 .graph-workspace {
@@ -1643,7 +1648,7 @@ onBeforeUnmount(() => {
 }
 .graph-stage-caption strong {
   color: var(--mes-text);
-  font-size: 14px;
+  font-size: var(--mes-font-body);
   font-weight: 650;
   overflow-wrap: anywhere;
 }
@@ -1680,16 +1685,16 @@ onBeforeUnmount(() => {
 }
 .graph-quick-focus > span {
   color: var(--mes-text-secondary);
-  font-size: 12px;
+  font-size: var(--mes-font-small);
 }
 .graph-quick-focus button {
   padding: 3px 8px;
   border: 1px solid var(--mes-border);
-  border-radius: 999px;
+  border-radius: var(--mes-radius-pill);
   background: var(--mes-surface);
   color: var(--mes-text-secondary);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--mes-font-small);
   cursor: pointer;
 }
 .graph-quick-focus button:hover,
@@ -1712,7 +1717,7 @@ onBeforeUnmount(() => {
 .graph-help,
 .graph-hint {
   color: var(--mes-text-secondary);
-  font-size: 12px;
+  font-size: var(--mes-font-small);
   line-height: 1.8;
   margin: 12px 0 0;
 }
@@ -1735,7 +1740,7 @@ onBeforeUnmount(() => {
   border-radius: var(--mes-radius-sm);
   background: var(--mes-surface);
   color: var(--mes-text);
-  font-size: 12px;
+  font-size: var(--mes-font-small);
   line-height: 24px;
   overflow-wrap: anywhere;
   pointer-events: none;
@@ -1757,7 +1762,7 @@ onBeforeUnmount(() => {
   color: var(--mes-primary);
 }
 .graph-empty h3 {
-  font-size: 18px;
+  font-size: var(--mes-font-section);
   color: var(--mes-text);
   margin: 20px 0 10px;
 }
@@ -1782,7 +1787,7 @@ onBeforeUnmount(() => {
 }
 .detail-heading h3 {
   margin: 0;
-  font-size: 14px;
+  font-size: var(--mes-font-body);
 }
 .detail-heading button {
   display: inline-flex;
@@ -1797,34 +1802,34 @@ onBeforeUnmount(() => {
   min-width: 34px;
   min-height: 34px;
   padding: 0 8px;
-  border-radius: 6px;
+  border-radius: var(--mes-radius-sm);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--mes-font-small);
 }
 .detail-heading button:hover {
   background: var(--mes-primary-soft);
 }
 .graph-detail > strong {
   display: block;
-  font-size: 17px;
+  font-size: var(--mes-font-section);
   overflow-wrap: anywhere;
   line-height: 1.6;
 }
 .detail-type {
   display: inline-block;
   margin-top: 8px;
-  font-size: 12px;
+  font-size: var(--mes-font-small);
   color: var(--mes-primary);
 }
 .detail-description {
-  font-size: 13px;
+  font-size: var(--mes-font-label);
   line-height: 1.9;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   color: var(--mes-text-secondary);
 }
 .graph-detail h4 {
-  font-size: 13px;
+  font-size: var(--mes-font-label);
   margin: 26px 0 10px;
 }
 .graph-source-title svg {
@@ -1856,14 +1861,14 @@ onBeforeUnmount(() => {
 }
 .detail-empty {
   color: var(--mes-text-secondary);
-  font-size: 12px;
+  font-size: var(--mes-font-small);
   line-height: 1.8;
 }
 .graph-text-list {
   border-top: 1px solid var(--mes-border);
   padding-top: 16px;
   margin-top: 18px;
-  font-size: 13px;
+  font-size: var(--mes-font-label);
 }
 .graph-text-list summary {
   cursor: pointer;
@@ -1930,12 +1935,12 @@ onBeforeUnmount(() => {
 }
 .review-detail-entity {
   color: var(--mes-text-secondary);
-  font-size: 12px;
+  font-size: var(--mes-font-small);
   overflow-wrap: anywhere;
 }
 .review-edge-label {
   color: var(--mes-text-secondary);
-  font-size: 12px;
+  font-size: var(--mes-font-small);
   line-height: 1.5;
   margin: 0 0 8px;
   overflow-wrap: anywhere;
@@ -1946,7 +1951,7 @@ onBeforeUnmount(() => {
   border: 1px solid var(--mes-border);
   border-radius: var(--mes-radius-sm);
   background: var(--mes-surface-muted);
-  font-size: 13px;
+  font-size: var(--mes-font-label);
 }
 .answer-review .graph-source:hover {
   border-color: var(--mes-primary-border);

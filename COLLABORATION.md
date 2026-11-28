@@ -1,5 +1,16 @@
 # 协作入口
 
+## 2026-11-28 前端核心页面升级（Wave 2 & 3）、图谱与待办专项修复
+
+按 [前端设计升级方案](docs/FRONTEND_DESIGN_SYSTEM_PLAN.md) 完成 Wave 2 与 Wave 3 视觉与令牌统一（保留原登录页设计不变）：覆盖生产首页、AI 智能对话工作台、私有知识库、知识图谱中心、智能排产工作台、资源CRUD台账、AI 预警/异常/自动化/任务/监控/Dify 工作流、工艺优化、资源冲突、账号安全、通知中心与进度组件；为生产可视化大屏（`big-screen/production.vue`）新增默认暗色控制室模式与亮/暗切换持久化，统一 ECharts 配色与 ≥12px 中文字号下限。
+
+同步修复三项现场实测问题：
+1. 修复 AI 工作台右栏「本轮依据 → 关系图谱」（`KnowledgeGraph.vue`）在 `v-show` 隐藏挂载时因 `0×0` 提前返回而跳过 `ResizeObserver` 绑定导致的画布空白问题，并补充隐藏转可见自动出图回归测试。
+2. 优化知识图谱「自由探索」（`InteractiveKnowledgeGraph.vue` 与 `graph-center.vue`）交互与排布：补全 `roamTrigger: 'global'` 支持空白区平移、区分拖拽与空白点击、拖拽节点落位自动固定、选点纯样式更新不重算力导向、提升力导向斥力与 `initLayout: 'circular'` 配合中文实体名避让、新增适应窗口按钮，并修复容器高度导致的右下角缩放栏裁切。
+3. 修复首页「我的待办」在历史积压超限时高危类别占满 200 条上限而饿死其他类别的问题（`AiTodoServiceImpl.java` 改为按类别轮转均衡采样），并将 `AiTodoPanel.vue` 顶部统计胶囊升级为可点击分类筛选按钮。
+
+验证结果：PC 前端 296 项单元测试与 Vite 生产构建通过，后端 `AiTodoServiceImplTest` 8 项单元测试通过，本机阶段 2 后端已重新打包并重启，演练库已清理历史隔离验证积压单据并准备 7 条当日台灯演示待办。
+
 ## 2026-11-28 前端设计底座（Wave 1）与图谱自由探索中文名展示
 
 按 [前端设计升级方案](docs/FRONTEND_DESIGN_SYSTEM_PLAN.md) 落地 Wave 1 设计底座与导航壳子重构：统一 `tokens.css` 四级中性表面、工业状态专色、12px 中文可读下限与 6 套主题联动；在 `base.css` 补齐 Element Plus 全局覆写与 `.mes-mono`/`.mes-num` 等宽数字样式；新建 `src/utils/chart-theme.js` 接管 `MesChart.vue` 主题配色；将桌面端 `AppHeader`（52px）与 `AppTabs`（36px）拆分为清晰双层顶壳，精简 `AppSidebar` 重复搜索框与激活态指示条，升级 `AiDock` 为紧凑胶囊触发器并支持宽屏右侧停靠及当前页上下文条。

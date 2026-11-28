@@ -944,24 +944,24 @@ onBeforeUnmount(() => {
 <style scoped>
 /* 沿用自动化规则页的视觉基调：1px 描边、小圆角、单一主色、紧凑表格。 */
 .task-page {
-  --tp-line: var(--mes-border, var(--mes-border));
-  --tp-line-soft: var(--mes-border-light, #eef1f5);
-  --tp-bg: var(--mes-surface-muted, #f7f8fa);
-  --tp-panel: var(--mes-surface, #fff);
-  --tp-text: var(--mes-text, var(--mes-text));
-  --tp-text-2: var(--mes-text-secondary, #646a73);
-  --tp-text-3: var(--mes-text-muted, var(--mes-text-muted));
+  --tp-line: var(--mes-border);
+  --tp-line-soft: var(--mes-border-subtle);
+  --tp-bg: var(--mes-surface-muted);
+  --tp-panel: var(--mes-surface);
+  --tp-text: var(--mes-text);
+  --tp-text-2: var(--mes-text-secondary);
+  --tp-text-3: var(--mes-text-muted);
   display: flex;
   min-width: 0;
   flex-direction: column;
   gap: 14px;
   color: var(--tp-text);
-  font-size: 13px;
+  font-size: var(--mes-font-label);
 }
 
 .refresh-time {
   color: var(--tp-text-3);
-  font-size: 11.5px;
+  font-size: var(--mes-font-small);
 }
 
 .offline-notice {
@@ -970,11 +970,11 @@ onBeforeUnmount(() => {
   gap: 7px;
   margin: 0;
   padding: 9px 12px;
-  color: #8a5b00;
-  border: 1px solid #f3e0b5;
-  border-radius: 6px;
-  background: #fdf7e8;
-  font-size: 12px;
+  color: var(--mes-warning);
+  border: 1px solid var(--mes-warning-border);
+  border-radius: var(--mes-radius-sm);
+  background: var(--mes-warning-soft);
+  font-size: var(--mes-font-small);
   line-height: 1.6;
 }
 
@@ -988,7 +988,7 @@ onBeforeUnmount(() => {
   grid-template-columns: repeat(6, minmax(0, 1fr));
   overflow: hidden;
   border: 1px solid var(--tp-line);
-  border-radius: 7px;
+  border-radius: var(--mes-radius);
   background: var(--tp-panel);
 }
 
@@ -1012,7 +1012,7 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 5px;
   color: var(--tp-text-3);
-  font-size: 11.5px;
+  font-size: var(--mes-font-small);
 }
 
 .metric-label :deep(svg) {
@@ -1032,25 +1032,25 @@ onBeforeUnmount(() => {
 .metric-cell > strong em {
   margin-left: 3px;
   color: var(--tp-text-3);
-  font-size: 11px;
+  font-size: var(--mes-font-small);
   font-style: normal;
   font-weight: 400;
 }
 
 .metric-cell.is-success .metric-label :deep(svg) {
-  color: var(--mes-success, #17a673);
+  color: var(--mes-success);
 }
 .metric-cell.is-warning .metric-label :deep(svg) {
-  color: var(--mes-warning, #d98a00);
+  color: var(--mes-warning);
 }
 .metric-cell.is-danger .metric-label :deep(svg) {
-  color: var(--mes-danger, #d64545);
+  color: var(--mes-danger);
 }
 
 .panel {
   overflow: hidden;
   border: 1px solid var(--tp-line);
-  border-radius: 7px;
+  border-radius: var(--mes-radius);
   background: var(--tp-panel);
 }
 
@@ -1096,7 +1096,7 @@ onBeforeUnmount(() => {
   color: var(--tp-text-3);
 }
 .is-danger {
-  color: var(--mes-danger, #d64545);
+  color: var(--mes-danger);
 }
 
 .count-pair {
@@ -1107,7 +1107,7 @@ onBeforeUnmount(() => {
   color: var(--tp-text-3);
 }
 .count-pair .is-success {
-  color: var(--mes-success, #17a673);
+  color: var(--mes-success);
 }
 
 .row-actions {
@@ -1193,8 +1193,8 @@ onBeforeUnmount(() => {
   gap: 5px;
   padding: 11px 12px;
   border: 1px solid var(--tp-line-soft);
-  border-radius: 6px;
-  background: #fcfdfe;
+  border-radius: var(--mes-radius-sm);
+  background: var(--mes-surface-muted);
 }
 
 .capability-top {
@@ -1207,34 +1207,34 @@ onBeforeUnmount(() => {
 .capability-code {
   overflow: hidden;
   color: var(--tp-text-3);
-  font-size: 11.5px;
+  font-size: var(--mes-font-small);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .capability-name {
   color: var(--tp-text);
-  font-size: 13px;
+  font-size: var(--mes-font-label);
   font-weight: 600;
 }
 
 .capability-desc {
   margin: 0;
   color: var(--tp-text-2);
-  font-size: 11.5px;
+  font-size: var(--mes-font-small);
   line-height: 1.6;
 }
 
 .capability-target {
   color: var(--tp-text-3);
-  font-size: 11px;
+  font-size: var(--mes-font-small);
 }
 
 /* ---------- 试算弹窗 ---------- */
 .dialog-sub {
   margin: 0 0 12px;
   color: var(--tp-text-3);
-  font-size: 12px;
+  font-size: var(--mes-font-small);
 }
 
 .preview-body {
@@ -1249,19 +1249,19 @@ onBeforeUnmount(() => {
   margin-bottom: 12px;
   padding: 9px 12px;
   border: 1px solid var(--tp-line-soft);
-  border-radius: 6px;
+  border-radius: var(--mes-radius-sm);
   background: var(--tp-bg);
   color: var(--tp-text-2);
-  font-size: 12px;
+  font-size: var(--mes-font-small);
 }
 
 .dry-run-tag {
   padding: 1px 7px;
-  color: #8a5b00;
-  border: 1px solid #f3e0b5;
-  border-radius: 4px;
-  background: #fdf7e8;
-  font-size: 11px;
+  color: var(--mes-warning);
+  border: 1px solid var(--mes-warning-border);
+  border-radius: var(--mes-radius-sm);
+  background: var(--mes-warning-soft);
+  font-size: var(--mes-font-small);
 }
 
 .step-list {
@@ -1291,9 +1291,9 @@ onBeforeUnmount(() => {
   justify-content: center;
   color: var(--tp-text-2);
   border: 1px solid var(--tp-line);
-  border-radius: 5px;
+  border-radius: var(--mes-radius-sm);
   background: var(--tp-bg);
-  font-size: 11.5px;
+  font-size: var(--mes-font-small);
 }
 
 .step-main {
@@ -1314,7 +1314,7 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 5px;
   color: var(--tp-text-3);
-  font-size: 11.5px;
+  font-size: var(--mes-font-small);
 }
 
 .step-meta .dot {
@@ -1326,14 +1326,14 @@ onBeforeUnmount(() => {
   flex: none;
   align-items: center;
   gap: 3px;
-  font-size: 11.5px;
+  font-size: var(--mes-font-small);
 }
 
 .step-flag.is-ok {
-  color: var(--mes-success, #17a673);
+  color: var(--mes-success);
 }
 .step-flag.is-bad {
-  color: var(--mes-danger, #d64545);
+  color: var(--mes-danger);
 }
 
 /* ---------- 详情抽屉 ---------- */
@@ -1358,7 +1358,7 @@ onBeforeUnmount(() => {
 }
 .detail-meta dt {
   color: var(--tp-text-3);
-  font-size: 11.5px;
+  font-size: var(--mes-font-small);
 }
 .detail-meta dd {
   margin: 0;
@@ -1373,11 +1373,11 @@ onBeforeUnmount(() => {
   gap: 7px;
   margin: 0;
   padding: 9px 12px;
-  color: var(--mes-danger, #d64545);
-  border: 1px solid #f5d0d0;
-  border-radius: 6px;
-  background: #fdf1f1;
-  font-size: 12px;
+  color: var(--mes-danger);
+  border: 1px solid var(--mes-danger-border);
+  border-radius: var(--mes-radius-sm);
+  background: var(--mes-danger-soft);
+  font-size: var(--mes-font-small);
   line-height: 1.6;
 }
 
@@ -1388,15 +1388,15 @@ onBeforeUnmount(() => {
 
 /* 等待补充不是错误，用琥珀色区分，避免用户误以为流程已经失败。 */
 .detail-error.is-waiting {
-  color: #a9660a;
-  border-color: #f2dcb8;
-  background: #fdf7ec;
+  color: var(--mes-warning);
+  border-color: var(--mes-warning-border);
+  background: var(--mes-warning-soft);
 }
 
 .detail-section-title {
   margin: 0;
   color: var(--tp-text);
-  font-size: 13px;
+  font-size: var(--mes-font-label);
   font-weight: 600;
 }
 
@@ -1437,17 +1437,17 @@ onBeforeUnmount(() => {
   height: 9px;
   flex: none;
   margin-top: 4px;
-  border: 2px solid #fff;
+  border: 2px solid var(--mes-surface);
   border-radius: 50%;
   background: var(--tp-text-3);
   box-shadow: 0 0 0 1px var(--tp-line);
 }
 
 .timeline-item.is-success .timeline-dot {
-  background: var(--mes-success, #17a673);
+  background: var(--mes-success);
 }
 .timeline-item.is-danger .timeline-dot {
-  background: var(--mes-danger, #d64545);
+  background: var(--mes-danger);
 }
 .timeline-item.is-primary .timeline-dot {
   background: var(--mes-primary);
@@ -1475,7 +1475,7 @@ onBeforeUnmount(() => {
 }
 .timeline-status {
   color: var(--tp-text-3);
-  font-size: 11.5px;
+  font-size: var(--mes-font-small);
 }
 
 .timeline-meta {
@@ -1484,7 +1484,7 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 5px;
   color: var(--tp-text-3);
-  font-size: 11.5px;
+  font-size: var(--mes-font-small);
 }
 
 .timeline-meta .dot {
@@ -1495,7 +1495,7 @@ onBeforeUnmount(() => {
   margin: 0;
   overflow-wrap: anywhere;
   color: var(--tp-text-2);
-  font-size: 11.5px;
+  font-size: var(--mes-font-small);
   line-height: 1.6;
 }
 

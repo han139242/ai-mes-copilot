@@ -9,6 +9,7 @@ import { SVGRenderer } from 'echarts/renderers';
 import { findKnowledgePath, knowledgeNeighborhood, normalizeKnowledgeGraph } from '../src/utils/private-knowledge.js';
 import { browseKnowledgeGraph, layoutKnowledgeGraph, routeKnowledgeGraphEdges } from '../src/utils/knowledge-graph-layout.js';
 import { manufacturingNodeCaption, nameManufacturingNodes } from '../src/utils/manufacturing-graph.js';
+import { getChartThemeTokens } from '../src/utils/chart-theme.js';
 
 test('answer review draws only exact cited graph edges and drops mismatched evidence', async () => {
   use([GraphChart, TooltipComponent, SVGRenderer]);
@@ -44,6 +45,7 @@ test('answer review draws only exact cited graph edges and drops mismatched evid
   const compiled = new Function('vue', 'dependencies', 'injectedProps', `
     const { computed, nextTick, ref, watch } = vue;
     const { findKnowledgePath, knowledgeNeighborhood, normalizeKnowledgeGraph, browseKnowledgeGraph, layoutKnowledgeGraph, routeKnowledgeGraphEdges, manufacturingNodeCaption, nameManufacturingNodes, actualInit } = dependencies;
+    const { getChartThemeTokens } = dependencies;
     const init = actualInit;
     const activeTheme = ref({});
     const use = () => {}, GraphChart = {}, TooltipComponent = {}, CanvasRenderer = {};
@@ -51,7 +53,7 @@ test('answer review draws only exact cited graph edges and drops mismatched evid
     const onMounted = () => {}, onBeforeUnmount = () => {};
     const ResizeObserver = class { observe() {} };
     const document = { documentElement: {} };
-    const getComputedStyle = () => ({ getPropertyValue: (name) => name === '--mes-font' ? 'Arial' : '#245C9C' });
+    const getComputedStyle = () => ({ getPropertyValue: (name) => name === '--mes-radius-sm' ? '6px' : '#245C9C' });
     ${script}
     return { canvas, render, detail, pick, visible, zoomBy, chart: () => chart };
   `);
@@ -59,6 +61,7 @@ test('answer review draws only exact cited graph edges and drops mismatched evid
   const app = scope.run(() => compiled(vue, {
     findKnowledgePath, knowledgeNeighborhood, normalizeKnowledgeGraph, browseKnowledgeGraph, layoutKnowledgeGraph, routeKnowledgeGraphEdges,
     manufacturingNodeCaption, nameManufacturingNodes,
+    getChartThemeTokens: () => ({ ...getChartThemeTokens('dark'), fontFamily: 'Arial' }),
     actualInit: () => init(null, null, { renderer: 'svg', ssr: true, width, height }),
   }, props));
   app.canvas.value = { clientWidth: width, clientHeight: height };
@@ -152,6 +155,78 @@ test('answer review draws only exact cited graph edges and drops mismatched evid
       assert.ok(bounds.every((other) => other === box || box.right < other.left || other.right < box.left
         || box.bottom < other.top || other.bottom < box.top), `${box.id} has its own space`);
     }
+  } finally {
+    scope.stop();
+    app.chart()?.dispose();
+  }
+});
+
+test('answer review renders once a hidden v-show canvas receives non-zero dimensions', async () => {
+  use([GraphChart, TooltipComponent, SVGRenderer]);
+  const width = 420;
+  const height = 340;
+  const nodes = ['ECO-L100-02', 'PROC-DIM'].map((name) => ({
+    id: name, properties: { entity_id: name, entity_type: '制造资料' },
+  }));
+  const props = vue.reactive({
+    value: {
+      nodes,
+      edges: [{ id: 'edge-1', source: 'ECO-L100-02', target: 'PROC-DIM', properties: { source_id: 'c1', keywords: '复核' } }],
+    },
+    documents: [],
+    usedRelationships: [{ src_id: 'ECO-L100-02', tgt_id: 'PROC-DIM', source_id: 'c1', citationIds: ['S1'] }],
+    answerReview: true,
+  });
+  const source = readFileSync(new URL('../src/components/ai/KnowledgeGraph.vue', import.meta.url), 'utf8');
+  const script = source.match(/<script setup>([\s\S]*?)<\/script>/)[1].replace(/^import[^\n]*\n/gm, '');
+  let resizeCallback = null;
+  let observedTarget = null;
+  const compiled = new Function('vue', 'dependencies', 'injectedProps', 'onObserver', `
+    const { computed, nextTick, ref, watch } = vue;
+    const { findKnowledgePath, knowledgeNeighborhood, normalizeKnowledgeGraph, browseKnowledgeGraph, layoutKnowledgeGraph, routeKnowledgeGraphEdges, manufacturingNodeCaption, nameManufacturingNodes, actualInit, getChartThemeTokens } = dependencies;
+    const init = actualInit;
+    const activeTheme = ref({});
+    const use = () => {}, GraphChart = {}, TooltipComponent = {}, CanvasRenderer = {};
+    const defineProps = () => injectedProps, defineExpose = () => {}, defineEmits = () => () => {};
+    const onMounted = () => {}, onBeforeUnmount = () => {};
+    const ResizeObserver = class {
+      constructor(cb) { onObserver('callback', cb); }
+      observe(el) { onObserver('observe', el); }
+      disconnect() {}
+    };
+    const document = { documentElement: {} };
+    const getComputedStyle = () => ({ getPropertyValue: (name) => name === '--mes-radius-sm' ? '6px' : '#245C9C' });
+    ${script}
+    return { canvas, render, chart: () => chart };
+  `);
+  const scope = vue.effectScope();
+  const app = scope.run(() => compiled(vue, {
+    findKnowledgePath, knowledgeNeighborhood, normalizeKnowledgeGraph, browseKnowledgeGraph, layoutKnowledgeGraph, routeKnowledgeGraphEdges,
+    manufacturingNodeCaption, nameManufacturingNodes,
+    getChartThemeTokens: () => ({ ...getChartThemeTokens('dark'), fontFamily: 'Arial' }),
+    actualInit: () => init(null, null, { renderer: 'svg', ssr: true, width, height }),
+  }, props, (kind, value) => {
+    if (kind === 'callback') resizeCallback = value;
+    if (kind === 'observe') observedTarget = value;
+  }));
+  // Simulate mounting while hidden inside v-show (0x0 dimensions)
+  app.canvas.value = { clientWidth: 0, clientHeight: 0 };
+  try {
+    await app.render();
+    assert.equal(app.chart(), undefined);
+    assert.equal(observedTarget, app.canvas.value);
+    assert.equal(typeof resizeCallback, 'function');
+
+    // Simulate switching tab so v-show becomes visible
+    app.canvas.value.clientWidth = width;
+    app.canvas.value.clientHeight = height;
+    resizeCallback();
+    await vue.nextTick();
+    await vue.nextTick();
+    const chart = app.chart();
+    assert.ok(chart, 'chart should initialize once hidden canvas gains real size');
+    assert.equal(chart.getOption().series[0].data.length, 2);
+    assert.equal(chart.getOption().series[0].links.length, 1);
   } finally {
     scope.stop();
     app.chart()?.dispose();

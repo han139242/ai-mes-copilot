@@ -145,12 +145,15 @@ public class AiTodoServiceImpl implements AiTodoService {
         items.addAll(collectAutomationFailures(authorization));
         items.addAll(collectPendingExceptions(authorization));
 
-        items.sort(Comparator.comparingInt((Map<String, Object> item) -> severityRank(text(item.get("severity"))))
+        Comparator<Map<String, Object>> priorityOrder = Comparator
+                .comparingInt((Map<String, Object> item) -> severityRank(text(item.get("severity"))))
                 .thenComparing(Comparator.comparingLong(
-                        (Map<String, Object> item) -> longValue(item.get("waitingMinutes"))).reversed()));
+                        (Map<String, Object> item) -> longValue(item.get("waitingMinutes"))).reversed());
+        items.sort(priorityOrder);
 
-        // 明细最多返回 MAX_ITEMS 条，但条数统计必须按全量算，否则超过上限时会少报待办。
-        List<Map<String, Object>> limited = items.size() > MAX_ITEMS ? items.subList(0, MAX_ITEMS) : items;
+        // 明细最多返回 MAX_ITEMS 条，但条数统计必须按全量算，否则超过上限时会少报待办；
+        // 当某类历史积压远超上限时按类别均衡采样，避免把其他类别（例如待执行检验、异常待处理）完全挤出返回列表。
+        List<Map<String, Object>> limited = selectBalancedItems(items, MAX_ITEMS, priorityOrder);
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("items", limited);
         data.put("counts", countByType(items));
@@ -158,6 +161,42 @@ public class AiTodoServiceImpl implements AiTodoService {
         data.put("truncated", items.size() > limited.size());
         data.put("generatedAt", LocalDateTime.now());
         return data;
+    }
+
+    /**
+     * 截断超长待办列表时按类型轮转采样，保证每个有数据的待办类别都能返回可执行明细，
+     * 采样结果再按原优先级顺序排列。
+     */
+    private List<Map<String, Object>> selectBalancedItems(List<Map<String, Object>> sortedItems,
+                                                          int limit,
+                                                          Comparator<Map<String, Object>> priorityOrder) {
+        if (sortedItems.size() <= limit) {
+            return sortedItems;
+        }
+        Map<String, List<Map<String, Object>>> buckets = new LinkedHashMap<>();
+        for (Map<String, Object> item : sortedItems) {
+            buckets.computeIfAbsent(text(item.get("type")), key -> new ArrayList<>()).add(item);
+        }
+        List<Map<String, Object>> selected = new ArrayList<>(limit);
+        int round = 0;
+        while (selected.size() < limit) {
+            boolean progressed = false;
+            for (List<Map<String, Object>> bucket : buckets.values()) {
+                if (round < bucket.size()) {
+                    selected.add(bucket.get(round));
+                    progressed = true;
+                    if (selected.size() >= limit) {
+                        break;
+                    }
+                }
+            }
+            if (!progressed) {
+                break;
+            }
+            round++;
+        }
+        selected.sort(priorityOrder);
+        return selected;
     }
 
     /* ==================== 九类待办采集 ==================== */

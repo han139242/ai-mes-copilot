@@ -8,6 +8,8 @@ import AppIcon from '@/components/common/AppIcon.vue';
 import { findKnowledgePath, normalizeKnowledgeGraph } from '@/utils/private-knowledge';
 import { graphBranch, graphExpansion, resolveGraphBranches } from '@/utils/knowledge-graph-layout';
 import { nameManufacturingNodes } from '@/utils/manufacturing-graph';
+import { getChartThemeTokens } from '@/utils/chart-theme';
+import { activeThemeKey } from '@/utils/theme';
 
 use([GraphChart, TooltipComponent, CanvasRenderer]);
 
@@ -21,36 +23,25 @@ const props = defineProps({
 });
 const emit = defineEmits(['source', 'question', 'selection-change']);
 
-// 高辨识度 Neo4j / 工业知识图谱色板
-const TYPE_THEMES = {
-  产品: { main: '#2563EB', soft: '#DBEAFE', text: '#1E40AF' },
-  物料: { main: '#059669', soft: '#D1FAE5', text: '#065F46' },
-  工序: { main: '#7C3AED', soft: '#EDE9FE', text: '#5B21B6' },
-  标准: { main: '#D97706', soft: '#FEF3C7', text: '#92400E' },
-  检验: { main: '#D97706', soft: '#FEF3C7', text: '#92400E' },
-  故障: { main: '#E11D48', soft: '#FFE4E6', text: '#9F1239' },
-  异常: { main: '#E11D48', soft: '#FFE4E6', text: '#9F1239' },
-  设备: { main: '#0891B2', soft: '#CFFAFE', text: '#155E75' },
-  工位: { main: '#0891B2', soft: '#CFFAFE', text: '#155E75' },
-  岗位: { main: '#4F46E5', soft: '#E0E7FF', text: '#3730A3' },
-  变更: { main: '#EA580C', soft: '#FFEDD5', text: '#9A3412' },
-  其他: { main: '#64748B', soft: '#F1F5F9', text: '#334155' },
-};
-const FALLBACK_THEMES = [
-  { main: '#2563EB', soft: '#DBEAFE', text: '#1E40AF' },
-  { main: '#059669', soft: '#D1FAE5', text: '#065F46' },
-  { main: '#7C3AED', soft: '#EDE9FE', text: '#5B21B6' },
-  { main: '#D97706', soft: '#FEF3C7', text: '#92400E' },
-  { main: '#E11D48', soft: '#FFE4E6', text: '#9F1239' },
-  { main: '#0891B2', soft: '#CFFAFE', text: '#155E75' },
-];
+const graphTheme = computed(() => {
+  void activeThemeKey.value;
+  const theme = getChartThemeTokens();
+  const [product, material, inspection, fault, process, other] = theme.palette;
+  return {
+    ...theme,
+    types: {
+      产品: product, 物料: material, 工序: process, 标准: inspection, 检验: inspection,
+      故障: fault, 异常: fault, 设备: theme.status.idle, 工位: theme.status.idle,
+      岗位: other, 变更: inspection, 其他: other,
+    },
+  };
+});
 
 function themeForType(type) {
   const key = String(type || '其他').trim();
-  if (TYPE_THEMES[key]) return TYPE_THEMES[key];
-  let hash = 0;
-  for (let i = 0; i < key.length; i += 1) hash = (hash * 31 + key.charCodeAt(i)) % FALLBACK_THEMES.length;
-  return FALLBACK_THEMES[Math.abs(hash)];
+  const { types, muted, text } = graphTheme.value;
+  const main = Object.hasOwn(types, key) ? types[key] || muted : muted;
+  return { main, soft: `color-mix(in srgb, ${main} 12%, var(--mes-surface))`, text };
 }
 
 function shortEdgeLabel(raw) {
@@ -87,6 +78,12 @@ let searchSequence = 0;
 let scopedSearch = false;
 let wheelFrame = null;
 let wheelInput;
+let lastTopologyKey = '';
+let pointerDownPos = null;
+let suppressBlankClickUntil = 0;
+let pendingAutoFit = false;
+let autoFitTimer = null;
+const pinnedPositions = new Map();
 
 function normalize(value) {
   const graph = normalizeKnowledgeGraph(value, props.documents);
@@ -449,6 +446,7 @@ function askAboutPath() {
 
 function zoomBy(factor, originX = chart?.getWidth() / 2, originY = chart?.getHeight() / 2) {
   if (!chart) return;
+  cancelAutoFit();
   chart.dispatchAction({
     type: 'graphRoam',
     zoom: factor,
@@ -457,6 +455,108 @@ function zoomBy(factor, originX = chart?.getWidth() / 2, originY = chart?.getHei
   });
   const current = chart.getOption()?.series?.[0]?.zoom || 1;
   zoomPercent.value = Math.round(current * 100);
+}
+
+function cancelAutoFit() {
+  pendingAutoFit = false;
+  if (autoFitTimer !== null) {
+    clearTimeout(autoFitTimer);
+    autoFitTimer = null;
+  }
+}
+
+function topologyKeyOf(nodes, edges) {
+  return `${layoutMode.value}|${nodes.map((n) => n.id).join(',')}|${edges.map((e) => e.id).join(',')}`;
+}
+
+function snapshotNodePositions() {
+  const positions = new Map();
+  const series = chart?.getModel?.()?.getSeriesByIndex(0);
+  const data = series?.getData?.();
+  if (!data?.count?.()) return positions;
+  data.each((index) => {
+    const id = data.getId(index);
+    const pt = data.getItemLayout(index);
+    if (id != null && Array.isArray(pt) && pt.length >= 2 && Number.isFinite(pt[0]) && Number.isFinite(pt[1])) {
+      positions.set(id, [pt[0], pt[1]]);
+    }
+  });
+  return positions;
+}
+
+function fitViewport() {
+  if (!chart) return;
+  const series = chart.getModel?.()?.getSeriesByIndex(0);
+  const data = series?.getData?.();
+  const coordinate = series?.coordinateSystem;
+  if (!data?.count?.() || !coordinate?.dataToPoint) return;
+  const positions = [];
+  const pixels = [];
+  data.each((index) => {
+    const pos = data.getItemLayout(index);
+    if (!Array.isArray(pos) || pos.length < 2 || !pos.every(Number.isFinite)) return;
+    positions.push(pos);
+    pixels.push(coordinate.dataToPoint(pos));
+  });
+  if (!positions.length) return;
+  const width = chart.getWidth();
+  const height = chart.getHeight();
+  const xs = pixels.map((p) => p[0]);
+  const ys = pixels.map((p) => p[1]);
+  const spanX = Math.max(1, Math.max(...xs) - Math.min(...xs));
+  const spanY = Math.max(1, Math.max(...ys) - Math.min(...ys));
+  // 预留顶部统计浮层与右下角缩放控件的安全边距
+  const availW = Math.max(120, width - 130);
+  const availH = Math.max(120, height - 150);
+  const scale = positions.length === 1 ? 1 : Math.min(1.25, availW / spanX, availH / spanY);
+  const currentZoom = chart.getOption()?.series?.[0]?.zoom || 1;
+  const nextZoom = Math.max(0.32, Math.min(2.2, currentZoom * scale));
+  const dataXs = positions.map((p) => p[0]);
+  const dataYs = positions.map((p) => p[1]);
+  const center = [(Math.min(...dataXs) + Math.max(...dataXs)) / 2, (Math.min(...dataYs) + Math.max(...dataYs)) / 2];
+  chart.setOption({ series: [{ zoom: nextZoom, center }] });
+  const [cx, cy] = chart.getModel().getSeriesByIndex(0).coordinateSystem.dataToPoint(center);
+  chart.dispatchAction({
+    type: 'graphRoam',
+    dx: width / 2 - cx,
+    dy: (height + 16) / 2 - cy,
+  });
+  const finalZoom = chart.getOption()?.series?.[0]?.zoom || nextZoom;
+  zoomPercent.value = Math.round(finalZoom * 100);
+}
+
+function scheduleAutoFit() {
+  cancelAutoFit();
+  pendingAutoFit = true;
+  autoFitTimer = setTimeout(() => {
+    autoFitTimer = null;
+    if (!pendingAutoFit || !chart) return;
+    pendingAutoFit = false;
+    fitViewport();
+  }, 420);
+}
+
+function captureDraggedNode(event) {
+  if (!chart || !event?.target) return;
+  const series = chart.getModel?.()?.getSeriesByIndex(0);
+  const data = series?.getData?.();
+  if (!data?.count?.()) return;
+  let index = -1;
+  for (let target = event.target; target && index < 0; target = target.parent || target.__hostTarget) {
+    for (let i = 0; i < data.count(); i += 1) {
+      if (data.getItemGraphicEl(i) === target) {
+        index = i;
+        break;
+      }
+    }
+  }
+  if (index < 0) return;
+  const id = data.getId(index);
+  const pt = data.getItemLayout(index);
+  if (id == null || !Array.isArray(pt) || pt.length < 2 || !pt.every(Number.isFinite)) return;
+  cancelAutoFit();
+  pinnedPositions.set(id, [pt[0], pt[1]]);
+  suppressBlankClickUntil = performance.now() + 260;
 }
 
 function onGraphWheel(event) {
@@ -488,6 +588,9 @@ function onGraphKeydown(event) {
 }
 
 function resetCameraAndLayout() {
+  cancelAutoFit();
+  pinnedPositions.clear();
+  lastTopologyKey = '';
   layoutSeed += 1;
   zoomPercent.value = 100;
   renderChart(true);
@@ -495,9 +598,18 @@ function resetCameraAndLayout() {
 
 function buildOption(fresh = false) {
   const { nodes, edges } = displayedGraph.value;
+  const colors = graphTheme.value;
+  const pathColor = colors.status.running;
+  const focusColor = colors.palette[0];
+  const labelRadius = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--mes-radius-sm')) || 6;
   const maxDegree = Math.max(1, ...nodes.map((n) => degreeById.value.get(n.id) || 1));
   const highlightNodes = focusHighlightSet.value;
   const hasPath = pathNodeIds.value.size > 0;
+  const currentTopology = topologyKeyOf(nodes, edges);
+  const existingPositions = !fresh && chart ? snapshotNodePositions() : new Map();
+  const styleOnlyUpdate = Boolean(
+    !fresh && chart && currentTopology === lastTopologyKey && existingPositions.size === nodes.length && nodes.length > 0,
+  );
 
   // 为双向或重复边分配不同曲率，避免重叠
   const pairCount = new Map();
@@ -518,25 +630,23 @@ function buildOption(fresh = false) {
     const isPathNode = pathNodeIds.value.has(node.id);
     const isFocused = !highlightNodes || highlightNodes.has(node.id);
     const isTypeMuted = Boolean(activeType.value && (node.type || '其他') !== activeType.value && !isSelected);
-    const size = Math.round(28 + (deg / maxDegree) * 26) + (isSelected ? 8 : isPathNode ? 6 : 0);
+    const size = Math.round(22 + (deg / maxDegree) * 20) + (isSelected ? 6 : isPathNode ? 4 : 0);
+    const pinned = !fresh && layoutMode.value === 'force' ? pinnedPositions.get(node.id) : null;
+    const preserved = !fresh ? (pinned || existingPositions.get(node.id)) : null;
 
     return {
       id: node.id,
       name: node.label,
       record: node,
       value: deg,
+      ...(preserved ? { x: preserved[0], y: preserved[1] } : {}),
+      ...(pinned ? { fixed: true } : {}),
       symbol: 'circle',
       symbolSize: size,
       itemStyle: {
-        color: isPathNode ? '#10B981' : theme.main,
-        borderColor: isSelected ? '#0F172A' : isPathNode ? '#ECFDF5' : '#FFFFFF',
-        borderWidth: isSelected ? 3.5 : isPathNode ? 3 : 2.5,
-        shadowBlur: isSelected ? 22 : isPathNode ? 18 : isFocused ? 10 : 0,
-        shadowColor: isSelected
-          ? 'rgba(37, 99, 235, 0.5)'
-          : isPathNode
-            ? 'rgba(16, 185, 129, 0.48)'
-            : 'rgba(15, 23, 42, 0.14)',
+        color: isPathNode ? pathColor : theme.main,
+        borderColor: isSelected ? colors.text : colors.surface,
+        borderWidth: isSelected ? 3 : 2,
         opacity: isFocused ? (isTypeMuted ? 0.55 : 1) : 0.22,
       },
       label: {
@@ -544,11 +654,11 @@ function buildOption(fresh = false) {
         position: 'bottom',
         distance: 6,
         formatter: () => nodeDisplayLabel(node),
-        color: isSelected || isPathNode ? '#0F172A' : '#1E293B',
-        fontSize: isSelected || isPathNode || deg >= maxDegree * 0.65 ? 12.5 : 11.5,
+        color: colors.text,
+        fontSize: colors.fontSize,
         fontWeight: isSelected || isPathNode || deg >= maxDegree * 0.55 ? 700 : 500,
-        textBorderColor: '#FFFFFF',
-        textBorderWidth: 3.5,
+        textBorderColor: colors.bg,
+        textBorderWidth: 3,
         opacity: isFocused ? 1 : 0.3,
       },
     };
@@ -580,7 +690,7 @@ function buildOption(fresh = false) {
       target: edge.target,
       record: edge,
       lineStyle: {
-        color: isPathEdge ? '#10B981' : isHighlighted ? '#2563EB' : '#94A3B8',
+        color: isPathEdge ? pathColor : isHighlighted ? focusColor : colors.muted,
         width: isPathEdge ? 3.2 : isSelectedEdge ? 3 : touchesSelectedNode ? 2.2 : 1.35,
         opacity: isHighlighted ? 0.95 : hasFocus ? 0.14 : 0.52,
         curveness,
@@ -588,34 +698,37 @@ function buildOption(fresh = false) {
       label: {
         show: showLabel,
         formatter: () => shortEdgeLabel(edge.label),
-        fontSize: 10.5,
+        fontSize: colors.fontSize,
         fontWeight: isPathEdge || isSelectedEdge ? 700 : 500,
-        color: isPathEdge ? '#065F46' : isHighlighted ? '#1D4ED8' : '#475569',
-        backgroundColor: 'rgba(255, 255, 255, 0.92)',
-        borderColor: isPathEdge ? '#A7F3D0' : isHighlighted ? '#BFDBFE' : '#E2E8F0',
+        color: isPathEdge ? pathColor : isHighlighted ? focusColor : colors.muted,
+        backgroundColor: colors.surface,
+        borderColor: colors.border,
         borderWidth: 1,
-        borderRadius: 999,
+        borderRadius: labelRadius,
         padding: [2, 6],
       },
     };
   });
 
   const existingSeries = !fresh && chart ? chart.getOption()?.series?.[0] : null;
+  const initialZoom = nodes.length > 28 ? 0.78 : nodes.length > 18 ? 0.9 : 1.05;
 
   return {
-    animation: true,
-    animationDuration: 360,
-    animationDurationUpdate: 260,
+    animation: !styleOnlyUpdate,
+    animationDuration: 320,
+    animationDurationUpdate: 220,
     backgroundColor: 'transparent',
+    textStyle: { fontFamily: colors.fontFamily, fontSize: colors.fontSize },
     tooltip: {
       trigger: 'item',
       renderMode: 'richText',
       confine: true,
       showDelay: 120,
-      backgroundColor: 'rgba(15, 23, 42, 0.92)',
-      borderWidth: 0,
+      backgroundColor: colors.surface,
+      borderColor: colors.border,
+      borderWidth: 1,
       padding: [8, 12],
-      textStyle: { color: '#F8FAFC', fontSize: 12 },
+      textStyle: { color: colors.text, fontSize: colors.fontSize, fontFamily: colors.fontFamily },
       formatter(params) {
         const rec = params.data?.record;
         if (!rec) return '';
@@ -632,18 +745,21 @@ function buildOption(fresh = false) {
       {
         id: `kg-network-${layoutMode.value}-${layoutSeed}`,
         type: 'graph',
-        layout: layoutMode.value,
+        layout: styleOnlyUpdate ? 'none' : layoutMode.value,
         roam: 'move',
+        roamTrigger: 'global',
         draggable: true,
-        scaleLimit: { min: 0.35, max: 3.5 },
-        zoom: fresh ? (nodes.length > 24 ? 0.92 : 1.08) : (existingSeries?.zoom || 0.96),
+        scaleLimit: { min: 0.3, max: 3.5 },
+        zoom: fresh ? initialZoom : (existingSeries?.zoom || initialZoom),
         center: fresh ? undefined : existingSeries?.center,
         // LightRAG sorts endpoints for undirected relationships.
         edgeSymbol: ['none', 'none'],
+        labelLayout: { moveOverlap: 'shiftY' },
         force: {
-          repulsion: nodes.length > 25 ? 520 : 660,
-          edgeLength: nodes.length > 25 ? [95, 170] : [115, 190],
-          gravity: 0.085,
+          initLayout: 'circular',
+          repulsion: nodes.length > 25 ? 1280 : 920,
+          edgeLength: nodes.length > 25 ? [145, 240] : [130, 210],
+          gravity: 0.055,
           friction: 0.6,
           layoutAnimation: true,
         },
@@ -669,6 +785,7 @@ function buildOption(fresh = false) {
 
 function renderChart(fresh = false) {
   if (!canvasEl.value || !canvasEl.value.clientWidth || !canvasEl.value.clientHeight) return;
+  if (fresh) pinnedPositions.clear();
   if (!chart) {
     chart = init(canvasEl.value, null, { renderer: 'canvas' });
     chart.on('click', (params) => {
@@ -682,14 +799,37 @@ function renderChart(fresh = false) {
       if (params.dataType === 'node' && rec) toggleNeighbors(rec);
     });
     chart.on('graphroam', () => {
+      cancelAutoFit();
       const z = chart?.getOption()?.series?.[0]?.zoom || 1;
       zoomPercent.value = Math.round(z * 100);
     });
-    chart.getZr().on('click', (event) => {
-      if (!event.target && selected.value) clearSelection();
+    const zr = chart.getZr();
+    zr.on('mousedown', (event) => {
+      pointerDownPos = { x: event.offsetX, y: event.offsetY };
+    });
+    zr.on('mouseup', (event) => {
+      if (pointerDownPos && Math.hypot(event.offsetX - pointerDownPos.x, event.offsetY - pointerDownPos.y) > 5) {
+        suppressBlankClickUntil = performance.now() + 260;
+      }
+      pointerDownPos = null;
+    });
+    zr.on('dragend', captureDraggedNode);
+    zr.on('click', (event) => {
+      if (!event.target && selected.value && performance.now() >= suppressBlankClickUntil) {
+        clearSelection();
+      }
     });
   }
+  const { nodes, edges } = displayedGraph.value;
+  const nextTopology = topologyKeyOf(nodes, edges);
+  const topologyChanged = fresh || nextTopology !== lastTopologyKey;
   chart.setOption(buildOption(fresh), fresh);
+  lastTopologyKey = nextTopology;
+  const z = chart.getOption()?.series?.[0]?.zoom || 1;
+  zoomPercent.value = Math.round(z * 100);
+  if (topologyChanged && nodes.length > 1) {
+    scheduleAutoFit();
+  }
 }
 
 onMounted(async () => {
@@ -697,7 +837,10 @@ onMounted(async () => {
   renderChart(true);
   if (canvasEl.value && typeof ResizeObserver !== 'undefined') {
     resizeObserver = new ResizeObserver(() => {
-      if (chart && canvasEl.value?.clientWidth && canvasEl.value?.clientHeight) {
+      if (!canvasEl.value?.clientWidth || !canvasEl.value?.clientHeight) return;
+      if (!chart) {
+        renderChart(true);
+      } else {
         chart.resize();
       }
     });
@@ -707,6 +850,7 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   searchSequence += 1;
+  cancelAutoFit();
   pendingBranches.value = new Map();
   if (wheelFrame !== null) cancelAnimationFrame(wheelFrame);
   resizeObserver?.disconnect();
@@ -744,7 +888,7 @@ watch([() => props.value, layoutMode], () => {
   nextTick(() => renderChart(true));
 });
 
-watch([normalized, selected, showAllEdgeLabels, pathFrom, pathTo, hopDepth, activeType, pathOnly], () => {
+watch([normalized, selected, showAllEdgeLabels, pathFrom, pathTo, hopDepth, activeType, pathOnly, activeThemeKey], () => {
   nextTick(() => renderChart(false));
 });
 </script>
@@ -899,15 +1043,18 @@ watch([normalized, selected, showAllEdgeLabels, pathFrom, pathTo, hopDepth, acti
         <!-- 悬浮左上提示：当前画布统计 -->
         <div class="ikg-float-stat">
           <span>当前展示 <strong>{{ displayedGraph.nodes.length }}</strong> 实体 · <strong>{{ displayedGraph.edges.length }}</strong> 关系</span>
-          <span class="ikg-float-tip">Ctrl / ⌘ + 滚轮缩放 · 拖动画布平移 · 双击展开或收起直接关联</span>
+          <span class="ikg-float-tip">拖动画布平移 · 拖动节点固定位置 · Ctrl / ⌘ + 滚轮缩放 · 双击展开关联</span>
         </div>
 
         <!-- 悬浮右下缩放控件 -->
         <div class="ikg-float-controls">
-          <button type="button" title="缩小" @click="zoomBy(0.84)">−</button>
+          <button type="button" title="缩小" aria-label="缩小图谱" @click="zoomBy(0.84)">−</button>
           <span class="ikg-zoom-val">{{ zoomPercent }}%</span>
-          <button type="button" title="放大" @click="zoomBy(1.18)">+</button>
-          <button type="button" title="重置视角与布局" @click="resetCameraAndLayout">
+          <button type="button" title="放大" aria-label="放大图谱" @click="zoomBy(1.18)">+</button>
+          <button type="button" title="适应窗口" aria-label="适应窗口" @click="fitViewport">
+            <AppIcon name="fullscreen" :size="14" />
+          </button>
+          <button type="button" title="重置视角与布局" aria-label="重置视角与布局" @click="resetCameraAndLayout">
             <AppIcon name="refresh" :size="14" />
           </button>
         </div>
@@ -919,7 +1066,7 @@ watch([normalized, selected, showAllEdgeLabels, pathFrom, pathTo, hopDepth, acti
         <template v-if="pathResult && pathFrom && pathTo">
           <header class="ikg-insp-head">
             <div>
-              <span class="ikg-type-pill" style="background:#D1FAE5;color:#065F46">关联路径追踪</span>
+              <span class="ikg-type-pill is-path">关联路径追踪</span>
               <h3>{{ pathResult.state === 'found' ? `${pathResult.edges.length} 跳路径已定位` : '当前范围内未找到路径' }}</h3>
             </div>
             <button type="button" class="ikg-text-btn" @click="clearPath">关闭路径</button>
@@ -1052,7 +1199,7 @@ watch([normalized, selected, showAllEdgeLabels, pathFrom, pathTo, hopDepth, acti
         <template v-else-if="selected?.kind === 'edge'">
           <header class="ikg-insp-head">
             <div>
-              <span class="ikg-type-pill" style="background:#DBEAFE;color:#1E40AF">实体关系</span>
+              <span class="ikg-type-pill is-selection">实体关系</span>
               <h3>{{ shortEdgeLabel(selected.record.label) }}</h3>
             </div>
             <button type="button" class="ikg-text-btn" @click="clearSelection">返回概览</button>
@@ -1088,7 +1235,7 @@ watch([normalized, selected, showAllEdgeLabels, pathFrom, pathTo, hopDepth, acti
         <template v-else>
           <header class="ikg-insp-head">
             <div>
-              <span class="ikg-type-pill" style="background:#EFF6FF;color:#1D4ED8">Apache AGE 图谱概览</span>
+              <span class="ikg-type-pill is-selection">Apache AGE 图谱概览</span>
               <h3>核心枢纽与推荐路径</h3>
             </div>
           </header>
@@ -1145,7 +1292,7 @@ watch([normalized, selected, showAllEdgeLabels, pathFrom, pathTo, hopDepth, acti
 .ikg-feedback {
   margin: 0;
   color: var(--mes-text-secondary);
-  font-size: 12px;
+  font-size: var(--mes-font-small);
 }
 
 .ikg-topbar {
@@ -1155,7 +1302,7 @@ watch([normalized, selected, showAllEdgeLabels, pathFrom, pathTo, hopDepth, acti
   gap: 10px;
   padding: 10px 14px;
   border: 1px solid var(--mes-border);
-  border-radius: 12px;
+  border-radius: var(--mes-radius);
   background: var(--mes-surface);
 }
 
@@ -1171,7 +1318,7 @@ watch([normalized, selected, showAllEdgeLabels, pathFrom, pathTo, hopDepth, acti
   gap: 7px;
   padding: 6px 10px;
   border: 1px solid var(--mes-border);
-  border-radius: 9px;
+  border-radius: var(--mes-radius);
   background: var(--mes-surface-muted);
   color: var(--mes-text-secondary);
 }
@@ -1186,7 +1333,7 @@ watch([normalized, selected, showAllEdgeLabels, pathFrom, pathTo, hopDepth, acti
   outline: 0;
   background: transparent;
   width: 100%;
-  font-size: 12.5px;
+  font-size: var(--mes-font-label);
   color: var(--mes-text);
 }
 
@@ -1194,7 +1341,7 @@ watch([normalized, selected, showAllEdgeLabels, pathFrom, pathTo, hopDepth, acti
   border: 0;
   background: transparent;
   color: var(--mes-text-secondary);
-  font-size: 15px;
+  font-size: var(--mes-font-body);
   line-height: 1;
   cursor: pointer;
 }
@@ -1209,9 +1356,9 @@ watch([normalized, selected, showAllEdgeLabels, pathFrom, pathTo, hopDepth, acti
   flex-direction: column;
   padding: 4px;
   border: 1px solid var(--mes-border);
-  border-radius: 10px;
+  border-radius: var(--mes-radius);
   background: var(--mes-surface);
-  box-shadow: 0 10px 26px rgba(15, 23, 42, 0.14);
+  box-shadow: var(--mes-shadow-md);
 }
 
 .ikg-search-option {
@@ -1220,11 +1367,11 @@ watch([normalized, selected, showAllEdgeLabels, pathFrom, pathTo, hopDepth, acti
   gap: 8px;
   padding: 7px 9px;
   border: 0;
-  border-radius: 7px;
+  border-radius: var(--mes-radius-sm);
   background: transparent;
   text-align: left;
   cursor: pointer;
-  font-size: 12.5px;
+  font-size: var(--mes-font-label);
   color: var(--mes-text);
 }
 
@@ -1235,7 +1382,7 @@ watch([normalized, selected, showAllEdgeLabels, pathFrom, pathTo, hopDepth, acti
 .ikg-search-option small {
   margin-left: auto;
   color: var(--mes-text-secondary);
-  font-size: 11px;
+  font-size: var(--mes-font-small);
 }
 
 .ikg-quick-chips {
@@ -1252,10 +1399,10 @@ watch([normalized, selected, showAllEdgeLabels, pathFrom, pathTo, hopDepth, acti
   gap: 5px;
   padding: 4px 10px;
   border: 1px solid var(--mes-border);
-  border-radius: 999px;
+  border-radius: var(--mes-radius-pill);
   background: var(--mes-surface);
   color: var(--mes-text);
-  font-size: 12px;
+  font-size: var(--mes-font-small);
   font-weight: 600;
   cursor: pointer;
   transition: all 0.14s ease;
@@ -1276,7 +1423,7 @@ watch([normalized, selected, showAllEdgeLabels, pathFrom, pathTo, hopDepth, acti
   display: inline-block;
   width: 8px;
   height: 8px;
-  border-radius: 50%;
+  border-radius: var(--mes-radius-pill);
   flex-shrink: 0;
 }
 
@@ -1291,17 +1438,17 @@ watch([normalized, selected, showAllEdgeLabels, pathFrom, pathTo, hopDepth, acti
   display: inline-flex;
   padding: 2px;
   border: 1px solid var(--mes-border);
-  border-radius: 8px;
+  border-radius: var(--mes-radius);
   background: var(--mes-surface-muted);
 }
 
 .ikg-segmented button {
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--mes-radius-sm);
   padding: 4px 10px;
   background: transparent;
   color: var(--mes-text-secondary);
-  font-size: 12px;
+  font-size: var(--mes-font-small);
   font-weight: 600;
   cursor: pointer;
 }
@@ -1309,7 +1456,7 @@ watch([normalized, selected, showAllEdgeLabels, pathFrom, pathTo, hopDepth, acti
 .ikg-segmented button.is-on {
   background: var(--mes-surface);
   color: var(--mes-primary);
-  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
+  box-shadow: var(--mes-shadow-xs);
 }
 
 .ikg-tool-btn {
@@ -1318,10 +1465,10 @@ watch([normalized, selected, showAllEdgeLabels, pathFrom, pathTo, hopDepth, acti
   gap: 5px;
   padding: 5px 10px;
   border: 1px solid var(--mes-border);
-  border-radius: 8px;
+  border-radius: var(--mes-radius);
   background: var(--mes-surface);
   color: var(--mes-text-secondary);
-  font-size: 12px;
+  font-size: var(--mes-font-small);
   font-weight: 600;
   cursor: pointer;
 }
@@ -1339,7 +1486,7 @@ watch([normalized, selected, showAllEdgeLabels, pathFrom, pathTo, hopDepth, acti
   gap: 6px;
   padding: 6px 12px;
   border: 1px solid var(--mes-border);
-  border-radius: 10px;
+  border-radius: var(--mes-radius);
   background: var(--mes-surface);
 }
 
@@ -1349,10 +1496,10 @@ watch([normalized, selected, showAllEdgeLabels, pathFrom, pathTo, hopDepth, acti
   gap: 5px;
   padding: 3px 9px;
   border: 1px solid transparent;
-  border-radius: 999px;
+  border-radius: var(--mes-radius-pill);
   background: var(--mes-surface-muted);
   color: var(--mes-text-secondary);
-  font-size: 11.5px;
+  font-size: var(--mes-font-small);
   font-weight: 600;
   cursor: pointer;
 }
@@ -1373,7 +1520,7 @@ watch([normalized, selected, showAllEdgeLabels, pathFrom, pathTo, hopDepth, acti
   align-items: center;
   gap: 4px;
   margin-left: auto;
-  font-size: 12px;
+  font-size: var(--mes-font-small);
 }
 
 .ikg-hop-label {
@@ -1384,10 +1531,10 @@ watch([normalized, selected, showAllEdgeLabels, pathFrom, pathTo, hopDepth, acti
 .ikg-hop-bar button {
   padding: 2px 8px;
   border: 1px solid var(--mes-border);
-  border-radius: 6px;
+  border-radius: var(--mes-radius-sm);
   background: var(--mes-surface);
   color: var(--mes-text-secondary);
-  font-size: 11.5px;
+  font-size: var(--mes-font-small);
   font-weight: 600;
   cursor: pointer;
 }
@@ -1395,7 +1542,7 @@ watch([normalized, selected, showAllEdgeLabels, pathFrom, pathTo, hopDepth, acti
 .ikg-hop-bar button.is-on {
   border-color: var(--mes-primary);
   background: var(--mes-primary);
-  color: #fff;
+  color: var(--mes-text-inverse);
 }
 
 .ikg-path-bar {
@@ -1405,9 +1552,9 @@ watch([normalized, selected, showAllEdgeLabels, pathFrom, pathTo, hopDepth, acti
   justify-content: space-between;
   gap: 10px;
   padding: 9px 14px;
-  border: 1px solid color-mix(in srgb, #10b981 35%, var(--mes-border));
-  border-radius: 10px;
-  background: color-mix(in srgb, #10b981 6%, var(--mes-surface));
+  border: 1px solid var(--mes-success-border);
+  border-radius: var(--mes-radius);
+  background: var(--mes-status-running-bg);
 }
 
 .ikg-path-inputs {
@@ -1420,22 +1567,22 @@ watch([normalized, selected, showAllEdgeLabels, pathFrom, pathTo, hopDepth, acti
 .ikg-path-inputs select {
   padding: 5px 8px;
   border: 1px solid var(--mes-border);
-  border-radius: 7px;
+  border-radius: var(--mes-radius-sm);
   background: var(--mes-surface);
   color: var(--mes-text);
-  font-size: 12.5px;
+  font-size: var(--mes-font-label);
 }
 
 .ikg-path-arrow {
   font-weight: 700;
-  color: #059669;
+  color: var(--mes-status-running);
 }
 
 .ikg-path-check {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-size: 12px;
+  font-size: var(--mes-font-small);
   color: var(--mes-text);
   cursor: pointer;
 }
@@ -1445,23 +1592,23 @@ watch([normalized, selected, showAllEdgeLabels, pathFrom, pathTo, hopDepth, acti
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-  font-size: 12px;
+  font-size: var(--mes-font-small);
   color: var(--mes-text-secondary);
 }
 
 .ikg-preset-btn {
   padding: 3px 9px;
-  border: 1px solid color-mix(in srgb, #10b981 40%, var(--mes-border));
-  border-radius: 999px;
+  border: 1px solid var(--mes-success-border);
+  border-radius: var(--mes-radius-pill);
   background: var(--mes-surface);
-  color: #065F46;
-  font-size: 11.5px;
+  color: var(--mes-status-running);
+  font-size: var(--mes-font-small);
   font-weight: 600;
   cursor: pointer;
 }
 
 .ikg-preset-btn:hover {
-  background: #D1FAE5;
+  background: var(--mes-status-running-bg);
 }
 
 .ikg-main {
@@ -1481,17 +1628,20 @@ watch([normalized, selected, showAllEdgeLabels, pathFrom, pathTo, hopDepth, acti
   position: relative;
   height: clamp(500px, calc(100dvh - 300px), 740px);
   border: 1px solid var(--mes-border);
-  border-radius: 14px;
+  border-radius: var(--mes-radius);
   overflow: hidden;
-  background:
-    radial-gradient(circle at 50% 45%, rgba(37, 99, 235, 0.045) 0%, transparent 62%),
-    radial-gradient(color-mix(in srgb, var(--mes-border-strong) 42%, transparent) 1px, transparent 1px) 0 0 / 22px 22px,
-    #F8FAFC;
+  background: var(--mes-bg);
 }
 
 .ikg-canvas {
   width: 100%;
   height: 100%;
+  cursor: grab;
+  touch-action: none;
+}
+
+.ikg-canvas:active {
+  cursor: grabbing;
 }
 
 .ikg-empty {
@@ -1515,18 +1665,17 @@ watch([normalized, selected, showAllEdgeLabels, pathFrom, pathTo, hopDepth, acti
   align-items: center;
   gap: 10px;
   padding: 6px 12px;
-  border: 1px solid rgba(226, 232, 240, 0.9);
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.9);
-  backdrop-filter: blur(6px);
-  font-size: 12px;
+  border: 1px solid var(--mes-border);
+  border-radius: var(--mes-radius-pill);
+  background: var(--mes-surface);
+  font-size: var(--mes-font-small);
   color: var(--mes-text);
   pointer-events: none;
 }
 
 .ikg-float-tip {
   color: var(--mes-text-secondary);
-  font-size: 11.5px;
+  font-size: var(--mes-font-small);
 }
 
 .ikg-float-controls {
@@ -1538,20 +1687,19 @@ watch([normalized, selected, showAllEdgeLabels, pathFrom, pathTo, hopDepth, acti
   gap: 2px;
   padding: 4px;
   border: 1px solid var(--mes-border);
-  border-radius: 10px;
-  background: rgba(255, 255, 255, 0.94);
-  backdrop-filter: blur(6px);
-  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.08);
+  border-radius: var(--mes-radius);
+  background: var(--mes-surface);
+  box-shadow: var(--mes-shadow-sm);
 }
 
 .ikg-float-controls button {
   width: 28px;
   height: 28px;
   border: 0;
-  border-radius: 7px;
+  border-radius: var(--mes-radius-sm);
   background: transparent;
   color: var(--mes-text);
-  font-size: 15px;
+  font-size: var(--mes-font-body);
   font-weight: 700;
   cursor: pointer;
   display: inline-flex;
@@ -1567,7 +1715,7 @@ watch([normalized, selected, showAllEdgeLabels, pathFrom, pathTo, hopDepth, acti
 .ikg-zoom-val {
   min-width: 44px;
   text-align: center;
-  font-size: 11.5px;
+  font-size: var(--mes-font-small);
   font-weight: 600;
   color: var(--mes-text-secondary);
 }
@@ -1580,7 +1728,7 @@ watch([normalized, selected, showAllEdgeLabels, pathFrom, pathTo, hopDepth, acti
   overflow-y: auto;
   padding: 14px 16px;
   border: 1px solid var(--mes-border);
-  border-radius: 14px;
+  border-radius: var(--mes-radius);
   background: var(--mes-surface);
 }
 
@@ -1593,7 +1741,7 @@ watch([normalized, selected, showAllEdgeLabels, pathFrom, pathTo, hopDepth, acti
 
 .ikg-insp-head h3 {
   margin: 5px 0 0;
-  font-size: 16px;
+  font-size: var(--mes-font-section);
   font-weight: 700;
   color: var(--mes-text);
   word-break: break-word;
@@ -1604,8 +1752,8 @@ watch([normalized, selected, showAllEdgeLabels, pathFrom, pathTo, hopDepth, acti
   align-items: center;
   gap: 5px;
   padding: 2px 8px;
-  border-radius: 999px;
-  font-size: 11px;
+  border-radius: var(--mes-radius-pill);
+  font-size: var(--mes-font-small);
   font-weight: 700;
 }
 
@@ -1613,7 +1761,7 @@ watch([normalized, selected, showAllEdgeLabels, pathFrom, pathTo, hopDepth, acti
   border: 0;
   background: transparent;
   color: var(--mes-primary);
-  font-size: 12px;
+  font-size: var(--mes-font-small);
   font-weight: 600;
   cursor: pointer;
   white-space: nowrap;
@@ -1622,16 +1770,16 @@ watch([normalized, selected, showAllEdgeLabels, pathFrom, pathTo, hopDepth, acti
 .ikg-desc {
   margin: 0;
   padding: 8px 10px;
-  border-radius: 8px;
+  border-radius: var(--mes-radius);
   background: var(--mes-surface-muted);
-  font-size: 12.5px;
+  font-size: var(--mes-font-label);
   line-height: 1.55;
   color: var(--mes-text-secondary);
 }
 
 .ikg-muted-note {
   margin: 0;
-  font-size: 12.5px;
+  font-size: var(--mes-font-label);
   line-height: 1.55;
   color: var(--mes-text-secondary);
 }
@@ -1645,10 +1793,10 @@ watch([normalized, selected, showAllEdgeLabels, pathFrom, pathTo, hopDepth, acti
 .ikg-mini-btn {
   padding: 4px 9px;
   border: 1px solid var(--mes-border);
-  border-radius: 7px;
+  border-radius: var(--mes-radius-sm);
   background: var(--mes-surface);
   color: var(--mes-text);
-  font-size: 12px;
+  font-size: var(--mes-font-small);
   font-weight: 600;
   cursor: pointer;
 }
@@ -1662,7 +1810,7 @@ watch([normalized, selected, showAllEdgeLabels, pathFrom, pathTo, hopDepth, acti
 .ikg-mini-btn.is-primary {
   border-color: var(--mes-primary);
   background: var(--mes-primary);
-  color: #fff;
+  color: var(--mes-text-inverse);
 }
 
 .ikg-primary-btn {
@@ -1672,16 +1820,16 @@ watch([normalized, selected, showAllEdgeLabels, pathFrom, pathTo, hopDepth, acti
   gap: 6px;
   padding: 8px 12px;
   border: 0;
-  border-radius: 9px;
+  border-radius: var(--mes-radius);
   background: var(--mes-primary);
-  color: #fff;
-  font-size: 13px;
+  color: var(--mes-text-inverse);
+  font-size: var(--mes-font-label);
   font-weight: 600;
   cursor: pointer;
 }
 
 .ikg-section-title {
-  font-size: 12px;
+  font-size: var(--mes-font-small);
   font-weight: 700;
   color: var(--mes-text-secondary);
   margin-top: 4px;
@@ -1699,7 +1847,7 @@ watch([normalized, selected, showAllEdgeLabels, pathFrom, pathTo, hopDepth, acti
   gap: 4px;
   padding: 8px 10px;
   border: 1px solid var(--mes-border);
-  border-radius: 9px;
+  border-radius: var(--mes-radius);
   background: var(--mes-surface);
   text-align: left;
   cursor: pointer;
@@ -1712,7 +1860,7 @@ watch([normalized, selected, showAllEdgeLabels, pathFrom, pathTo, hopDepth, acti
 }
 
 .ikg-rel-tag {
-  font-size: 11px;
+  font-size: var(--mes-font-small);
   font-weight: 600;
   color: var(--mes-primary);
 }
@@ -1721,14 +1869,14 @@ watch([normalized, selected, showAllEdgeLabels, pathFrom, pathTo, hopDepth, acti
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 12.5px;
+  font-size: var(--mes-font-label);
   color: var(--mes-text);
 }
 
 .ikg-nb-target small {
   margin-left: auto;
   color: var(--mes-text-secondary);
-  font-size: 11px;
+  font-size: var(--mes-font-small);
 }
 
 .ikg-hub-row {
@@ -1737,9 +1885,9 @@ watch([normalized, selected, showAllEdgeLabels, pathFrom, pathTo, hopDepth, acti
   gap: 8px;
   padding: 8px 10px;
   border: 1px solid var(--mes-border);
-  border-radius: 9px;
+  border-radius: var(--mes-radius);
   background: var(--mes-surface);
-  font-size: 12.5px;
+  font-size: var(--mes-font-label);
   color: var(--mes-text);
   cursor: pointer;
   text-align: left;
@@ -1751,14 +1899,14 @@ watch([normalized, selected, showAllEdgeLabels, pathFrom, pathTo, hopDepth, acti
 }
 
 .ikg-hub-type {
-  font-size: 11px;
+  font-size: var(--mes-font-small);
   color: var(--mes-text-secondary);
 }
 
 .ikg-hub-deg {
   margin-left: auto;
   font-style: normal;
-  font-size: 11.5px;
+  font-size: var(--mes-font-small);
   font-weight: 600;
   color: var(--mes-primary);
 }
@@ -1772,10 +1920,10 @@ watch([normalized, selected, showAllEdgeLabels, pathFrom, pathTo, hopDepth, acti
 .ikg-source-chip {
   padding: 7px 10px;
   border: 1px solid color-mix(in srgb, var(--mes-primary) 28%, var(--mes-border));
-  border-radius: 8px;
+  border-radius: var(--mes-radius);
   background: var(--mes-primary-soft);
   color: var(--mes-primary);
-  font-size: 12px;
+  font-size: var(--mes-font-small);
   font-weight: 600;
   text-align: left;
   cursor: pointer;
@@ -1800,23 +1948,23 @@ watch([normalized, selected, showAllEdgeLabels, pathFrom, pathTo, hopDepth, acti
   gap: 5px;
   padding: 4px 8px;
   border: 1px solid var(--mes-border);
-  border-radius: 7px;
+  border-radius: var(--mes-radius-sm);
   background: var(--mes-surface-muted);
   color: var(--mes-text);
-  font-size: 12px;
+  font-size: var(--mes-font-small);
   font-weight: 600;
   cursor: pointer;
 }
 
 .ikg-chain-sep {
-  color: #059669;
+  color: var(--mes-status-running);
   font-weight: 700;
 }
 
 .ikg-hop-card {
   padding: 8px 10px;
   border: 1px solid var(--mes-border);
-  border-radius: 9px;
+  border-radius: var(--mes-radius);
   background: var(--mes-surface-muted);
   display: flex;
   flex-direction: column;
@@ -1827,26 +1975,26 @@ watch([normalized, selected, showAllEdgeLabels, pathFrom, pathTo, hopDepth, acti
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 12.5px;
+  font-size: var(--mes-font-label);
 }
 
 .ikg-hop-num {
   width: 18px;
   height: 18px;
-  border-radius: 50%;
-  background: #10B981;
-  color: #fff;
+  border-radius: var(--mes-radius-pill);
+  background: var(--mes-status-running);
+  color: var(--mes-text-inverse);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 11px;
+  font-size: var(--mes-font-small);
   font-weight: 700;
   flex-shrink: 0;
 }
 
 .ikg-hop-rel {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--mes-font-small);
   color: var(--mes-text-secondary);
 }
 </style>

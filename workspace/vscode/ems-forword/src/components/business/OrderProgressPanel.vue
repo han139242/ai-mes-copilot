@@ -7,6 +7,8 @@ import AppIcon from '@/components/common/AppIcon.vue';
 import OrderStageFlow from '@/components/business/OrderStageFlow.vue';
 import SemiFinishedCoverageTable from '@/components/business/SemiFinishedCoverageTable.vue';
 import OrderDocumentTable from '@/components/business/OrderDocumentTable.vue';
+import { getChartThemeTokens } from '@/utils/chart-theme';
+import { activeThemeKey } from '@/utils/theme';
 
 // 订单全过程面板：把 /progress 接口返回的一份快照渲染成
 // “做到哪（八阶段）→ 卡在哪（阻塞与证据）→ 接着做什么（可执行动作与单据入口）”。
@@ -35,17 +37,21 @@ function renderMaterialHeader({ column }) {
 
 // 阶段状态与阻塞等级共用一套语义色：灰未开始、蓝进行中、绿已完成、黄风险、红阻塞、白不适用。
 const STAGE_META = {
-  NOT_STARTED: { color: '#94a3b8', label: '未开始' },
-  RUNNING: { color: '#1f6feb', label: '进行中' },
-  DONE: { color: '#0f766e', label: '已完成' },
-  RISK: { color: '#d98a00', label: '有风险' },
-  BLOCKED: { color: '#d64545', label: '已阻塞' },
-  NA: { color: '#cbd5e1', label: '不适用' },
+  NOT_STARTED: { color: 'var(--mes-status-stopped)', label: '未开始' },
+  RUNNING: { color: 'var(--mes-primary)', label: '进行中' },
+  DONE: { color: 'var(--mes-success)', label: '已完成' },
+  RISK: { color: 'var(--mes-warning)', label: '有风险' },
+  BLOCKED: { color: 'var(--mes-danger)', label: '已阻塞' },
+  NA: { color: 'var(--mes-border-strong)', label: '不适用' },
 };
 const LEVEL_META = {
-  RED: { color: '#d64545', label: '阻塞', tag: 'danger' },
-  YELLOW: { color: '#d98a00', label: '风险', tag: 'warning' },
+  RED: { color: 'var(--mes-danger)', label: '阻塞', tag: 'danger' },
+  YELLOW: { color: 'var(--mes-warning)', label: '风险', tag: 'warning' },
 };
+const chartTokens = computed(() => {
+  void activeThemeKey.value;
+  return getChartThemeTokens();
+});
 // 时间依据决定用户能否相信“实际时间”，必须显式翻译成中文而不是直接暴露枚举。
 const TIME_TYPE_TEXT = {
   LOGGED: '状态日志实录',
@@ -478,6 +484,7 @@ const deviationOption = computed(() => {
   if (!rows.length) {
     return null;
   }
+  const tokens = chartTokens.value;
   const values = rows.map((row) => row.hours);
   const bound = Math.max(...values.map((value) => Math.abs(value)), 1);
   return {
@@ -510,7 +517,7 @@ const deviationOption = computed(() => {
       min: -bound,
       max: bound,
       axisLabel: { formatter: (value) => `${value}h`, fontSize: 12 },
-      splitLine: { lineStyle: { color: '#eef2f7' } },
+      splitLine: { lineStyle: { color: tokens.grid } },
     },
     yAxis: { type: 'category', inverse: true, data: rows.map((row) => row.stage.name), axisLabel: { fontSize: 12 } },
     series: [
@@ -521,16 +528,16 @@ const deviationOption = computed(() => {
         data: rows.map((row) => ({
           value: row.hours,
           itemStyle: {
-            color: row.hours > 0 ? '#d98a00' : '#0f766e',
+            color: row.hours > 0 ? tokens.status.maintenance : tokens.status.running,
             borderRadius: row.hours > 0 ? [0, 3, 3, 0] : [3, 0, 0, 3],
           },
         })),
         markLine: {
           silent: true,
           symbol: 'none',
-          lineStyle: { color: '#94a3b8', width: 1 },
+          lineStyle: { color: tokens.status.stopped, width: 1 },
           data: [{ xAxis: 0 }],
-          label: { formatter: '按计划', fontSize: 12, color: '#94a3b8' },
+          label: { formatter: '按计划', fontSize: 12, color: tokens.label || tokens.muted },
         },
       },
     ],
@@ -546,12 +553,13 @@ const materialOption = computed(() => {
   if (!rows.length) {
     return null;
   }
+  const tokens = chartTokens.value;
   const categories = rows.map((row) => row.materialCode);
   const series = [
-    { key: 'issuedQuantity', name: '净领料', color: '#1f6feb' },
-    { key: 'reservedQuantity', name: '本单预留', color: '#0f766e' },
-    { key: 'freeAllocatedQuantity', name: '库存供给', color: '#8b5cf6' },
-    { key: 'shortageQuantity', name: '缺料量', color: '#d64545' },
+    { key: 'issuedQuantity', name: '净领料', color: tokens.palette[0] },
+    { key: 'reservedQuantity', name: '本单预留', color: tokens.palette[1] },
+    { key: 'freeAllocatedQuantity', name: '库存供给', color: tokens.palette[4] },
+    { key: 'shortageQuantity', name: '缺料量', color: tokens.status.fault },
   ];
   return {
     grid: { left: 12, right: 16, top: 30, bottom: 30, containLabel: true },
@@ -599,6 +607,7 @@ const blockerOption = computed(() => {
   if (!rows.length) {
     return null;
   }
+  const tokens = chartTokens.value;
   return {
     grid: { left: 12, right: 24, top: 20, bottom: 8, containLabel: true },
     tooltip: {
@@ -634,7 +643,10 @@ const blockerOption = computed(() => {
         barMaxWidth: 18,
         data: rows.map((row) => ({
           value: Number(row.impact?.blockedQuantity) || 0,
-          itemStyle: { color: (LEVEL_META[row.level] || LEVEL_META.YELLOW).color, borderRadius: [0, 3, 3, 0] },
+          itemStyle: {
+            color: row.level === 'RED' ? tokens.status.fault : tokens.status.maintenance,
+            borderRadius: [0, 3, 3, 0],
+          },
         })),
       },
     ],
@@ -1333,8 +1345,8 @@ const hasAnyChart = computed(() => Boolean(deviationOption.value || materialOpti
   margin: 0 0 12px;
   padding: 14px;
   border: 1px solid var(--el-border-color-lighter);
-  border-radius: 8px;
-  background: #f8fafc;
+  border-radius: var(--mes-radius);
+  background: var(--mes-surface-muted);
 }
 .work-order-filter-heading {
   display: flex;
@@ -1346,7 +1358,7 @@ const hasAnyChart = computed(() => Boolean(deviationOption.value || materialOpti
 .work-order-filter-heading span,
 .process-scope-label {
   color: var(--mes-text-muted);
-  font-size: 12px;
+  font-size: var(--mes-font-small);
 }
 .work-order-options {
   display: flex;
@@ -1362,8 +1374,8 @@ const hasAnyChart = computed(() => Boolean(deviationOption.value || materialOpti
   gap: 2px;
   padding: 8px 12px;
   border: 1px solid var(--el-border-color);
-  border-radius: 6px;
-  background: #fff;
+  border-radius: var(--mes-radius-sm);
+  background: var(--mes-surface);
   color: var(--mes-text-secondary);
   font: inherit;
   text-align: left;
@@ -1371,29 +1383,29 @@ const hasAnyChart = computed(() => Boolean(deviationOption.value || materialOpti
   transition: transform .16s ease, box-shadow .16s ease, border-color .16s ease;
 }
 .work-order-option small {
-  font-size: 12px;
+  font-size: var(--mes-font-small);
   overflow-wrap: anywhere;
 }
 .work-order-option:hover {
-  border-color: #b5c8e1;
-  background: #fbfcff;
+  border-color: var(--mes-primary-border);
+  background: var(--mes-surface-hover);
   transform: translateY(-2px);
   box-shadow: 0 3px 8px rgb(45 75 110 / 7%);
 }
 .work-order-option.selected,
 .work-order-option.selected:hover {
-  border-color: #9cb8dc;
-  background: #f4f8fe;
+  border-color: var(--mes-primary-border);
+  background: var(--mes-primary-soft);
 }
 .work-order-option:active {
   transform: translateY(0) scale(.99);
   box-shadow: none;
 }
 .work-order-option.selected strong {
-  color: #315d91;
+  color: var(--mes-primary);
 }
 .work-order-option:focus-visible {
-  outline: 2px solid #b5c8e1;
+  outline: 2px solid var(--mes-primary-border);
   outline-offset: 2px;
 }
 @media (prefers-reduced-motion: reduce) {
@@ -1425,11 +1437,9 @@ const hasAnyChart = computed(() => Boolean(deviationOption.value || materialOpti
   color: var(--mes-text-secondary);
 }
 .progress-panel {
-  --mes-text-muted: #63748a;
-  --mes-text-secondary: #405269;
-  font-size: 14px;
+  font-size: var(--mes-font-body);
   line-height: 1.65;
-  background: #f3f6fa;
+  background: var(--mes-bg);
   display: flex;
   min-height: 0;
   flex: 1;
@@ -1444,7 +1454,7 @@ const hasAnyChart = computed(() => Boolean(deviationOption.value || materialOpti
 .panel-section {
   flex: 0 0 auto;
   border: 1px solid var(--mes-border);
-  border-radius: 10px;
+  border-radius: var(--mes-radius);
   background: var(--mes-surface);
   overflow: hidden;
 }
@@ -1464,7 +1474,7 @@ const hasAnyChart = computed(() => Boolean(deviationOption.value || materialOpti
 
 .summary-section {
   padding: 20px;
-  border-top: 3px solid #2871c9;
+  border-top: 3px solid var(--mes-primary);
 }
 .summary-head {
   display: flex;
@@ -1487,7 +1497,7 @@ const hasAnyChart = computed(() => Boolean(deviationOption.value || materialOpti
   flex-wrap: wrap;
   gap: 12px;
   color: var(--mes-text-secondary);
-  font-size: 13px;
+  font-size: var(--mes-font-label);
 }
 .summary-grid {
   display: grid;
@@ -1500,32 +1510,32 @@ const hasAnyChart = computed(() => Boolean(deviationOption.value || materialOpti
   flex-direction: column;
   gap: 2px;
   padding: 10px 12px;
-  border: 1px solid #eef2f7;
-  border-radius: 5px;
-  background: #fafcfe;
+  border: 1px solid var(--mes-border-subtle);
+  border-radius: var(--mes-radius-sm);
+  background: var(--mes-surface-muted);
 }
 .summary-cell span {
   color: var(--mes-text-muted);
-  font-size: 12px;
+  font-size: var(--mes-font-small);
 }
 .summary-cell strong {
-  font-size: 16px;
+  font-size: var(--mes-font-section);
   font-variant-numeric: tabular-nums;
 }
 .summary-cell strong.is-time {
-  font-size: 14px;
+  font-size: var(--mes-font-body);
 }
 .summary-basis {
   margin-top: 9px;
   color: var(--mes-text-muted);
-  font-size: 13px;
+  font-size: var(--mes-font-label);
   line-height: 1.5;
 }
 .is-danger {
-  color: #d64545;
+  color: var(--mes-danger);
 }
 .is-warning {
-  color: #d98a00;
+  color: var(--mes-warning);
 }
 .muted {
   color: var(--mes-text-muted);
@@ -1539,15 +1549,15 @@ const hasAnyChart = computed(() => Boolean(deviationOption.value || materialOpti
 }
 .blocker-card {
   padding: 8px 10px;
-  border: 1px solid #f0d9a8;
-  border-left: 1px solid #d98a00;
-  border-radius: 5px;
-  background: #fffbf0;
+  border: 1px solid var(--mes-warning-border);
+  border-left: 1px solid var(--mes-warning);
+  border-radius: var(--mes-radius-sm);
+  background: var(--mes-warning-soft);
 }
 .blocker-card.is-red {
-  border-color: #f3c4c0;
-  border-left-color: #d64545;
-  background: #fff5f4;
+  border-color: var(--mes-danger-border);
+  border-left-color: var(--mes-danger);
+  background: var(--mes-danger-soft);
 }
 .blocker-card header {
   display: flex;
@@ -1557,26 +1567,26 @@ const hasAnyChart = computed(() => Boolean(deviationOption.value || materialOpti
 }
 .blocker-level {
   padding: 1px 5px;
-  color: #fff;
-  border-radius: 3px;
-  background: #d98a00;
-  font-size: 12px;
+  color: var(--mes-text-inverse);
+  border-radius: var(--mes-radius-sm);
+  background: var(--mes-warning);
+  font-size: var(--mes-font-small);
 }
 .blocker-card.is-red .blocker-level {
-  background: #d64545;
+  background: var(--mes-danger);
 }
 .blocker-card header strong {
-  font-size: 14px;
+  font-size: var(--mes-font-body);
 }
 .blocker-stage {
   margin-left: auto;
   color: var(--mes-text-muted);
-  font-size: 12px;
+  font-size: var(--mes-font-small);
 }
 .blocker-card p {
   margin-top: 5px;
   color: var(--mes-text-secondary);
-  font-size: 13px;
+  font-size: var(--mes-font-label);
   line-height: 1.55;
 }
 .blocker-actions {
@@ -1586,11 +1596,14 @@ const hasAnyChart = computed(() => Boolean(deviationOption.value || materialOpti
   gap: 5px;
   margin-top: 7px;
   padding-top: 6px;
-  border-top: 1px dashed #eadfc8;
+  border-top: 1px dashed var(--mes-warning-border);
+}
+.blocker-card.is-red .blocker-actions {
+  border-top-color: var(--mes-danger-border);
 }
 .blocker-actions-label {
   color: var(--mes-text-muted);
-  font-size: 12px;
+  font-size: var(--mes-font-small);
 }
 /* 动作单独占一行，否则按钮会接在原因文字末尾，看起来像那句话的一部分。 */
 .stage-blocker-actions {
@@ -1606,7 +1619,7 @@ const hasAnyChart = computed(() => Boolean(deviationOption.value || materialOpti
   margin-top: 6px;
 }
 .blocker-impact {
-  color: #8f3029 !important;
+  color: var(--mes-danger) !important;
 }
 
 /* 阶段明细标签区：点流程图新开一个标签，原来打开的不消失，可切换对照。 */
@@ -1618,7 +1631,7 @@ const hasAnyChart = computed(() => Boolean(deviationOption.value || materialOpti
   flex-wrap: wrap;
   gap: 4px;
   margin-bottom: 10px;
-  border-bottom: 1px solid #eef2f7;
+  border-bottom: 1px solid var(--mes-border-subtle);
 }
 .stage-tab {
   display: inline-flex;
@@ -1628,25 +1641,25 @@ const hasAnyChart = computed(() => Boolean(deviationOption.value || materialOpti
   color: var(--mes-text-secondary);
   border: 1px solid transparent;
   border-bottom: 2px solid transparent;
-  border-radius: 4px 4px 0 0;
+  border-radius: var(--mes-radius-sm) var(--mes-radius-sm) 0 0;
   background: transparent;
-  font-size: 14px;
+  font-size: var(--mes-font-body);
   cursor: pointer;
 }
 .stage-tab:hover {
-  background: #f5f8fc;
+  background: var(--mes-surface-hover);
 }
 .stage-tab.is-active {
-  color: #1552b8;
-  border-color: #e8edf4;
-  border-bottom-color: #1f6feb;
-  background: #fff;
+  color: var(--mes-primary);
+  border-color: var(--mes-border-subtle);
+  border-bottom-color: var(--mes-primary);
+  background: var(--mes-surface);
   font-weight: 600;
 }
 .stage-tab-dot {
   width: 7px;
   height: 7px;
-  border-radius: 50%;
+  border-radius: var(--mes-radius-pill);
 }
 .stage-tab-name {
   max-width: 190px;
@@ -1656,32 +1669,32 @@ const hasAnyChart = computed(() => Boolean(deviationOption.value || materialOpti
 }
 .stage-tab-flag {
   padding: 0 5px;
-  color: #fff;
-  border-radius: 8px;
-  background: #d64545;
-  font-size: 12px;
+  color: var(--mes-text-inverse);
+  border-radius: var(--mes-radius-pill);
+  background: var(--mes-danger);
+  font-size: var(--mes-font-small);
 }
 .stage-tab-close {
   width: 14px;
   height: 14px;
-  color: #98a6ba;
-  border-radius: 3px;
+  color: var(--mes-text-muted);
+  border-radius: var(--mes-radius-sm);
   font-size: 15px;
   line-height: 12px;
   text-align: center;
 }
 .stage-tab-close:hover {
-  color: #d64545;
-  background: #fdeeee;
+  color: var(--mes-danger);
+  background: var(--mes-danger-soft);
 }
 
 /* 明细面板：标题一行（名称+状态标签+时间依据），右侧数量与进度条；下面指标格子横排。
    原来九项 dt/dd 竖着排两列，一屏就占满了还显得空，改成格子后信息密度翻倍且对齐。 */
 .stage-pane {
   padding: 12px 14px 14px;
-  border: 1px solid #eef2f7;
-  border-radius: 0 5px 5px 5px;
-  background: #fff;
+  border: 1px solid var(--mes-border-subtle);
+  border-radius: 0 var(--mes-radius-sm) var(--mes-radius-sm) var(--mes-radius-sm);
+  background: var(--mes-surface);
 }
 .stage-pane-head {
   display: flex;
@@ -1690,7 +1703,7 @@ const hasAnyChart = computed(() => Boolean(deviationOption.value || materialOpti
   justify-content: space-between;
   gap: 10px;
   padding-bottom: 9px;
-  border-bottom: 1px dashed #eef2f7;
+  border-bottom: 1px dashed var(--mes-border-subtle);
 }
 .stage-pane-title {
   display: flex;
@@ -1703,7 +1716,7 @@ const hasAnyChart = computed(() => Boolean(deviationOption.value || materialOpti
 }
 .stage-pane-basis {
   color: var(--mes-text-muted);
-  font-size: 13px;
+  font-size: var(--mes-font-label);
 }
 .stage-pane-qty {
   display: inline-flex;
@@ -1720,29 +1733,29 @@ const hasAnyChart = computed(() => Boolean(deviationOption.value || materialOpti
 .stage-pane-num small {
   margin-left: 2px;
   color: var(--mes-text-muted);
-  font-size: 13px;
+  font-size: var(--mes-font-label);
   font-weight: 400;
 }
 .stage-pane-bar {
   display: block;
   width: 132px;
   height: 6px;
-  border-radius: 3px;
-  background: #eef2f7;
+  border-radius: var(--mes-radius-pill);
+  background: var(--mes-border-subtle);
 }
 .stage-pane-bar i {
   display: block;
   height: 100%;
-  border-radius: 3px;
+  border-radius: var(--mes-radius-pill);
 }
 .stage-pane-rate {
   color: var(--mes-text-muted);
-  font-size: 13px;
+  font-size: var(--mes-font-label);
 }
 .stage-tabs-empty {
   padding: 0 14px 14px;
   color: var(--mes-text-muted);
-  font-size: 13px;
+  font-size: var(--mes-font-label);
 }
 
 /* 明细主体：左边数量格、右边责任人/计划/实际，左右并排把一整行都用上。
@@ -1765,13 +1778,13 @@ const hasAnyChart = computed(() => Boolean(deviationOption.value || materialOpti
   flex-direction: column;
   gap: 1px;
   padding: 10px 12px;
-  border: 1px solid #eef2f7;
-  border-radius: 5px;
-  background: #fafcfe;
+  border: 1px solid var(--mes-border-subtle);
+  border-radius: var(--mes-radius-sm);
+  background: var(--mes-surface-muted);
 }
 .metric span {
   color: var(--mes-text-muted);
-  font-size: 12px;
+  font-size: var(--mes-font-small);
 }
 .metric strong {
   font-size: 17px;
@@ -1780,7 +1793,7 @@ const hasAnyChart = computed(() => Boolean(deviationOption.value || materialOpti
 }
 .metric em {
   color: var(--mes-text-muted);
-  font-size: 12px;
+  font-size: var(--mes-font-small);
   font-style: normal;
 }
 
@@ -1795,7 +1808,7 @@ const hasAnyChart = computed(() => Boolean(deviationOption.value || materialOpti
   gap: 6px;
   min-width: 0;
   padding-bottom: 5px;
-  border-bottom: 1px dashed #f1f5fa;
+  border-bottom: 1px dashed var(--mes-border-subtle);
 }
 .stage-meta > div:last-child {
   padding-bottom: 0;
@@ -1804,7 +1817,7 @@ const hasAnyChart = computed(() => Boolean(deviationOption.value || materialOpti
 .stage-meta span {
   flex: 0 0 44px;
   color: var(--mes-text-muted);
-  font-size: 12px;
+  font-size: var(--mes-font-small);
 }
 .stage-meta strong {
   min-width: 0;
@@ -1840,11 +1853,11 @@ const hasAnyChart = computed(() => Boolean(deviationOption.value || materialOpti
   margin-bottom: 6px;
 }
 .stage-sub-head strong {
-  font-size: 14px;
+  font-size: var(--mes-font-body);
 }
 .stage-sub-head small {
   color: var(--mes-text-muted);
-  font-size: 13px;
+  font-size: var(--mes-font-label);
 }
 .mat-name {
   margin-right: 6px;
@@ -1870,16 +1883,16 @@ const hasAnyChart = computed(() => Boolean(deviationOption.value || materialOpti
   gap: 6px;
   padding: 5px 7px;
   border-left: 2px solid var(--stage-color);
-  border-radius: 3px;
-  background: #fafcfe;
-  font-size: 13px;
+  border-radius: var(--mes-radius-sm);
+  background: var(--mes-surface-muted);
+  font-size: var(--mes-font-label);
 }
 .child-name {
   font-weight: 600;
 }
 .child-status {
   color: var(--stage-color);
-  font-size: 12px;
+  font-size: var(--mes-font-small);
 }
 .child-qty {
   margin-left: auto;
@@ -1887,13 +1900,13 @@ const hasAnyChart = computed(() => Boolean(deviationOption.value || materialOpti
 }
 .child-time {
   color: var(--mes-text-muted);
-  font-size: 12px;
+  font-size: var(--mes-font-small);
 }
 .stage-blockers {
   margin-top: 8px;
 }
 .stage-blockers p {
-  font-size: 13px;
+  font-size: var(--mes-font-label);
   line-height: 1.5;
 }
 .stage-docs {
@@ -1906,7 +1919,7 @@ const hasAnyChart = computed(() => Boolean(deviationOption.value || materialOpti
   margin-top: 8px;
   padding-left: 14px;
   color: var(--mes-text-muted);
-  font-size: 12px;
+  font-size: var(--mes-font-small);
   line-height: 1.6;
   list-style: disc;
 }
@@ -1916,20 +1929,20 @@ const hasAnyChart = computed(() => Boolean(deviationOption.value || materialOpti
   align-items: center;
   gap: 3px;
   padding: 1px 6px;
-  color: #1f6feb;
-  border: 1px solid #d6e4f7;
-  border-radius: 3px;
-  background: #f5f9ff;
-  font-size: 12px;
+  color: var(--mes-primary);
+  border: 1px solid var(--mes-primary-border);
+  border-radius: var(--mes-radius-sm);
+  background: var(--mes-primary-soft);
+  font-size: var(--mes-font-small);
   cursor: pointer;
 }
 .doc-chip:hover {
-  background: #eaf3ff;
+  background: var(--mes-primary-soft-hover);
 }
 .doc-chip:disabled {
   color: var(--mes-text-muted);
-  border-color: #e8edf4;
-  background: #f7f9fc;
+  border-color: var(--mes-border-subtle);
+  background: var(--mes-surface-muted);
   cursor: default;
 }
 
@@ -1941,9 +1954,9 @@ const hasAnyChart = computed(() => Boolean(deviationOption.value || materialOpti
 }
 .chart-card {
   padding: 9px 10px 4px;
-  border: 1px solid #eef2f7;
-  border-radius: 5px;
-  background: #fff;
+  border: 1px solid var(--mes-border-subtle);
+  border-radius: var(--mes-radius-sm);
+  background: var(--mes-surface);
 }
 .chart-card h4 {
   display: flex;
@@ -1952,13 +1965,13 @@ const hasAnyChart = computed(() => Boolean(deviationOption.value || materialOpti
   gap: 4px;
   margin-bottom: 4px;
   color: var(--mes-text-secondary);
-  font-size: 13px;
+  font-size: var(--mes-font-label);
   font-weight: 600;
 }
 .chart-hint {
   padding: 0 14px 12px;
   color: var(--mes-text-muted);
-  font-size: 13px;
+  font-size: var(--mes-font-label);
 }
 
 .detail-tabs {
@@ -1972,7 +1985,7 @@ const hasAnyChart = computed(() => Boolean(deviationOption.value || materialOpti
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  font-size: 13px;
+  font-size: var(--mes-font-label);
 }
 
 .quality-section {
@@ -1982,36 +1995,36 @@ const hasAnyChart = computed(() => Boolean(deviationOption.value || materialOpti
   margin-top: 8px;
   padding-left: 15px;
   color: var(--mes-text-secondary);
-  font-size: 13px;
+  font-size: var(--mes-font-label);
   line-height: 1.7;
   list-style: disc;
 }
 .aging-box {
   margin-top: 10px;
   padding: 8px 10px;
-  border: 1px dashed #d6e4f7;
-  border-radius: 4px;
-  background: #f7fbff;
+  border: 1px dashed var(--mes-primary-border);
+  border-radius: var(--mes-radius-sm);
+  background: var(--mes-primary-soft);
 }
 .aging-box strong {
-  font-size: 13px;
+  font-size: var(--mes-font-label);
 }
 .aging-box ul {
   margin-top: 4px;
   padding-left: 15px;
   color: var(--mes-text-secondary);
-  font-size: 13px;
+  font-size: var(--mes-font-label);
   line-height: 1.6;
   list-style: disc;
 }
 .quality-foot {
   margin-top: 9px;
   color: var(--mes-text-muted);
-  font-size: 12px;
+  font-size: var(--mes-font-small);
 }
 .progress-panel :deep(.el-table) {
-  font-size: 13px;
-  --el-table-header-bg-color: #f5f8fc;
+  font-size: var(--mes-font-label);
+  --el-table-header-bg-color: var(--mes-surface-muted);
 }
 .progress-panel :deep(.el-table .cell) {
   line-height: 1.65;
@@ -2020,25 +2033,25 @@ const hasAnyChart = computed(() => Boolean(deviationOption.value || materialOpti
   padding: 8px 0;
 }
 .progress-panel :deep(.el-tabs__item) {
-  font-size: 14px;
+  font-size: var(--mes-font-body);
   height: 46px;
 }
 .progress-panel :deep(.el-button--small),
 .progress-panel :deep(.el-tag--small) {
-  font-size: 12px;
+  font-size: var(--mes-font-small);
 }
 .child-open {
-  color: #1f6feb;
+  color: var(--mes-primary);
   margin-left: 8px;
   white-space: nowrap;
 }
 .stage-child:hover {
-  background: #eef5ff;
+  background: var(--mes-primary-soft);
 }
 .stage-child:focus-visible,
 .stage-tab:focus-visible,
 .doc-chip:focus-visible {
-  outline: 2px solid #1f6feb;
+  outline: 2px solid var(--mes-primary);
   outline-offset: 2px;
 }
 @media (max-width: 720px) {

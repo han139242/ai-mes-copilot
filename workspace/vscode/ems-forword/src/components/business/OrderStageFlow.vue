@@ -182,7 +182,7 @@ const hasChildren = computed(() => props.stages.some((stage) => (stage.children 
   display: flex;
   align-items: flex-start;
   min-width: 1120px;
-  color: #405269;
+  color: var(--mes-text-secondary);
 }
 
 /* 连线：默认灰虚线表示"路还没通"，前一阶段完成后转为实线激活色。
@@ -200,7 +200,7 @@ const hasChildren = computed(() => props.stages.some((stage) => (stage.children 
 .flow-link-line {
   flex: 1;
   height: 2px;
-  background: repeating-linear-gradient(90deg, #cfd8e6 0 5px, transparent 5px 9px);
+  background: repeating-linear-gradient(90deg, var(--mes-border-strong) 0 5px, transparent 5px 9px);
   transition: height 0.12s ease;
 }
 .flow-link-arrow {
@@ -208,13 +208,13 @@ const hasChildren = computed(() => props.stages.some((stage) => (stage.children 
   height: 0;
   border-top: 4px solid transparent;
   border-bottom: 4px solid transparent;
-  border-left: 6px solid #cfd8e6;
+  border-left: 6px solid var(--mes-border-strong);
 }
 .flow-link.is-activated .flow-link-line {
-  background: #0f766e;
+  background: var(--mes-success);
 }
 .flow-link.is-activated .flow-link-arrow {
-  border-left-color: #0f766e;
+  border-left-color: var(--mes-success);
 }
 .flow-link:hover .flow-link-line,
 .flow-link:focus-visible .flow-link-line {
@@ -239,7 +239,7 @@ const hasChildren = computed(() => props.stages.some((stage) => (stage.children 
   gap: 5px;
   padding: 14px 10px 12px;
   border: 1px solid var(--tone-border);
-  border-radius: 7px;
+  border-radius: var(--mes-radius);
   background: var(--tone-bg);
   text-align: left;
   cursor: pointer;
@@ -281,17 +281,17 @@ const hasChildren = computed(() => props.stages.some((stage) => (stage.children 
   flex: 0 0 auto;
   align-items: center;
   justify-content: center;
-  color: #fff;
-  border-radius: 50%;
+  color: var(--mes-text-inverse);
+  border-radius: var(--mes-radius-pill);
   background: var(--tone);
-  font-size: 11.5px;
+  font-size: var(--mes-font-small);
 }
 .flow-name {
   min-width: 0;
   flex: 1;
   line-height: 1.45;
   overflow-wrap: anywhere;
-  font-size: 14px;
+  font-size: var(--mes-font-body);
   font-weight: 600;
   color: var(--tone-text);
 }
@@ -310,13 +310,13 @@ const hasChildren = computed(() => props.stages.some((stage) => (stage.children 
   display: block;
   height: 4px;
   overflow: hidden;
-  border-radius: 2px;
-  background: #eef2f7;
+  border-radius: var(--mes-radius-pill);
+  background: var(--mes-border-subtle);
 }
 .flow-bar i {
   display: block;
   height: 100%;
-  border-radius: 2px;
+  border-radius: var(--mes-radius-pill);
   background: var(--tone);
 }
 .flow-foot {
@@ -328,12 +328,12 @@ const hasChildren = computed(() => props.stages.some((stage) => (stage.children 
 }
 .flow-status {
   color: var(--tone-text);
-  font-size: 12px;
+  font-size: var(--mes-font-small);
   font-weight: 600;
 }
 .flow-time {
   color: var(--mes-text-muted);
-  font-size: 11.5px;
+  font-size: var(--mes-font-small);
   font-variant-numeric: tabular-nums;
 }
 
@@ -352,7 +352,7 @@ const hasChildren = computed(() => props.stages.some((stage) => (stage.children 
   gap: 4px;
   padding: 2px 3px;
   border: 0;
-  border-radius: 3px;
+  border-radius: var(--mes-radius-sm);
   background: transparent;
   text-align: left;
   cursor: pointer;
@@ -375,7 +375,7 @@ const hasChildren = computed(() => props.stages.some((stage) => (stage.children 
   width: 5px;
   height: 5px;
   flex: 0 0 auto;
-  border-radius: 50%;
+  border-radius: var(--mes-radius-pill);
   background: var(--tone);
 }
 .node-child-name {
@@ -383,7 +383,7 @@ const hasChildren = computed(() => props.stages.some((stage) => (stage.children 
   overflow: hidden;
   flex: 1 1 auto;
   color: var(--tone-text);
-  font-size: 12px;
+  font-size: var(--mes-font-small);
   line-height: 1.5;
   white-space: normal;
   overflow-wrap: anywhere;
@@ -391,17 +391,17 @@ const hasChildren = computed(() => props.stages.some((stage) => (stage.children 
 .node-child-qty {
   flex: 0 0 auto;
   color: var(--mes-text-muted);
-  font-size: 11px;
+  font-size: var(--mes-font-small);
   font-variant-numeric: tabular-nums;
 }
 .node-child-flag {
   flex: 0 0 auto;
-  padding: 0 3px;
-  color: #fff;
-  border-radius: 7px;
-  background: #d64545;
-  font-size: 10.5px;
-  line-height: 12px;
+  padding: 0 4px;
+  color: var(--mes-text-inverse);
+  border-radius: var(--mes-radius-pill);
+  background: var(--mes-danger);
+  font-size: var(--mes-font-small);
+  line-height: 16px;
 }
 
 .flow-flag {
@@ -414,21 +414,21 @@ const hasChildren = computed(() => props.stages.some((stage) => (stage.children 
   align-items: center;
   justify-content: center;
   padding: 0 4px;
-  color: #fff;
-  border-radius: 9px;
-  background: #d64545;
-  font-size: 11.5px;
+  color: var(--mes-text-inverse);
+  border-radius: var(--mes-radius-pill);
+  background: var(--mes-danger);
+  font-size: var(--mes-font-small);
 }
 .flow-current-tag {
   position: absolute;
   top: -8px;
   left: 8px;
-  padding: 0 5px;
-  color: #fff;
-  border-radius: 3px;
-  background: #1f6feb;
-  font-size: 10.5px;
-  line-height: 14px;
+  padding: 0 6px;
+  color: var(--mes-text-inverse);
+  border-radius: var(--mes-radius-sm);
+  background: var(--mes-primary);
+  font-size: var(--mes-font-small);
+  line-height: 16px;
 }
 
 /* 业务当前阶段由“当前”角标表达，选中边框只跟随正在查看的明细。 */
@@ -436,45 +436,45 @@ const hasChildren = computed(() => props.stages.some((stage) => (stage.children 
 /* 五种语气：绿=已完成、蓝=进行中、橙=警报、红=已阻塞、灰=未开始/不适用 */
 .flow-stage.is-done,
 .node-child.is-done {
-  --tone: #0f766e;
-  --tone-bg: #f2fbf8;
-  --tone-border: #b8e3d8;
-  --tone-text: #0b5c53;
+  --tone: var(--mes-success);
+  --tone-bg: var(--mes-success-soft);
+  --tone-border: var(--mes-success-border);
+  --tone-text: var(--mes-success);
 }
 .flow-stage.is-running,
 .node-child.is-running {
-  --tone: #1f6feb;
-  --tone-bg: #f4f8ff;
-  --tone-border: #bed6fa;
-  --tone-text: #1552b8;
+  --tone: var(--mes-primary);
+  --tone-bg: var(--mes-primary-soft);
+  --tone-border: var(--mes-primary-border);
+  --tone-text: var(--mes-primary);
 }
 .flow-stage.is-risk,
 .node-child.is-risk {
-  --tone: #d98a00;
-  --tone-bg: #fffaf0;
-  --tone-border: #f2d9a4;
-  --tone-text: #97600a;
+  --tone: var(--mes-warning);
+  --tone-bg: var(--mes-warning-soft);
+  --tone-border: var(--mes-warning-border);
+  --tone-text: var(--mes-warning);
 }
 .flow-stage.is-blocked,
 .node-child.is-blocked {
-  --tone: #d64545;
-  --tone-bg: #fff5f4;
-  --tone-border: #f2c3bf;
-  --tone-text: #a52f2f;
+  --tone: var(--mes-danger);
+  --tone-bg: var(--mes-danger-soft);
+  --tone-border: var(--mes-danger-border);
+  --tone-text: var(--mes-danger);
 }
 .flow-stage.is-idle,
 .node-child.is-idle {
-  --tone: #94a3b8;
-  --tone-bg: #fafbfd;
-  --tone-border: #dde4ee;
-  --tone-text: #5b6b80;
+  --tone: var(--mes-status-stopped);
+  --tone-bg: var(--mes-surface-muted);
+  --tone-border: var(--mes-border);
+  --tone-text: var(--mes-text-secondary);
 }
 .flow-stage.is-na,
 .node-child.is-na {
-  --tone: #cbd5e1;
-  --tone-bg: #ffffff;
-  --tone-border: #dfe6f0;
-  --tone-text: #8794a8;
+  --tone: var(--mes-border-strong);
+  --tone-bg: var(--mes-surface);
+  --tone-border: var(--mes-border);
+  --tone-text: var(--mes-text-muted);
 }
 .flow-stage.is-na .flow-node {
   border-style: dashed;
@@ -490,7 +490,7 @@ const hasChildren = computed(() => props.stages.some((stage) => (stage.children 
   gap: 12px;
   margin-top: 11px;
   color: var(--mes-text-muted);
-  font-size: 11.5px;
+  font-size: var(--mes-font-small);
 }
 .legend-item {
   display: inline-flex;
@@ -501,40 +501,40 @@ const hasChildren = computed(() => props.stages.some((stage) => (stage.children 
   display: inline-block;
   width: 10px;
   height: 10px;
-  border-radius: 3px;
+  border-radius: var(--mes-radius-sm);
   border: 1px solid var(--tone-border);
   background: var(--tone-bg);
   box-shadow: inset 0 -6px 0 -3px var(--tone);
 }
 .legend-item.is-done {
-  --tone: #0f766e;
-  --tone-bg: #f2fbf8;
-  --tone-border: #b8e3d8;
+  --tone: var(--mes-success);
+  --tone-bg: var(--mes-success-soft);
+  --tone-border: var(--mes-success-border);
 }
 .legend-item.is-running {
-  --tone: #1f6feb;
-  --tone-bg: #f4f8ff;
-  --tone-border: #bed6fa;
+  --tone: var(--mes-primary);
+  --tone-bg: var(--mes-primary-soft);
+  --tone-border: var(--mes-primary-border);
 }
 .legend-item.is-risk {
-  --tone: #d98a00;
-  --tone-bg: #fffaf0;
-  --tone-border: #f2d9a4;
+  --tone: var(--mes-warning);
+  --tone-bg: var(--mes-warning-soft);
+  --tone-border: var(--mes-warning-border);
 }
 .legend-item.is-blocked {
-  --tone: #d64545;
-  --tone-bg: #fff5f4;
-  --tone-border: #f2c3bf;
+  --tone: var(--mes-danger);
+  --tone-bg: var(--mes-danger-soft);
+  --tone-border: var(--mes-danger-border);
 }
 .legend-item.is-idle {
-  --tone: #94a3b8;
-  --tone-bg: #fafbfd;
-  --tone-border: #dde4ee;
+  --tone: var(--mes-status-stopped);
+  --tone-bg: var(--mes-surface-muted);
+  --tone-border: var(--mes-border);
 }
 .legend-item.is-na {
-  --tone: #cbd5e1;
-  --tone-bg: #fff;
-  --tone-border: #dfe6f0;
+  --tone: var(--mes-border-strong);
+  --tone-bg: var(--mes-surface);
+  --tone-border: var(--mes-border);
 }
 @media (prefers-reduced-motion: reduce) {
   .flow-node,

@@ -55,18 +55,35 @@ const countChips = computed(() =>
 const preview = ref(null);
 const previewVisible = ref(false);
 const previewingKey = ref('');
+const activeType = ref('');
 const expanded = ref(false);
 const currentPage = ref(1);
 const pageSize = 10;
-const pageCount = computed(() => Math.max(1, Math.ceil(todoItemsSorted.value.length / pageSize)));
+const filteredTodos = computed(() =>
+  activeType.value
+    ? todoItemsSorted.value.filter((item) => item?.type === activeType.value)
+    : todoItemsSorted.value,
+);
+const activeChip = computed(() => countChips.value.find((chip) => chip.type === activeType.value) || null);
+const pageCount = computed(() => Math.max(1, Math.ceil(filteredTodos.value.length / pageSize)));
 const visibleTodos = computed(() =>
   expanded.value
-    ? todoItemsSorted.value.slice((currentPage.value - 1) * pageSize, currentPage.value * pageSize)
-    : todoItemsSorted.value.slice(0, 6),
+    ? filteredTodos.value.slice((currentPage.value - 1) * pageSize, currentPage.value * pageSize)
+    : filteredTodos.value.slice(0, 6),
 );
 watch(pageCount, (count) => {
   currentPage.value = Math.min(currentPage.value, count);
 });
+watch(countChips, (chips) => {
+  if (activeType.value && !chips.some((chip) => chip.type === activeType.value)) {
+    activeType.value = '';
+  }
+});
+
+function selectType(type) {
+  activeType.value = activeType.value === type ? '' : type;
+  currentPage.value = 1;
+}
 
 function severityMeta(severity) {
   return SEVERITY_META[String(severity || '').toUpperCase()] || SEVERITY_META.LOW;
@@ -195,17 +212,36 @@ onBeforeUnmount(() => {
             <AppIcon name="refresh" :size="14" />
           </button>
         </el-tooltip>
-        <el-button v-if="todoItemsSorted.length > 6" link type="primary" :aria-expanded="expanded" @click="openList">{{
+        <el-button v-if="filteredTodos.length > 6" link type="primary" :aria-expanded="expanded" @click="openList">{{
           expanded ? '收起待办' : '查看更多'
         }}</el-button>
       </div>
     </div>
 
-    <div v-if="!previewMode && countChips.length" class="todo-counts">
-      <span v-for="chip in countChips" :key="chip.type" class="todo-chip">
+    <div v-if="!previewMode && countChips.length" class="todo-counts" role="group" aria-label="按待办类型筛选">
+      <button
+        v-if="countChips.length > 1"
+        type="button"
+        class="todo-chip"
+        :class="{ 'is-active': !activeType }"
+        :aria-pressed="!activeType"
+        @click="selectType('')"
+      >
+        全部
+        <strong>{{ todoTotal }}</strong>
+      </button>
+      <button
+        v-for="chip in countChips"
+        :key="chip.type"
+        type="button"
+        class="todo-chip"
+        :class="{ 'is-active': activeType === chip.type }"
+        :aria-pressed="activeType === chip.type"
+        @click="selectType(chip.type)"
+      >
         {{ chip.label }}
         <strong>{{ chip.count }}</strong>
-      </span>
+      </button>
     </div>
 
     <div class="todo-body" :aria-busy="todoLoading && !previewMode">
@@ -222,11 +258,14 @@ onBeforeUnmount(() => {
           <p>{{ todoError }}<span v-if="todoLoaded"> · 下方保留上次同步结果</span></p>
           <el-button text type="primary" :loading="todoLoading" @click="refreshTodos()">重新加载</el-button>
         </div>
-        <p v-if="todoLoaded && !todoError && !todoItemsSorted.length" class="todo-tip" role="status">
-          当前没有需要处理的待办。
+        <p v-if="todoLoaded && !todoError && !filteredTodos.length" class="todo-tip" role="status">
+          <template v-if="activeChip">
+            当前已加载列表中暂无「{{ activeChip.label }}」明细（总计 {{ activeChip.count }} 条，可点击刷新或前往对应业务页查看）。
+          </template>
+          <template v-else>当前没有需要处理的待办。</template>
         </p>
 
-        <ul v-if="todoLoaded && todoItemsSorted.length" class="todo-list">
+        <ul v-if="todoLoaded && filteredTodos.length" class="todo-list">
           <li v-for="item in visibleTodos" :key="`${item.type}-${item.bizNo}-${item.bizId}`" class="todo-row">
             <div class="todo-main">
               <div class="todo-line">
@@ -264,7 +303,10 @@ onBeforeUnmount(() => {
             <button type="button" :disabled="currentPage === 1" @click="currentPage -= 1">上一页</button>
             <button type="button" :disabled="currentPage >= pageCount" @click="currentPage += 1">下一页</button>
           </div>
-          <p v-if="todoTotal > todoItemsSorted.length">
+          <p v-if="activeChip && activeChip.count > filteredTodos.length">
+            「{{ activeChip.label }}」已加载 {{ filteredTodos.length }} / {{ activeChip.count }} 条，完整记录可到对应业务页查看。
+          </p>
+          <p v-else-if="!activeChip && todoTotal > todoItemsSorted.length">
             此处显示已加载的 {{ todoItemsSorted.length }} 条，完整记录可到对应业务页查看。
           </p>
         </div>
@@ -288,7 +330,7 @@ onBeforeUnmount(() => {
   margin-top: 1px;
   overflow: hidden;
   color: var(--mes-text-muted);
-  font-size: 11px;
+  font-size: var(--mes-font-small);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -306,9 +348,9 @@ onBeforeUnmount(() => {
   height: 32px;
   align-items: center;
   justify-content: center;
-  color: #646a73;
+  color: var(--mes-text-secondary);
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--mes-radius-sm);
   background: transparent;
   cursor: pointer;
 }
@@ -339,18 +381,40 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 2px 8px;
-  color: #646a73;
-  font-size: 11px;
+  padding: 3px 9px;
+  color: var(--mes-text-secondary);
+  font: inherit;
+  font-size: var(--mes-font-small);
   border: 1px solid var(--mes-border);
-  border-radius: 20px;
-  background: #f7f8fa;
+  border-radius: var(--mes-radius-pill);
+  background: var(--mes-surface-muted);
+  cursor: pointer;
+  transition: border-color var(--mes-duration-fast) var(--mes-ease-standard),
+    background-color var(--mes-duration-fast) var(--mes-ease-standard),
+    color var(--mes-duration-fast) var(--mes-ease-standard);
+}
+
+.todo-chip:hover {
+  border-color: var(--mes-primary-border);
+  color: var(--mes-primary);
+  background: var(--mes-primary-soft);
+}
+
+.todo-chip.is-active {
+  border-color: var(--mes-primary);
+  color: var(--mes-primary);
+  background: var(--mes-primary-soft);
+  font-weight: 600;
 }
 
 .todo-chip strong {
   color: var(--mes-text);
-  font-size: 11.5px;
+  font-size: var(--mes-font-small);
   font-variant-numeric: tabular-nums;
+}
+
+.todo-chip.is-active strong {
+  color: var(--mes-primary);
 }
 
 .todo-body {
@@ -437,7 +501,7 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 12px;
   padding: 9px 0;
-  border-bottom: 1px dashed #eef1f5;
+  border-bottom: 1px dashed var(--mes-border-subtle);
 }
 
 .todo-row:last-child {
@@ -459,30 +523,30 @@ onBeforeUnmount(() => {
 .todo-severity {
   flex: none;
   padding: 0 5px;
-  font-size: 10px;
-  line-height: 16px;
-  border-radius: 3px;
+  font-size: var(--mes-font-small);
+  line-height: 18px;
+  border-radius: var(--mes-radius-sm);
 }
 
 .todo-severity.is-high {
-  color: #d83931;
-  background: #fdeceb;
+  color: var(--mes-danger);
+  background: var(--mes-danger-soft);
 }
 
 .todo-severity.is-medium {
-  color: #d97a00;
-  background: #fdf3e5;
+  color: var(--mes-warning);
+  background: var(--mes-warning-soft);
 }
 
 .todo-severity.is-low {
-  color: #646a73;
-  background: #f2f3f5;
+  color: var(--mes-info);
+  background: var(--mes-info-soft);
 }
 
 .todo-type {
   flex: none;
   color: var(--mes-text-muted);
-  font-size: 11px;
+  font-size: var(--mes-font-small);
 }
 
 .todo-title {
@@ -502,7 +566,7 @@ onBeforeUnmount(() => {
   gap: 8px;
   margin-top: 3px;
   color: var(--mes-text-muted);
-  font-size: 11px;
+  font-size: var(--mes-font-small);
 }
 
 .todo-no {

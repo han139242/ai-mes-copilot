@@ -7,6 +7,7 @@ import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { browseKnowledgeGraph, layoutKnowledgeGraph, routeKnowledgeGraphEdges } from '../src/utils/knowledge-graph-layout.js';
+import { getChartThemeTokens } from '../src/utils/chart-theme.js';
 
 await test('actual graph symbols, labels and responsive path geometry', async () => {
   // Offline only. Execute the current component script and inspect real ECharts
@@ -53,7 +54,7 @@ await test('actual graph symbols, labels and responsive path geometry', async ()
       'const resize=c.resize.bind(c); c.resize=(options={})=>resize({...options,width:box.clientWidth,height:box.clientHeight});',
       'const setOption=c.setOption.bind(c);c.setOption=(...args)=>{bridge.setOptionCalls++;return setOption(...args);};return c;};',
       'const ResizeObserver=class{constructor(callback){bridge.onResize=callback;}observe(){}disconnect(){bridge.onResize=null;}};',
-      'const document={documentElement:{}};const getComputedStyle=()=>({getPropertyValue:(name)=>name==="--mes-font"?"Arial":"#176fa7"});',
+      'const document={documentElement:{}};const getComputedStyle=()=>({getPropertyValue:(name)=>name==="--mes-radius-sm"?"6px":"#176fa7"});',
       'const defineProps=()=>injectedProps;const defineExpose=()=>{};const defineEmits=()=>()=>{};const onMounted=()=>{};const onBeforeUnmount=(fn)=>bridge.cleanup.push(fn);',
       script,
       'return {canvas,render,pathFrom,pathTo,view,pick,resetView,fitInitialGraph,showAll,inlineHeight:()=>orderedCanvasHeight.value,',
@@ -74,12 +75,14 @@ await test('actual graph symbols, labels and responsive path geometry', async ()
         'browseKnowledgeGraph',
         'layoutKnowledgeGraph',
         'routeKnowledgeGraphEdges',
+        'getChartThemeTokens',
         'injectedProps',
         'actualInit',
         'box',
         'bridge',
         setup,
-      )(vue, findKnowledgePath, knowledgeNeighborhood, normalizeKnowledgeGraph, browseKnowledgeGraph, layoutKnowledgeGraph, routeKnowledgeGraphEdges, props, core.init, box, bridge),
+      )(vue, findKnowledgePath, knowledgeNeighborhood, normalizeKnowledgeGraph, browseKnowledgeGraph, layoutKnowledgeGraph, routeKnowledgeGraphEdges,
+        () => ({ ...getChartThemeTokens('dark'), fontFamily: 'Arial' }), props, core.init, box, bridge),
     );
     c.canvas.value = box;
     c.pathFrom.value = '0';

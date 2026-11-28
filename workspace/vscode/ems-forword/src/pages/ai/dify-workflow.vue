@@ -482,7 +482,7 @@ async function runWorkflow(presetId = null) {
   gap: 12px;
   padding: 14px 18px;
   border: 1px solid var(--mes-border);
-  border-radius: 14px;
+  border-radius: var(--mes-radius-lg);
   background: var(--mes-surface);
 }
 
@@ -514,11 +514,11 @@ async function runWorkflow(presetId = null) {
   align-items: center;
   gap: 5px;
   padding: 3px 9px;
-  border-radius: 999px;
+  border-radius: var(--mes-radius-pill);
   border: 1px solid var(--mes-border);
   background: var(--mes-surface-muted);
   color: var(--mes-text-secondary);
-  font-size: 12px;
+  font-size: var(--mes-font-small);
   font-weight: 600;
 }
 
@@ -526,13 +526,13 @@ async function runWorkflow(presetId = null) {
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: #10b981;
+  background: var(--mes-success);
 }
 
 .dc-badge.is-ok {
-  border-color: color-mix(in srgb, #10b981 35%, var(--mes-border));
-  background: color-mix(in srgb, #10b981 10%, var(--mes-surface));
-  color: #047857;
+  border-color: var(--mes-success-border);
+  background: var(--mes-success-soft);
+  color: var(--mes-success);
 }
 
 .dc-header-actions {
@@ -546,9 +546,9 @@ async function runWorkflow(presetId = null) {
   align-items: center;
   padding: 5px 10px;
   border: 1px solid var(--mes-border);
-  border-radius: 8px;
+  border-radius: var(--mes-radius);
   color: var(--mes-text-secondary);
-  font-size: 12px;
+  font-size: var(--mes-font-small);
   text-decoration: none;
   transition: all 0.14s ease;
 }
@@ -560,7 +560,7 @@ async function runWorkflow(presetId = null) {
 
 .dc-canvas-card {
   border: 1px solid var(--mes-border);
-  border-radius: 14px;
+  border-radius: var(--mes-radius-lg);
   background: var(--mes-surface);
   overflow: hidden;
 }
@@ -606,8 +606,8 @@ async function runWorkflow(presetId = null) {
 }
 
 .dc-legend .dot.is-run { background: var(--mes-primary); }
-.dc-legend .dot.is-ok { background: #10b981; }
-.dc-legend .dot.is-err { background: #f59e0b; }
+.dc-legend .dot.is-ok { background: var(--mes-success); }
+.dc-legend .dot.is-err { background: var(--mes-warning); }
 
 .dc-canvas-scroll {
   overflow-x: auto;
@@ -643,7 +643,7 @@ async function runWorkflow(presetId = null) {
 }
 
 .dc-edge-path.is-active {
-  stroke: #10b981;
+  stroke: var(--mes-success);
   stroke-width: 2.8;
 }
 
@@ -652,13 +652,13 @@ async function runWorkflow(presetId = null) {
 }
 
 .dc-edge-label {
-  font-size: 11px;
+  font-size: var(--mes-font-small);
   font-weight: 600;
   fill: var(--mes-text-secondary);
 }
 
 .dc-edge-label.is-active {
-  fill: #047857;
+  fill: var(--mes-success);
 }
 
 .dc-node {
@@ -668,11 +668,11 @@ async function runWorkflow(presetId = null) {
   justify-content: space-between;
   padding: 8px 10px;
   border: 1.5px solid var(--mes-border-strong);
-  border-radius: 10px;
+  border-radius: var(--mes-radius);
   background: var(--mes-surface);
   text-align: left;
   cursor: pointer;
-  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.05);
+  box-shadow: var(--mes-shadow-xs);
   transition: all 0.16s ease;
 }
 
@@ -691,7 +691,7 @@ async function runWorkflow(presetId = null) {
 }
 
 .dc-node.is-kind-if {
-  border-color: color-mix(in srgb, #6366f1 55%, var(--mes-border));
+  border-color: color-mix(in srgb, var(--mes-chart-5) 55%, var(--mes-border));
 }
 
 .dc-node.is-kind-fallback,
@@ -705,13 +705,13 @@ async function runWorkflow(presetId = null) {
 }
 
 .dc-node.is-succeeded {
-  border-color: #10b981;
-  background: color-mix(in srgb, #10b981 9%, var(--mes-surface));
+  border-color: var(--mes-success);
+  background: var(--mes-success-soft);
 }
 
 .dc-node.is-exception {
-  border-color: #f59e0b;
-  background: color-mix(in srgb, #f59e0b 12%, var(--mes-surface));
+  border-color: var(--mes-warning);
+  background: var(--mes-warning-soft);
 }
 
 .dc-node.is-untouched {
@@ -726,22 +726,22 @@ async function runWorkflow(presetId = null) {
 }
 
 .dc-node-tag {
-  font-size: 10.5px;
+  font-size: var(--mes-font-small);
   font-weight: 700;
   color: var(--mes-text-secondary);
   text-transform: uppercase;
 }
 
 .dc-node-pill {
-  font-size: 10.5px;
+  font-size: var(--mes-font-small);
   font-weight: 700;
   padding: 1px 5px;
-  border-radius: 999px;
+  border-radius: var(--mes-radius-pill);
 }
 
 .dc-node-pill.is-ok {
-  background: #d1fae5;
-  color: #065f46;
+  background: var(--mes-success-soft);
+  color: var(--mes-success);
 }
 
 .dc-node-pill.is-running {
@@ -750,8 +750,8 @@ async function runWorkflow(presetId = null) {
 }
 
 .dc-node-pill.is-err {
-  background: #fef3c7;
-  color: #92400e;
+  background: var(--mes-warning-soft);
+  color: var(--mes-warning);
 }
 
 .dc-node-title {
@@ -793,7 +793,7 @@ async function runWorkflow(presetId = null) {
 
 .dc-panel {
   border: 1px solid var(--mes-border);
-  border-radius: 14px;
+  border-radius: var(--mes-radius-lg);
   background: var(--mes-surface);
   padding: 16px 18px;
 }
@@ -817,7 +817,7 @@ async function runWorkflow(presetId = null) {
   gap: 5px;
   padding: 12px 14px;
   border: 1.5px solid var(--mes-border);
-  border-radius: 11px;
+  border-radius: var(--mes-radius);
   background: var(--mes-surface);
   text-align: left;
   cursor: pointer;
@@ -848,22 +848,22 @@ async function runWorkflow(presetId = null) {
 
 .dc-preset-head em {
   font-style: normal;
-  font-size: 11px;
+  font-size: var(--mes-font-small);
   font-weight: 600;
   padding: 2px 7px;
-  border-radius: 999px;
+  border-radius: var(--mes-radius-pill);
   background: var(--mes-surface-muted);
   color: var(--mes-primary);
 }
 
 .dc-preset-card.is-warning .dc-preset-head em {
-  color: #b45309;
-  background: #fef3c7;
+  color: var(--mes-warning);
+  background: var(--mes-warning-soft);
 }
 
 .dc-preset-card p {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--mes-font-small);
   color: var(--mes-text-secondary);
   line-height: 1.5;
 }
@@ -893,7 +893,7 @@ async function runWorkflow(presetId = null) {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  font-size: 12px;
+  font-size: var(--mes-font-small);
   color: var(--mes-text-secondary);
 }
 
@@ -906,7 +906,7 @@ async function runWorkflow(presetId = null) {
 .dc-form-grid textarea {
   padding: 6px 8px;
   border: 1px solid var(--mes-border);
-  border-radius: 7px;
+  border-radius: var(--mes-radius-sm);
   background: var(--mes-surface);
   color: var(--mes-text);
   font-size: 12.5px;
@@ -930,24 +930,24 @@ async function runWorkflow(presetId = null) {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  font-size: 12px;
+  font-size: var(--mes-font-small);
 }
 
 .dc-status-tag {
   padding: 3px 9px;
-  border-radius: 999px;
+  border-radius: var(--mes-radius-pill);
   font-weight: 700;
-  font-size: 11.5px;
+  font-size: var(--mes-font-small);
 }
 
 .dc-status-tag.is-ok {
-  background: #d1fae5;
-  color: #065f46;
+  background: var(--mes-success-soft);
+  color: var(--mes-success);
 }
 
 .dc-status-tag.is-warn {
-  background: #fef3c7;
-  color: #92400e;
+  background: var(--mes-warning-soft);
+  color: var(--mes-warning);
 }
 
 .dc-elapsed {
@@ -956,10 +956,10 @@ async function runWorkflow(presetId = null) {
 
 .dc-error {
   padding: 12px 14px;
-  border-radius: 10px;
+  border-radius: var(--mes-radius);
   background: var(--mes-danger-soft);
   color: var(--mes-danger);
-  font-size: 13px;
+  font-size: var(--mes-font-label);
 }
 
 .dc-running-box {
@@ -967,7 +967,7 @@ async function runWorkflow(presetId = null) {
   align-items: center;
   gap: 10px;
   padding: 24px 16px;
-  border-radius: 10px;
+  border-radius: var(--mes-radius);
   background: var(--mes-primary-soft);
   color: var(--mes-primary);
   font-size: 13.5px;
@@ -1047,27 +1047,27 @@ async function runWorkflow(presetId = null) {
   align-items: center;
   gap: 8px;
   padding: 5px 8px;
-  border-radius: 7px;
+  border-radius: var(--mes-radius-sm);
   background: var(--mes-surface-muted);
 }
 
 .dc-trace-idx {
-  width: 18px;
-  height: 18px;
+  width: 20px;
+  height: 20px;
   border-radius: 50%;
-  background: #10b981;
-  color: #fff;
+  background: var(--mes-success);
+  color: var(--mes-text-inverse);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 11px;
+  font-size: var(--mes-font-small);
   font-weight: 700;
 }
 
 .dc-trace-time {
   margin-left: auto;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 11.5px;
+  font-size: var(--mes-font-small);
   color: var(--mes-text-secondary);
 }
 

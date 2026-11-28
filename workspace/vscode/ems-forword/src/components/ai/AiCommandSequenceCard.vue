@@ -304,17 +304,17 @@ onBeforeUnmount(() => {
 <style scoped>
 /* 与单步命令卡片保持同一套视觉基线：1px 描边、小圆角、单一主色。 */
 .ai-sequence-card {
-  --seq-line: var(--mes-border, var(--mes-border));
-  --seq-line-soft: var(--mes-border-light, #eef1f5);
-  --seq-bg: var(--mes-surface-muted, #f7f8fa);
-  --seq-text: var(--mes-text, var(--mes-text));
-  --seq-text-2: var(--mes-text-secondary, #646a73);
-  --seq-text-3: var(--mes-text-muted, var(--mes-text-muted));
+  --seq-line: var(--mes-border);
+  --seq-line-soft: var(--mes-border-subtle);
+  --seq-bg: var(--mes-surface-muted);
+  --seq-text: var(--mes-text);
+  --seq-text-2: var(--mes-text-secondary);
+  --seq-text-3: var(--mes-text-muted);
   margin-top: 12px;
   padding: 12px 13px 11px;
   border: 1px solid var(--seq-line);
-  border-radius: 6px;
-  background: var(--mes-surface, #fff);
+  border-radius: var(--mes-radius);
+  background: var(--mes-surface);
 }
 
 .seq-head {
@@ -331,9 +331,9 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: center;
   color: var(--mes-primary);
-  border: 1px solid var(--mes-primary-border, #bcd3fb);
-  border-radius: 5px;
-  background: var(--mes-primary-soft, #eaf2ff);
+  border: 1px solid var(--mes-primary-border);
+  border-radius: var(--mes-radius-sm);
+  background: var(--mes-primary-soft);
 }
 
 .seq-title {
@@ -347,7 +347,7 @@ onBeforeUnmount(() => {
 .seq-title strong {
   overflow: hidden;
   color: var(--seq-text);
-  font-size: 13px;
+  font-size: var(--mes-font-label);
   font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -356,7 +356,7 @@ onBeforeUnmount(() => {
 .seq-sub {
   overflow: hidden;
   color: var(--seq-text-3);
-  font-size: 11.5px;
+  font-size: var(--mes-font-small);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -364,15 +364,15 @@ onBeforeUnmount(() => {
 .seq-check {
   flex: none;
   padding: 2px 7px;
-  color: var(--mes-warning, #d98a00);
-  font-size: 11px;
-  border: 1px solid var(--mes-warning, #d98a00);
-  border-radius: 20px;
+  color: var(--mes-warning);
+  font-size: var(--mes-font-small);
+  border: 1px solid var(--mes-warning);
+  border-radius: var(--mes-radius-pill);
 }
 
 .seq-check.is-pass {
-  color: var(--mes-success, #17a673);
-  border-color: var(--mes-success, #17a673);
+  color: var(--mes-success);
+  border-color: var(--mes-success);
 }
 
 .seq-steps {
@@ -387,7 +387,7 @@ onBeforeUnmount(() => {
 .seq-steps li {
   padding: 8px 10px;
   border: 1px solid var(--seq-line-soft);
-  border-radius: 4px;
+  border-radius: var(--mes-radius-sm);
   background: var(--seq-bg);
 }
 
@@ -399,16 +399,16 @@ onBeforeUnmount(() => {
 
 .step-no {
   display: inline-flex;
-  width: 16px;
-  height: 16px;
+  width: 18px;
+  height: 18px;
   flex: none;
   align-items: center;
   justify-content: center;
   color: var(--seq-text-3);
-  font-size: 10.5px;
+  font-size: var(--mes-font-small);
   border: 1px solid var(--seq-line);
   border-radius: 50%;
-  background: var(--mes-surface, #fff);
+  background: var(--mes-surface);
 }
 
 .step-action {
@@ -424,16 +424,16 @@ onBeforeUnmount(() => {
 
 .step-status {
   flex: none;
-  font-size: 11px;
+  font-size: var(--mes-font-small);
   color: var(--seq-text-3);
 }
 
 .seq-steps li.is-ok .step-status {
-  color: var(--mes-success, #17a673);
+  color: var(--mes-success);
 }
 
 .seq-steps li.is-bad .step-status {
-  color: var(--mes-danger, #d64545);
+  color: var(--mes-danger);
 }
 
 .seq-steps li.is-run .step-status {
@@ -442,28 +442,28 @@ onBeforeUnmount(() => {
 
 .step-target {
   margin-top: 2px;
-  padding-left: 23px;
+  padding-left: 25px;
   color: var(--seq-text-3);
-  font-size: 11.5px;
+  font-size: var(--mes-font-small);
 }
 
 .step-message {
   margin: 4px 0 0;
-  padding-left: 23px;
+  padding-left: 25px;
   color: var(--seq-text-2);
-  font-size: 11.5px;
+  font-size: var(--mes-font-small);
   line-height: 1.55;
 }
 
 .step-message.is-bad {
-  color: var(--mes-danger, #d64545);
+  color: var(--mes-danger);
 }
 
 .step-biz {
   margin: 3px 0 0;
-  padding-left: 23px;
+  padding-left: 25px;
   color: var(--seq-text-3);
-  font-size: 11px;
+  font-size: var(--mes-font-small);
   font-variant-numeric: tabular-nums;
 }
 
@@ -473,12 +473,12 @@ onBeforeUnmount(() => {
   gap: 6px;
   margin: 9px 0 0;
   padding: 7px 9px;
-  color: var(--mes-danger, #d64545);
-  font-size: 11.5px;
+  color: var(--mes-danger);
+  font-size: var(--mes-font-small);
   line-height: 1.55;
-  border: 1px solid var(--mes-danger, #d64545);
-  border-radius: 4px;
-  background: var(--mes-danger-soft, #fdeeee);
+  border: 1px solid var(--mes-danger-border);
+  border-radius: var(--mes-radius-sm);
+  background: var(--mes-danger-soft);
 }
 
 .seq-error svg {
@@ -499,7 +499,7 @@ onBeforeUnmount(() => {
 
 .seq-expire {
   color: var(--seq-text-3);
-  font-size: 11px;
+  font-size: var(--mes-font-small);
   font-variant-numeric: tabular-nums;
 }
 
@@ -512,10 +512,10 @@ onBeforeUnmount(() => {
 .seq-button {
   padding: 4px 11px;
   color: var(--seq-text-2);
-  font-size: 12px;
+  font-size: var(--mes-font-small);
   border: 1px solid var(--seq-line);
-  border-radius: 4px;
-  background: var(--mes-surface, #fff);
+  border-radius: var(--mes-radius-sm);
+  background: var(--mes-surface);
   cursor: pointer;
   transition:
     background-color 140ms ease,
@@ -527,13 +527,13 @@ onBeforeUnmount(() => {
 }
 
 .seq-button.is-primary {
-  color: #fff;
+  color: var(--mes-text-inverse);
   border-color: var(--mes-primary);
   background: var(--mes-primary);
 }
 
 .seq-button.is-primary:hover:not(:disabled) {
-  background: var(--mes-primary-hover, #1859c4);
+  background: var(--mes-primary-hover);
 }
 
 .seq-button:disabled {
@@ -544,8 +544,8 @@ onBeforeUnmount(() => {
 }
 
 .seq-blocked {
-  color: var(--mes-danger, #d64545);
-  font-size: 11px;
+  color: var(--mes-danger);
+  font-size: var(--mes-font-small);
 }
 
 @media (prefers-reduced-motion: reduce) {

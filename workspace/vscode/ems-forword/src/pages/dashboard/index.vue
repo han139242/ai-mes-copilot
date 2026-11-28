@@ -11,7 +11,8 @@ import { refreshTodos } from '@/stores/aiTodo';
 import { createDashboardPreview } from '@/config/dashboard-preview';
 import { getCurrentUser, isFrameworkPreview } from '@/utils/auth';
 import { openAiAssistant } from '@/utils/app-events';
-import { activeTheme } from '@/utils/theme';
+import { getChartThemeTokens } from '@/utils/chart-theme';
+import { activeThemeKey } from '@/utils/theme';
 import { hasPermission } from '@/utils/permission';
 import { isNavigationPathAccessible } from '@/config/navigation';
 
@@ -72,18 +73,9 @@ const greeting = computed(() => {
   }
   return '晚上好';
 });
-// 当前主题变化时同步取得该主题的图表配色。
-const chartPalette = computed(() => activeTheme.value.chart);
-const chartSurface = computed(() => {
-  void activeTheme.value;
-  const style = getComputedStyle(document.documentElement);
-  return {
-    text: style.getPropertyValue('--mes-text').trim(),
-    muted: style.getPropertyValue('--mes-text-secondary').trim(),
-    surface: style.getPropertyValue('--mes-surface').trim(),
-    border: style.getPropertyValue('--mes-border').trim(),
-    danger: style.getPropertyValue('--mes-danger').trim(),
-  };
+const chartTheme = computed(() => {
+  void activeThemeKey.value;
+  return getChartThemeTokens();
 });
 
 // 指标条：一行六个统计值，标签在上、数值在下，用分隔线而不是卡片分隔。
@@ -123,6 +115,7 @@ const numberStats = computed(() => [
     value: formatNumber(summary.value.todayDefectQuantity),
     unit: '件',
     icon: 'alert',
+    tone: Number(summary.value.todayDefectQuantity || 0) > 0 ? 'danger' : undefined,
   },
 ]);
 
@@ -164,149 +157,58 @@ const attentionItems = computed(() => [
   },
 ]);
 
-// 以下三个computed生成ECharts option，数据或主题变化时MesChart会自动重新绘制。
+// 趋势、检验与设备状态共用 MesChart 的坐标轴、图例和提示样式。
 const trendOption = computed(() => ({
-  animationDuration: 400,
-  color: [chartPalette.value.data, chartSurface.value.danger],
-  tooltip: {
-    trigger: 'axis',
-    backgroundColor: chartSurface.value.surface,
-    borderWidth: 0,
-    textStyle: { color: chartSurface.value.text, fontSize: 12 },
-  },
-  legend: {
-    top: 0,
-    right: 0,
-    itemWidth: 12,
-    itemHeight: 3,
-    textStyle: { color: chartSurface.value.muted, fontSize: 12 },
-  },
-  grid: { top: 34, right: 8, bottom: 20, left: 40 },
-  xAxis: {
-    type: 'category',
-    boundaryGap: false,
-    data: trend.value.map((item) => dayjs(item.date).format('MM/DD')),
-    axisLine: { lineStyle: { color: chartSurface.value.border } },
-    axisTick: { show: false },
-    axisLabel: { color: chartSurface.value.muted, fontSize: 12 },
-  },
-  yAxis: {
-    type: 'value',
-    splitNumber: 3,
-    axisLine: { show: false },
-    axisTick: { show: false },
-    axisLabel: { color: chartSurface.value.muted, fontSize: 12 },
-    splitLine: { lineStyle: { color: chartSurface.value.border } },
-  },
+  color: [chartTheme.value.palette[0], chartTheme.value.status.fault],
+  tooltip: { trigger: 'axis' },
+  legend: { top: 0, right: 0 },
+  grid: { top: 32, right: 16, bottom: 24, left: 48 },
+  xAxis: { type: 'category', boundaryGap: false, data: trend.value.map(({ date }) => dayjs(date).format('MM/DD')) },
+  yAxis: { type: 'value', splitNumber: 3, axisLine: { show: false } },
   series: [
-    {
-      name: '合格产量',
-      type: 'line',
-      smooth: true,
-      symbol: 'circle',
-      symbolSize: 5,
-      lineStyle: { width: 2 },
-      areaStyle: { color: `${chartPalette.value.data}14` },
-      data: trend.value.map((item) => Number(item.qualifiedQuantity || 0)),
-    },
-    {
-      name: '不良产量',
-      type: 'line',
-      smooth: true,
-      symbol: 'circle',
-      symbolSize: 4,
-      lineStyle: { width: 1.6 },
-      data: trend.value.map((item) => Number(item.defectQuantity || 0)),
-    },
+    { name: '合格产量', type: 'line', smooth: true, symbolSize: 5, areaStyle: { opacity: 0.08 },
+      data: trend.value.map(({ qualifiedQuantity }) => Number(qualifiedQuantity || 0)) },
+    { name: '不良产量', type: 'line', smooth: true, symbolSize: 4,
+      data: trend.value.map(({ defectQuantity }) => Number(defectQuantity || 0)) },
   ],
 }));
 
-// 根据质量统计生成合格/不合格环形饼图配置，无数据时显示灰色占位。
-const qualityOption = computed(() => {
-  const qualified = Number(quality.value.qualifiedCount || 0);
-  const unqualified = Number(quality.value.unqualifiedCount || 0);
-  const hasData = qualified + unqualified > 0;
-  return {
-    animationDuration: 400,
-    color: hasData ? [chartPalette.value.primary, chartSurface.value.danger] : ['#e5e7eb'],
-    tooltip: {
-      trigger: 'item',
-      backgroundColor: chartSurface.value.surface,
-      borderWidth: 0,
-      textStyle: { color: chartSurface.value.text, fontSize: 12 },
+const qualityOption = computed(() => ({
+  color: [chartTheme.value.status.running, chartTheme.value.status.fault],
+  tooltip: { trigger: 'item' },
+  legend: { bottom: 0, left: 'center' },
+  series: [{
+    type: 'pie', radius: ['54%', '72%'], center: ['50%', '42%'],
+    label: {
+      show: true, position: 'center', color: chartTheme.value.text, fontSize: 20, fontWeight: 700,
+      formatter: String(Number(quality.value.qualifiedRate || 0).toFixed(1)) + '%',
     },
-    legend: {
-      bottom: 0,
-      left: 'center',
-      itemWidth: 7,
-      itemHeight: 7,
-      textStyle: { color: chartSurface.value.muted, fontSize: 12 },
-    },
-    series: [
-      {
-        type: 'pie',
-        radius: ['54%', '72%'],
-        center: ['50%', '42%'],
-        avoidLabelOverlap: false,
-        label: {
-          show: hasData,
-          position: 'center',
-          formatter: `${Number(quality.value.qualifiedRate || 0).toFixed(1)}%`,
-          color: '#1f2329',
-          fontSize: 22,
-          fontWeight: 600,
-        },
-        labelLine: { show: false },
-        data: hasData
-          ? [
-              { value: qualified, name: '合格' },
-              { value: unqualified, name: '不合格' },
-            ]
-          : [],
-      },
+    labelLine: { show: false },
+    emphasis: { label: { show: false } },
+    data: [
+      { name: '合格', value: Number(quality.value.qualifiedCount || 0) },
+      { name: '不合格', value: Number(quality.value.unqualifiedCount || 0) },
     ],
-  };
-});
+  }],
+}));
 
-// 根据设备状态数量生成横向柱状图配置。
+const equipmentStates = [
+  ['running', '运行'], ['idle', '空闲'], ['stopped', '停机'],
+  ['maintenance', '保养'], ['fault', '故障'], ['repaired', '待复用'],
+];
+
 const equipmentOption = computed(() => ({
-  animationDuration: 400,
-  color: [chartPalette.value.primary],
-  tooltip: {
-    trigger: 'axis',
-    axisPointer: { type: 'shadow' },
-    backgroundColor: chartSurface.value.surface,
-    borderWidth: 0,
-    textStyle: { color: chartSurface.value.text, fontSize: 12 },
-  },
-  grid: { top: 8, right: 16, bottom: 14, left: 44 },
-  xAxis: {
-    type: 'value',
-    axisLabel: { color: chartSurface.value.muted, fontSize: 12 },
-    splitLine: { lineStyle: { color: chartSurface.value.border } },
-  },
-  yAxis: {
-    type: 'category',
-    data: ['运行', '空闲', '停机', '保养', '故障', '待复用'],
-    axisTick: { show: false },
-    axisLine: { show: false },
-    axisLabel: { color: '#646a73', fontSize: 11.5 },
-  },
-  series: [
-    {
-      type: 'bar',
-      barWidth: 10,
-      itemStyle: { borderRadius: 2 },
-      data: [
-        { value: Number(equipment.value.running || 0), itemStyle: { color: chartPalette.value.primary } },
-        { value: Number(equipment.value.idle || 0), itemStyle: { color: '#9db8e0' } },
-        { value: Number(equipment.value.stopped || 0), itemStyle: { color: '#a5abb4' } },
-        { value: Number(equipment.value.maintenance || 0), itemStyle: { color: '#d98a00' } },
-        { value: Number(equipment.value.fault || 0), itemStyle: { color: chartSurface.value.danger } },
-        { value: Number(equipment.value.repaired || 0), itemStyle: { color: '#7fa88f' } },
-      ],
-    },
-  ],
+  tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
+  grid: { top: 8, right: 16, bottom: 24, left: 52 },
+  xAxis: { type: 'value', minInterval: 1 },
+  yAxis: { type: 'category', data: equipmentStates.map(([, label]) => label), axisLine: { show: false } },
+  series: [{
+    type: 'bar', barWidth: 10,
+    data: equipmentStates.map(([key]) => ({
+      value: Number(equipment.value[key] || 0),
+      itemStyle: { color: chartTheme.value.status[key] },
+    })),
+  }],
 }));
 
 // 生产执行主流程入口，帮助用户按订单到追溯的顺序进入各模块。
@@ -431,13 +333,13 @@ onBeforeUnmount(() => {
 <template>
   <!-- 页面结构：标题行 + 指标条 + 常用入口 + 业务链路/趋势图与关注项/质量/设备两栏。 -->
   <div class="mes-page dashboard-page" v-loading="loading">
-    <MesPageHeading title="生产概览" class="dashboard-heading">
+    <MesPageHeading title="生产概览" icon="dashboard" class="dashboard-heading">
       <template #detail>
         <div class="dashboard-context">
           <span>{{ greeting }}，{{ displayName }} · {{ dateSubtitle }}</span>
           <span class="refresh-hint" :class="{ 'is-current': !previewMode && lastRefreshAt && !loadError }">
             <i /><template v-if="previewMode">界面预览</template
-            ><template v-else-if="lastRefreshAt">{{ loadError ? '上次完整同步' : '数据更新于' }} {{ lastRefreshAt }}</template
+            ><template v-else-if="lastRefreshAt">{{ loadError ? '上次完整同步' : '数据更新于' }} <time class="mes-mono">{{ lastRefreshAt }}</time></template
             ><template v-else-if="loadError">同步未完成</template
             ><template v-else>尚未同步数据</template>
           </span>
@@ -481,12 +383,12 @@ onBeforeUnmount(() => {
 
     <!-- 指标条：一整块面板内六等分，用竖线分隔，比六张卡片更紧凑。 -->
     <section class="metric-strip" aria-label="运营指标">
-      <article v-for="item in numberStats" :key="item.label" class="metric-cell">
+      <article v-for="item in numberStats" :key="item.label" class="metric-cell" :class="{ 'is-danger': item.tone === 'danger' }">
         <span class="metric-label">
           <AppIcon :name="item.icon" :size="13" />
           {{ item.label }}
         </span>
-        <strong
+        <strong class="mes-num"
           >{{ item.value }}<em v-if="item.unit">{{ item.unit }}</em></strong
         >
       </article>
@@ -509,6 +411,56 @@ onBeforeUnmount(() => {
     </section>
 
     <AiTodoPanel class="dashboard-todo" />
+
+    <div class="chart-grid">
+      <article class="mes-panel trend-panel">
+        <div class="mes-panel-header">
+          <div>
+            <h2 class="mes-panel-title">区间生产趋势</h2>
+          </div>
+          <el-tag size="small" effect="plain">按日</el-tag>
+        </div>
+        <div class="chart-body">
+          <MesChart v-if="trend.length" :option="trendOption" height="200px" />
+          <div v-else class="mes-empty-state dashboard-chart-empty" role="status">
+            <AppIcon name="activity" :size="22" />
+            <p>{{ panelStatus.trend === 'error' ? '生产趋势暂不可用' : panelStatus.trend === 'pending' ? '正在读取生产趋势' : '区间暂无生产数据' }}</p>
+          </div>
+        </div>
+      </article>
+
+      <article class="mes-panel quality-panel">
+        <div class="mes-panel-header">
+          <div>
+            <h2 class="mes-panel-title">质量概况</h2>
+          </div>
+          <span class="header-value mes-num">{{ formatNumber(quality.inspectionCount) }} 单</span>
+        </div>
+        <div class="chart-body">
+          <MesChart v-if="settledInspectionCount" :option="qualityOption" height="200px" />
+          <div v-else class="mes-empty-state dashboard-chart-empty" role="status">
+            <AppIcon name="shield-check" :size="22" />
+            <p>{{ panelStatus.quality === 'error' ? '质量统计暂不可用' : panelStatus.quality === 'pending' ? '正在读取质量统计' : '区间暂无已判定检验' }}</p>
+          </div>
+        </div>
+      </article>
+
+      <article class="mes-panel equipment-panel">
+        <div class="mes-panel-header">
+          <div>
+            <h2 class="mes-panel-title">设备状态</h2>
+          </div>
+          <span class="header-value mes-num">{{ ['ready', 'stale'].includes(panelStatus.equipment) ? equipmentTotal : '—' }} 台</span>
+        </div>
+        <div class="chart-body">
+          <MesChart v-if="equipmentTotal && ['ready', 'stale'].includes(panelStatus.equipment)" :option="equipmentOption" height="200px" />
+          <div v-else class="mes-empty-state dashboard-chart-empty" role="status">
+            <AppIcon name="wrench" :size="22" />
+            <p>{{ panelStatus.equipment === 'error' ? '设备状态暂不可用' : panelStatus.equipment === 'pending' ? '正在读取设备状态' : '暂无设备状态数据' }}</p>
+          </div>
+        </div>
+      </article>
+    </div>
 
     <div class="board-grid">
       <article v-if="processSteps.length" class="mes-panel chain-panel">
@@ -544,52 +496,11 @@ onBeforeUnmount(() => {
             @click="router.push({ path: item.path, query: item.query })"
           >
             <span>{{ item.label }}</span>
-            <strong
+            <strong class="mes-num"
               >{{ item.value }}<small>{{ item.unit }}</small></strong
             >
             <AppIcon v-if="isNavigationPathAccessible(item.path)" name="right" :size="13" />
           </button>
-        </div>
-      </article>
-    </div>
-
-    <div class="chart-grid">
-      <article class="mes-panel trend-panel">
-        <div class="mes-panel-header">
-          <div>
-            <h2 class="mes-panel-title">区间生产趋势</h2>
-          </div>
-          <el-tag size="small" effect="plain">按日</el-tag>
-        </div>
-        <div class="chart-body">
-          <MesChart v-if="trend.length" :option="trendOption" height="200px" />
-          <p v-else class="dashboard-chart-empty">{{ panelStatus.trend === 'error' ? '生产趋势暂不可用' : panelStatus.trend === 'pending' ? '正在读取生产趋势' : '区间暂无生产数据' }}</p>
-        </div>
-      </article>
-
-      <article class="mes-panel quality-panel">
-        <div class="mes-panel-header">
-          <div>
-            <h2 class="mes-panel-title">质量概况</h2>
-          </div>
-          <span class="header-value">{{ formatNumber(quality.inspectionCount) }} 单</span>
-        </div>
-        <div class="chart-body">
-          <MesChart v-if="settledInspectionCount" :option="qualityOption" height="200px" />
-          <p v-else class="dashboard-chart-empty">{{ panelStatus.quality === 'error' ? '质量统计暂不可用' : panelStatus.quality === 'pending' ? '正在读取质量统计' : '区间暂无已判定检验' }}</p>
-        </div>
-      </article>
-
-      <article class="mes-panel equipment-panel">
-        <div class="mes-panel-header">
-          <div>
-            <h2 class="mes-panel-title">设备状态</h2>
-          </div>
-          <span class="header-value">{{ ['ready', 'stale'].includes(panelStatus.equipment) ? equipmentTotal : '—' }} 台</span>
-        </div>
-        <div class="chart-body">
-          <MesChart v-if="['ready', 'stale'].includes(panelStatus.equipment)" :option="equipmentOption" height="200px" />
-          <p v-else class="dashboard-chart-empty">{{ panelStatus.equipment === 'error' ? '设备状态暂不可用' : '正在读取设备状态' }}</p>
         </div>
       </article>
     </div>
@@ -605,15 +516,7 @@ onBeforeUnmount(() => {
 
 /* ---------- 标题行 ---------- */
 .dashboard-heading {
-  margin-bottom: 16px;
-  padding: 20px 22px;
-  border: 0;
-  border-radius: var(--mes-radius-lg);
-  background: var(--mes-primary-soft);
-}
-.dashboard-heading :deep(h1) {
-  font-size: 29px;
-  line-height: 1.25;
+  margin-bottom: var(--mes-space-4);
 }
 .dashboard-context {
   display: flex;
@@ -629,13 +532,19 @@ onBeforeUnmount(() => {
   margin-bottom: 10px;
 }
 .dashboard-chart-empty {
-  display: grid;
+  display: flex;
   min-height: 200px;
-  margin: 0;
-  place-items: center;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--mes-space-2);
   color: var(--mes-text-secondary);
   font-size: var(--mes-font-label);
   text-align: center;
+}
+
+.dashboard-chart-empty p {
+  margin: 0;
 }
 
 /* ---------- 指标条 ---------- */
@@ -643,7 +552,7 @@ onBeforeUnmount(() => {
   display: grid;
   grid-template-columns: repeat(6, minmax(0, 1fr));
   border: 1px solid var(--mes-border);
-  border-radius: var(--mes-radius-lg);
+  border-radius: var(--mes-radius);
   background: var(--mes-surface);
 }
 
@@ -666,10 +575,8 @@ onBeforeUnmount(() => {
   gap: 5px;
   overflow: hidden;
   color: var(--mes-text-secondary);
-  font-size: var(--mes-font-label);
+  font-size: var(--mes-font-small);
   line-height: 1.35;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .metric-label :deep(svg) {
@@ -682,17 +589,19 @@ onBeforeUnmount(() => {
   align-items: baseline;
   gap: 3px;
   color: var(--mes-text);
-  font-size: 28px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  letter-spacing: -0.4px;
+  font-size: var(--mes-font-kpi);
+  font-weight: 700;
   line-height: 1.1;
   white-space: nowrap;
 }
 
+.metric-cell.is-danger > strong {
+  color: var(--mes-danger);
+}
+
 .metric-cell em {
   color: var(--mes-text-muted);
-  font-size: 11px;
+  font-size: var(--mes-font-small);
   font-style: normal;
   font-weight: 400;
   letter-spacing: 0;
@@ -711,7 +620,7 @@ onBeforeUnmount(() => {
 .shortcut-label {
   margin-right: 6px;
   color: var(--mes-text-muted);
-  font-size: 12px;
+  font-size: var(--mes-font-small);
   white-space: nowrap;
 }
 
@@ -724,7 +633,7 @@ onBeforeUnmount(() => {
   color: var(--mes-text-secondary);
   font-size: var(--mes-font-label);
   border: 1px solid transparent;
-  border-radius: 5px;
+  border-radius: var(--mes-radius-sm);
   background: transparent;
   cursor: pointer;
   transition:
@@ -740,7 +649,7 @@ onBeforeUnmount(() => {
 .shortcut-item:hover {
   color: var(--mes-primary);
   border-color: var(--mes-border);
-  background: #fff;
+  background: var(--mes-surface);
 }
 
 .shortcut-item:hover :deep(svg) {
@@ -759,7 +668,7 @@ onBeforeUnmount(() => {
 .refresh-hint i {
   width: 5px;
   height: 5px;
-  border-radius: 50%;
+  border-radius: var(--mes-radius-pill);
   background: var(--mes-text-muted);
 }
 .refresh-hint.is-current i {
@@ -805,8 +714,8 @@ onBeforeUnmount(() => {
 
 .header-value {
   flex: none;
-  color: #4b5563;
-  font-size: 12px;
+  color: var(--mes-text-secondary);
+  font-size: var(--mes-font-small);
   font-variant-numeric: tabular-nums;
 }
 
@@ -833,7 +742,7 @@ onBeforeUnmount(() => {
   flex-direction: column;
   align-items: center;
   gap: 6px;
-  color: #4b5563;
+  color: var(--mes-text-secondary);
   border: 0;
   background: transparent;
   cursor: pointer;
@@ -845,10 +754,10 @@ onBeforeUnmount(() => {
   height: 30px;
   align-items: center;
   justify-content: center;
-  color: #646a73;
+  color: var(--mes-text-secondary);
   border: 1px solid var(--mes-border);
-  border-radius: 6px;
-  background: #f7f8fa;
+  border-radius: var(--mes-radius-sm);
+  background: var(--mes-surface-muted);
   transition:
     color 0.13s ease,
     border-color 0.13s ease,
@@ -862,7 +771,7 @@ onBeforeUnmount(() => {
 }
 
 .process-step strong {
-  font-size: 12px;
+  font-size: var(--mes-font-small);
   font-weight: 400;
   white-space: nowrap;
 }
@@ -892,9 +801,9 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 8px;
   padding: 6px 6px;
-  color: #4b5563;
+  color: var(--mes-text-secondary);
   border: 0;
-  border-radius: 5px;
+  border-radius: var(--mes-radius-sm);
   background: transparent;
   text-align: left;
   cursor: pointer;
@@ -905,35 +814,35 @@ onBeforeUnmount(() => {
   border-radius: 0;
 }
 .attention-list button:hover {
-  background: #f7f8fa;
+  background: var(--mes-surface-muted);
 }
 .attention-list button > span {
   overflow: hidden;
-  font-size: 12px;
+  font-size: var(--mes-font-small);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .attention-list strong {
   color: var(--mes-text);
-  font-size: 15px;
+  font-size: var(--mes-font-body);
   font-weight: 600;
   line-height: 1;
   white-space: nowrap;
 }
 .attention-list button.tone-warning strong {
-  color: #d98a00;
+  color: var(--mes-status-maintenance);
 }
 .attention-list button.tone-danger strong {
-  color: #d64545;
+  color: var(--mes-status-fault);
 }
 .attention-list small {
   margin-left: 2px;
   color: var(--mes-text-muted);
-  font-size: 9.5px;
+  font-size: var(--mes-font-small);
   font-weight: 400;
 }
 .attention-list :deep(svg) {
-  color: #c9ced6;
+  color: var(--mes-text-muted);
 }
 
 /* ---------- 响应式 ---------- */
@@ -971,12 +880,6 @@ onBeforeUnmount(() => {
 }
 
 @media (max-width: 640px) {
-  .dashboard-heading {
-    padding: 15px 14px;
-  }
-  .dashboard-heading :deep(h1) {
-    font-size: 24px;
-  }
   .metric-strip {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -990,7 +893,24 @@ onBeforeUnmount(() => {
     width: 100%;
   }
   .process-flow {
-    justify-content: flex-start;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    row-gap: var(--mes-space-3);
+  }
+  .process-step {
+    min-width: 0;
+    padding-inline: 0;
+  }
+  .process-link {
+    display: none;
+  }
+}
+
+@media (pointer: coarse) {
+  .shortcut-item,
+  .attention-list button,
+  .process-step {
+    min-height: var(--mes-touch-target);
   }
 }
 </style>

@@ -157,6 +157,59 @@ class AiTodoServiceImplTest {
     }
 
     @Test
+    void truncationBalancesCategoriesInsteadOfStarvingMediumTodos() {
+        List<MfgWorkOrderMaterial> shortages = new ArrayList<>();
+        for (int index = 0; index < 250; index++) {
+            long woId = 1000L + index;
+            MfgWorkOrderMaterial mat = new MfgWorkOrderMaterial();
+            mat.setRequirementId(woId);
+            mat.setWorkOrderId(woId);
+            mat.setMaterialId(19L);
+            mat.setRequiredQuantity(new BigDecimal("10"));
+            mat.setIssuedQuantity(BigDecimal.ZERO);
+            mat.setShortageQuantity(new BigDecimal("10"));
+            shortages.add(mat);
+
+            MfgWorkOrder wo = new MfgWorkOrder();
+            wo.setWorkOrderId(woId);
+            wo.setWorkOrderNo("LS" + woId);
+            wo.setStatus(BusinessStatus.Document.RELEASED);
+            wo.setDeletedFlag(0);
+            wo.setCreatedTime(LocalDateTime.now().minusDays(33));
+            when(workOrderMapper.selectById(woId)).thenReturn(wo);
+        }
+        when(outboundOrderMapper.selectList(any())).thenReturn(List.of(materialIssue(501L), materialIssue(502L)));
+        when(inboundOrderMapper.selectList(any())).thenReturn(List.of());
+        when(workReportMapper.selectList(any())).thenReturn(List.of());
+        when(inspectionOrderMapper.selectList(any())).thenReturn(List.of(draftInspection()));
+        when(workOrderMaterialMapper.selectList(any())).thenReturn(shortages);
+        when(workOrderMapper.selectList(any())).thenReturn(List.of());
+        when(productionPlanMapper.selectById(any())).thenReturn(null);
+        when(equipmentMapper.selectList(any())).thenReturn(List.of());
+        when(automationRunMapper.selectList(any())).thenReturn(List.of());
+        when(exceptionMapper.selectList(any())).thenReturn(List.of(autoException()));
+
+        Map<String, Object> data = service.myTodos(admin);
+
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> items = (List<Map<String, Object>>) data.get("items");
+        @SuppressWarnings("unchecked")
+        Map<String, Object> counts = (Map<String, Object>) data.get("counts");
+        assertEquals(200, items.size());
+        assertEquals(254, data.get("total"));
+        assertEquals(Boolean.TRUE, data.get("truncated"));
+        assertEquals(250, counts.get("MATERIAL_SHORTAGE"));
+        assertEquals(1, counts.get("PENDING_INSPECTION"));
+        assertTrue(items.stream().anyMatch(item -> "PENDING_INSPECTION".equals(item.get("type"))),
+                "缺料积压时不应把待执行检验挤出返回明细");
+        assertTrue(items.stream().anyMatch(item -> "PENDING_MATERIAL_ISSUE".equals(item.get("type"))),
+                "缺料积压时不应把待确认领料单挤出返回明细");
+        assertTrue(items.stream().anyMatch(item -> "EXCEPTION_PENDING".equals(item.get("type"))),
+                "缺料积压时不应把异常待处理挤出返回明细");
+        assertEquals("HIGH", items.get(0).get("severity"));
+    }
+
+    @Test
     void actionsDisappearWhenAccountLacksActionPermission() {
         when(outboundOrderMapper.selectList(any())).thenReturn(List.of(materialIssue()));
         when(inboundOrderMapper.selectList(any())).thenReturn(List.of(inbound()));

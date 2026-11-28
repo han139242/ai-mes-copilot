@@ -406,7 +406,7 @@ onBeforeUnmount(() => {
 .security-section {
   background: var(--mes-surface);
   border: 1px solid var(--mes-border);
-  border-radius: 14px;
+  border-radius: var(--mes-radius-lg);
   padding: 28px;
   margin-bottom: 24px;
 }
@@ -431,7 +431,7 @@ onBeforeUnmount(() => {
 .security-status {
   margin-left: auto;
   color: var(--mes-text-secondary);
-  font-size: 13px;
+  font-size: var(--mes-font-label);
 }
 .security-status.enrolled {
   color: var(--mes-success);
@@ -450,11 +450,11 @@ onBeforeUnmount(() => {
 }
 .privacy-facts dt {
   color: var(--mes-text-muted);
-  font-size: 12px;
+  font-size: var(--mes-font-small);
 }
 .privacy-facts dd {
   margin: 0;
-  font-size: 14px;
+  font-size: var(--mes-font-body);
 }
 .security-form {
   max-width: 470px;
@@ -487,8 +487,8 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: center;
   padding: 2px 8px;
-  border-radius: 999px;
-  font-size: 12px;
+  border-radius: var(--mes-radius-pill);
+  font-size: var(--mes-font-small);
   font-weight: 600;
 }
 .face-state-pill.is-on {
@@ -513,22 +513,22 @@ onBeforeUnmount(() => {
   display: inline-block;
   margin-inline-start: 6px;
   color: var(--mes-text-secondary);
-  font-size: 12px;
+  font-size: var(--mes-font-small);
 }
 .face-meta-cell {
-  font-size: 12px;
+  font-size: var(--mes-font-small);
   color: var(--mes-text-secondary);
 }
 .face-fp-tag {
   display: inline-flex;
   align-items: center;
   padding: 1px 6px;
-  border-radius: 5px;
+  border-radius: var(--mes-radius-sm);
   border: 1px solid color-mix(in srgb, var(--mes-border-strong) 80%, transparent);
   background: var(--mes-surface-muted);
   color: var(--mes-text);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 11px;
+  font-family: var(--mes-font-mono);
+  font-size: var(--mes-font-small);
   font-weight: 600;
 }
 .admin-row-actions {
@@ -542,7 +542,7 @@ onBeforeUnmount(() => {
   gap: 16px;
   margin-bottom: 12px;
   padding: 8px 12px;
-  border-radius: 8px;
+  border-radius: var(--mes-radius);
   background: var(--mes-surface-muted);
   font-size: 12.5px;
   color: var(--mes-text-secondary);
@@ -552,17 +552,17 @@ onBeforeUnmount(() => {
   font-weight: 600;
 }
 .face-privacy-tag {
-  font-size: 11px;
+  font-size: var(--mes-font-small);
   color: var(--mes-primary);
   background: var(--mes-primary-soft);
   padding: 2px 7px;
-  border-radius: 4px;
+  border-radius: var(--mes-radius-sm);
 }
 .admin-reset-toolbar {
   margin-top: 12px;
 }
 .admin-audit-note {
-  font-size: 12px;
+  font-size: var(--mes-font-small);
   color: var(--mes-text-secondary);
 }
 .admin-reset .el-select {
@@ -572,7 +572,7 @@ onBeforeUnmount(() => {
   padding: 12px 16px;
   background: var(--mes-primary-soft);
   color: var(--mes-text-secondary);
-  border-radius: 8px;
+  border-radius: var(--mes-radius);
   line-height: 1.8;
   margin-bottom: 20px;
 }
@@ -580,13 +580,13 @@ onBeforeUnmount(() => {
   background: var(--mes-danger-soft);
   color: var(--mes-danger);
   padding: 12px 16px;
-  border-radius: 8px;
+  border-radius: var(--mes-radius);
   line-height: 1.7;
   overflow-wrap: anywhere;
 }
 .security-section > .security-footnote {
   max-width: 72ch;
-  font-size: 12px;
+  font-size: var(--mes-font-small);
   margin-top: 22px;
   margin-bottom: 0;
 }

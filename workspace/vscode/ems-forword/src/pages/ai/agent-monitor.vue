@@ -5,6 +5,7 @@ import AppIcon from '@/components/common/AppIcon.vue';
 import MesPageHeading from '@/components/common/MesPageHeading.vue';
 import MesChart from '@/components/chart/MesChart.vue';
 import { getAgentCommandDetail, getAgentCommands, getAgentCapabilities, getAgentStats } from '@/api/ai/agent';
+import { getChartThemeTokens } from '@/utils/chart-theme';
 
 // AI 执行监控：所有由自然语言触发、经人工确认后真正改动业务数据的命令都在这里留痕。
 // 接口仍在开发中，任何一步失败都降级成空态或局部提示，页面本身不白屏。
@@ -106,6 +107,7 @@ const actionRows = computed(() =>
 const trendOption = computed(() => {
   const list = stats.value?.recent24h || [];
   const categories = list.map((item) => `${String(item.hour).padStart(2, '0')}:00`);
+  const { status } = getChartThemeTokens();
   return {
     tooltip: { trigger: 'axis', renderMode: 'richText', axisPointer: { type: 'shadow' } },
     legend: { bottom: 0 },
@@ -119,7 +121,7 @@ const trendOption = computed(() => {
         type: 'bar',
         stack: 'total',
         barMaxWidth: 18,
-        itemStyle: { color: '#17a673' },
+        itemStyle: { color: status.running },
         data: list.map((item) => Number(item.succeeded || 0)),
       },
       {
@@ -127,7 +129,7 @@ const trendOption = computed(() => {
         type: 'bar',
         stack: 'total',
         barMaxWidth: 18,
-        itemStyle: { color: '#d64545' },
+        itemStyle: { color: status.fault },
         data: list.map((item) => Number(item.failed || 0)),
       },
     ],
@@ -523,24 +525,24 @@ onBeforeUnmount(() => {
 <style scoped>
 /* 执行监控页面：延续工作台的 1px 描边、小圆角、单一主色，表格保持紧凑可读。 */
 .agent-monitor {
-  --am-line: var(--mes-border, var(--mes-border));
-  --am-line-soft: var(--mes-border-light, #eef1f5);
-  --am-bg: var(--mes-surface-muted, #f7f8fa);
-  --am-panel: var(--mes-surface, #fff);
-  --am-text: var(--mes-text, var(--mes-text));
-  --am-text-2: var(--mes-text-secondary, #646a73);
-  --am-text-3: var(--mes-text-muted, var(--mes-text-muted));
+  --am-line: var(--mes-border);
+  --am-line-soft: var(--mes-border-subtle);
+  --am-bg: var(--mes-surface-muted);
+  --am-panel: var(--mes-surface);
+  --am-text: var(--mes-text);
+  --am-text-2: var(--mes-text-secondary);
+  --am-text-3: var(--mes-text-muted);
   display: flex;
   min-width: 0;
   flex-direction: column;
   gap: 14px;
   color: var(--am-text);
-  font-size: 13px;
+  font-size: var(--mes-font-label);
 }
 
 .refresh-time {
   color: var(--am-text-3);
-  font-size: 11px;
+  font-size: var(--mes-font-small);
   font-variant-numeric: tabular-nums;
 }
 
@@ -550,12 +552,12 @@ onBeforeUnmount(() => {
   gap: 7px;
   margin: 0;
   padding: 8px 11px;
-  color: var(--mes-warning, #d98a00);
-  font-size: 11.5px;
+  color: var(--mes-warning);
+  font-size: var(--mes-font-small);
   line-height: 1.6;
-  border: 1px solid var(--mes-warning, #d98a00);
-  border-radius: 5px;
-  background: var(--mes-warning-soft, #fff5e0);
+  border: 1px solid var(--mes-warning-border);
+  border-radius: var(--mes-radius-sm);
+  background: var(--mes-warning-soft);
 }
 
 .offline-notice svg {
@@ -576,7 +578,7 @@ onBeforeUnmount(() => {
   gap: 9px;
   padding: 11px 12px;
   border: 1px solid var(--am-line);
-  border-radius: 6px;
+  border-radius: var(--mes-radius);
   background: var(--am-panel);
 }
 
@@ -589,19 +591,19 @@ onBeforeUnmount(() => {
   justify-content: center;
   color: var(--am-text-2);
   border: 1px solid var(--am-line);
-  border-radius: 5px;
+  border-radius: var(--mes-radius-sm);
   background: var(--am-bg);
 }
 
 .metric-card.is-success .metric-icon {
-  color: var(--mes-success, #17a673);
-  border-color: var(--mes-success, #17a673);
-  background: var(--mes-success-soft, #e7f7f0);
+  color: var(--mes-success);
+  border-color: var(--mes-success-border);
+  background: var(--mes-success-soft);
 }
 .metric-card.is-danger .metric-icon {
-  color: var(--mes-danger, #d64545);
-  border-color: var(--mes-danger, #d64545);
-  background: var(--mes-danger-soft, #fdeeee);
+  color: var(--mes-danger);
+  border-color: var(--mes-danger-border);
+  background: var(--mes-danger-soft);
 }
 
 .metric-body {
@@ -614,7 +616,7 @@ onBeforeUnmount(() => {
 .metric-label {
   overflow: hidden;
   color: var(--am-text-3);
-  font-size: 11px;
+  font-size: var(--mes-font-small);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -641,7 +643,7 @@ onBeforeUnmount(() => {
   min-width: 0;
   flex-direction: column;
   border: 1px solid var(--am-line);
-  border-radius: 6px;
+  border-radius: var(--mes-radius);
   background: var(--am-panel);
 }
 
@@ -657,13 +659,13 @@ onBeforeUnmount(() => {
 
 .panel-head h2 {
   margin: 0;
-  font-size: 13px;
+  font-size: var(--mes-font-label);
   font-weight: 600;
 }
 
 .panel-head span {
   color: var(--am-text-3);
-  font-size: 11px;
+  font-size: var(--mes-font-small);
 }
 
 .panel-head.is-toolbar {
@@ -695,7 +697,7 @@ onBeforeUnmount(() => {
 
 .mono {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 11.5px;
+  font-size: var(--mes-font-small);
 }
 
 .muted {
@@ -714,7 +716,7 @@ onBeforeUnmount(() => {
 
 .pagination-bar > span {
   color: var(--am-text-3);
-  font-size: 11px;
+  font-size: var(--mes-font-small);
 }
 
 /* 详情抽屉 */
@@ -740,14 +742,14 @@ onBeforeUnmount(() => {
   flex: none;
   width: 62px;
   color: var(--am-text-3);
-  font-size: 11.5px;
+  font-size: var(--mes-font-small);
 }
 
 .detail-grid dd {
   overflow: hidden;
   margin: 0;
   color: var(--am-text);
-  font-size: 12px;
+  font-size: var(--mes-font-small);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -758,12 +760,12 @@ onBeforeUnmount(() => {
   gap: 6px;
   margin: 12px 0 0;
   padding: 8px 10px;
-  color: var(--mes-danger, #d64545);
-  font-size: 11.5px;
+  color: var(--mes-danger);
+  font-size: var(--mes-font-small);
   line-height: 1.6;
-  border: 1px solid var(--mes-danger, #d64545);
-  border-radius: 5px;
-  background: var(--mes-danger-soft, #fdeeee);
+  border: 1px solid var(--mes-danger-border);
+  border-radius: var(--mes-radius-sm);
+  background: var(--mes-danger-soft);
 }
 
 .detail-error svg {
@@ -820,8 +822,8 @@ onBeforeUnmount(() => {
 }
 
 .step-timeline li.is-failed .step-dot {
-  border-color: var(--mes-danger, #d64545);
-  background: var(--mes-danger, #d64545);
+  border-color: var(--mes-danger);
+  background: var(--mes-danger);
 }
 
 .step-main {
@@ -839,23 +841,23 @@ onBeforeUnmount(() => {
 }
 
 .step-title strong {
-  font-size: 12px;
+  font-size: var(--mes-font-small);
   font-weight: 600;
 }
 
 .step-elapsed {
   color: var(--am-text-3);
-  font-size: 11px;
+  font-size: var(--mes-font-small);
   font-variant-numeric: tabular-nums;
 }
 
 .step-meta {
   color: var(--am-text-3);
-  font-size: 11px;
+  font-size: var(--mes-font-small);
 }
 .step-error {
-  color: var(--mes-danger, #d64545);
-  font-size: 11px;
+  color: var(--mes-danger);
+  font-size: var(--mes-font-small);
 }
 
 @media (max-width: 1366px) {

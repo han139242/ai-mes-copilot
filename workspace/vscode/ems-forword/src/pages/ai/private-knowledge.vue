@@ -51,6 +51,7 @@ const tab = ref('ask'),
   sourcePanel = ref(null);
 const workbenchView = ref('library');
 const workbenchMessage = ref(null);
+const workbenchAnswerTab = ref('source');
 const includeRetrievedRelationships = ref(false);
 const sourceSelection = ref(null);
 const sourcePieces = computed(() =>
@@ -922,7 +923,10 @@ function closeSource(restoreFocus = false) {
     nextTick(() => {
       if (trigger?.isConnected && trigger.getClientRects().length) trigger.focus({ preventScroll: true });
       else if (tab.value === 'graph') graphHeading.value?.focus({ preventScroll: true });
-      else if (props.workbenchPanel && workbenchView.value === 'answer') reviewHeading.value?.focus({ preventScroll: true });
+      else if (props.workbenchPanel && workbenchView.value === 'answer') {
+        const heading = relationshipAnswer.value && workbenchAnswerTab.value === 'graph' ? reviewGraphHeading : reviewHeading;
+        heading.value?.focus({ preventScroll: true });
+      }
       else questionInput.value?.focus({ preventScroll: true });
     });
   }
@@ -1425,6 +1429,7 @@ async function openWorkbenchView({ view, message, source, trigger, focus = true,
   closeSource();
   workbenchMessage.value = null;
   workbenchView.value = view;
+  if (view === 'answer') workbenchAnswerTab.value = 'source';
   if (view === 'graph' || view === 'settings' || view === 'review') {
     closeFiles();
     const nextTab = view === 'review' ? 'notes' : view;
@@ -1738,10 +1743,10 @@ defineExpose({
         </div>
         <div class="files-switch" role="group" aria-label="资料与历史问答">
           <button type="button" :class="{ active: sideTab === 'documents' }" :aria-pressed="sideTab === 'documents'" :disabled="sending" @click="selectLibrary('private')">
-            我的资料 <span>{{ service ? documents.length : '—' }}</span></button
+            我的资料 <span class="mes-num">{{ service ? documents.length : '—' }}</span></button
           ><button type="button" :class="{ active: sideTab === 'system' }" :aria-pressed="sideTab === 'system'"
             :disabled="sending" @click="selectLibrary('system')">
-            系统资料 <span>{{ service ? systemDocuments.length : '—' }}</span></button
+            系统资料 <span class="mes-num">{{ service ? systemDocuments.length : '—' }}</span></button
           ><button type="button" :class="{ active: sideTab === 'history' }" :aria-pressed="sideTab === 'history'" @click="sideTab = 'history'">
             历史问答
           </button>
@@ -1763,7 +1768,7 @@ defineExpose({
                 <AppIcon name="clipboard" :size="17" /><span
                   ><strong>{{ doc.name }}</strong
                   ><small v-if="doc.library === 'system'">{{ doc.category }} · {{ doc.filename.split('.').pop().toUpperCase() }}</small>
-                  <small v-else>版本 {{ doc.version }} · {{ doc.name.split('.').pop().toUpperCase() }}</small></span
+                  <small v-else>版本 <span class="mes-num">{{ doc.version }}</span> · {{ doc.name.split('.').pop().toUpperCase() }}</small></span
                 >
               </button>
               <div v-if="doc.library !== 'system'" class="file-state">
@@ -1844,7 +1849,15 @@ defineExpose({
         </template>
       </aside>
 
-      <section v-if="workbenchPanel && workbenchView === 'answer' && workbenchMessage" v-show="!sourcePanel"
+      <div v-if="workbenchPanel && workbenchView === 'answer' && relationshipAnswer && !sourcePanel"
+        class="wb-answer-view-tabs" role="group" aria-label="本轮依据视图">
+        <button type="button" :aria-pressed="workbenchAnswerTab === 'source'" aria-controls="wb-answer-originals"
+          @click="workbenchAnswerTab = 'source'"><AppIcon name="clipboard" :size="15" />资料原文</button>
+        <button type="button" :aria-pressed="workbenchAnswerTab === 'graph'" aria-controls="knowledge-reviewed-graph"
+          @click="workbenchAnswerTab = 'graph'"><AppIcon name="workflow" :size="15" />关系图谱</button>
+      </div>
+      <section v-if="workbenchPanel && workbenchView === 'answer' && workbenchMessage"
+        v-show="!sourcePanel && (!relationshipAnswer || workbenchAnswerTab === 'source')" id="wb-answer-originals"
         ref="knowledgeChat" class="wb-original-evidence" aria-labelledby="knowledge-chat-title">
         <h3 id="knowledge-chat-title" ref="reviewHeading" tabindex="-1">原文依据</h3>
         <p v-if="!currentWorkbenchAnswer(workbenchMessage)" class="wb-review-state" role="status">
@@ -1854,8 +1867,7 @@ defineExpose({
           class="wb-review-state" role="status">{{ workbenchMessage.notice || '本轮没有返回可核对的资料原文。' }}</p>
         <template v-else>
           <component v-for="group in [
-            { label: '正文引用', sources: relationshipAnswer ? workbenchOriginals.cited.slice(0, 1) : workbenchOriginals.cited, tag: 'section' },
-            { label: '更多正文引用', sources: relationshipAnswer ? workbenchOriginals.cited.slice(1) : [], tag: 'details' },
+            { label: '正文引用', sources: workbenchOriginals.cited, tag: 'section' },
             { label: '其他检索原文', sources: workbenchOriginals.retrieved, tag: 'details' },
           ]" v-show="group.sources.length" :key="group.label" :is="group.tag" class="wb-original-group">
             <summary v-if="group.tag === 'details'">{{ group.label }} · {{ group.sources.length }}</summary>
@@ -1863,10 +1875,11 @@ defineExpose({
               <li v-for="citation in group.sources" :key="citation.id">
                 <button v-if="citation.documentId && citation.version != null" type="button" class="wb-original-row"
                   @click="openSource(citation, false, $event.currentTarget)">
-                  <span class="wb-citation-id">[{{ citation.id }}]</span>
+                  <span class="wb-citation-id mes-mono">[{{ citation.id }}]</span>
                   <span class="wb-original-file">
                     <strong>{{ citation.name || '资料原文' }}</strong>
-                    <small>{{ [citation.locator, '版本 ' + citation.version].filter(Boolean).join(' · ') }}</small>
+                    <small>{{ citation.locator }}{{ citation.locator ? ' · ' : '' }}版本 <span class="mes-num">{{ citation.version }}</span></small>
+                    <span v-if="citation.text" class="wb-citation-excerpt">{{ citation.text }}</span>
                   </span>
                   <AppIcon name="chevron" :size="14" />
                 </button>
@@ -2176,6 +2189,7 @@ defineExpose({
         </div>
       </section>
       <section v-if="relationshipAnswer" id="knowledge-reviewed-graph" class="knowledge-relationship-panel" aria-labelledby="knowledge-review-graph-title"
+        v-show="!workbenchPanel || (!sourcePanel && workbenchAnswerTab === 'graph')"
         :inert="Boolean(sourcePanel)" @keydown.esc.stop="workbenchPanel ? $emit('knowledge-close') : closeRelationships(true)">
         <header>
           <h2 id="knowledge-review-graph-title" ref="reviewGraphHeading" tabindex="-1">
@@ -2185,7 +2199,7 @@ defineExpose({
         </header>
         <div v-if="workbenchPanel" class="wb-relation-note">
           <p v-if="bodyMatchedRelationships.length">
-            {{ bodyMatchedRelationships.length }} 条关系的出处与正文引用匹配。
+            <span class="mes-num">{{ bodyMatchedRelationships.length }}</span> 条关系的出处与正文引用匹配。
           </p>
           <p v-else>这些关系来自本轮检索，正文未引用其出处。</p>
           <button v-if="bodyMatchedRelationships.length && hasOtherRetrievedRelationships"
