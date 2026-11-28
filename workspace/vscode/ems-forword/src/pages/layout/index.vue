@@ -1,5 +1,5 @@
 <script setup>
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import AppSidebar from '@/components/layout/AppSidebar.vue';
 import AppHeader from '@/components/layout/AppHeader.vue';
@@ -17,6 +17,9 @@ const mobileMenuOpen = ref(false);
 // 刷新标签页时递增 key，Vue 会重新创建当前路由组件，从而重新执行页面初始化和数据加载。
 const viewVersion = ref(0);
 const tabs = ref([]);
+const reserveAssistantSpace = computed(
+  () => !['/ai/workbench', '/ai/knowledge', '/ai/graph'].some((path) => route.path.startsWith(path)),
+);
 let refreshPending = false;
 async function refreshCurrentPage() {
   if (refreshPending) return;
@@ -91,22 +94,30 @@ onBeforeUnmount(() => {
       'sidebar-collapsed': collapsed && !mobile,
       'is-mobile': mobile,
     }"
+    @keydown.esc="closeMobileMenu"
   >
     <a class="skip-to-content" href="#mes-main-content" @click.prevent="$refs.mainContent.focus()">跳到页面内容</a>
     <div v-if="mobile && mobileMenuOpen" class="mobile-mask" @click="mobileMenuOpen = false" />
 
-    <div class="sidebar-region" :class="{ 'mobile-open': mobileMenuOpen }">
+    <div
+      id="mes-sidebar"
+      class="sidebar-region"
+      :class="{ 'mobile-open': mobileMenuOpen }"
+      :inert="mobile && !mobileMenuOpen"
+    >
       <AppSidebar :collapsed="collapsed" :mobile="mobile" @navigate="closeMobileMenu" />
     </div>
 
     <section class="layout-main">
-      <AppHeader :mobile="mobile" @toggle="toggleSidebar">
-        <template #navigation><div id="mes-header-tabs" class="header-tabs-target" /></template>
-      </AppHeader>
-      <Teleport to="#mes-header-tabs" :disabled="mobile" defer>
-        <AppTabs v-model="tabs" :compact="!mobile" @refresh="refreshCurrentPage" />
-      </Teleport>
-      <main id="mes-main-content" ref="mainContent" class="content-region" tabindex="-1">
+      <AppHeader :mobile="mobile" :navigation-expanded="mobile ? mobileMenuOpen : !collapsed" @toggle="toggleSidebar" />
+      <AppTabs v-model="tabs" @refresh="refreshCurrentPage" />
+      <main
+        id="mes-main-content"
+        ref="mainContent"
+        class="content-region"
+        :class="{ 'reserve-assistant-space': reserveAssistantSpace }"
+        tabindex="-1"
+      >
         <!-- 这里显示 layout 的子路由，例如生产订单、设备管理等具体业务页面。 -->
         <RouterView v-slot="{ Component }">
           <component :is="Component" :key="`${route.fullPath}-${viewVersion}`" />
@@ -125,7 +136,7 @@ onBeforeUnmount(() => {
   min-height: 100dvh;
   padding-left: var(--mes-sidebar-width);
   background: var(--mes-bg);
-  transition: padding-left 0.2s ease;
+  transition: padding-left var(--mes-duration-base) var(--mes-ease-standard);
 }
 
 .layout-shell.sidebar-collapsed {
@@ -133,10 +144,10 @@ onBeforeUnmount(() => {
 }
 .skip-to-content {
   position: fixed;
-  z-index: 100;
-  top: 8px;
-  left: 8px;
-  padding: 8px 12px;
+  z-index: var(--mes-z-skip);
+  top: var(--mes-space-2);
+  left: var(--mes-space-2);
+  padding: var(--mes-space-2) var(--mes-space-3);
   color: var(--mes-primary);
   border-radius: var(--mes-radius-sm);
   background: var(--mes-surface);
@@ -145,22 +156,14 @@ onBeforeUnmount(() => {
 .skip-to-content:focus {
   clip-path: none;
 }
-.layout-shell:not(.is-mobile) {
-  --mes-tabs-height: 0px;
-}
-.header-tabs-target {
-  width: 100%;
-  min-width: 0;
-}
-
 .sidebar-region {
   position: fixed;
-  z-index: 30;
+  z-index: var(--mes-z-sidebar);
   inset: 0 auto 0 0;
   width: var(--mes-sidebar-width);
   transition:
-    width 0.2s ease,
-    transform 0.2s ease;
+    width var(--mes-duration-base) var(--mes-ease-standard),
+    transform var(--mes-duration-base) var(--mes-ease-standard);
 }
 
 .sidebar-collapsed .sidebar-region {
@@ -177,20 +180,25 @@ onBeforeUnmount(() => {
   padding: var(--mes-page-padding);
 }
 
+.content-region.reserve-assistant-space {
+  padding-bottom: 68px;
+}
+
 .mobile-mask {
   position: fixed;
-  z-index: 39;
+  z-index: var(--mes-z-mobile-mask);
   inset: 0;
-  background: rgb(14 22 31 / 45%);
+  background: color-mix(in srgb, var(--mes-text) 45%, transparent);
 }
 
 .layout-shell.is-mobile {
   padding-left: 0;
+  transition: none;
 }
 
 .is-mobile .sidebar-region {
-  z-index: 40;
-  width: min(82vw, 260px);
+  z-index: var(--mes-z-mobile-sidebar);
+  width: min(82vw, var(--mes-sidebar-width));
   transform: translateX(-100%);
 }
 
@@ -198,9 +206,10 @@ onBeforeUnmount(() => {
   transform: translateX(0);
 }
 
-@media (max-width: 768px) {
-  .content-region {
-    padding: var(--mes-page-padding);
+@media (min-width: 1280px) {
+  .layout-shell:has(.ai-dock.is-side-docked:not(.is-minimized)) .content-region {
+    padding-right: calc(min(92vw, 380px) + var(--mes-space-5) + var(--mes-space-6));
   }
 }
+
 </style>

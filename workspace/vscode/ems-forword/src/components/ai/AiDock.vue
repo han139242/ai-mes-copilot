@@ -57,6 +57,11 @@ const quickPrompts = ['L200 工单的报工情况', '本周产量与不良率趋
 let dragging = null;
 
 const hasMessages = computed(() => dockMessages.value.length > 0);
+const sideDocked = ref(false);
+const currentPage = computed(() => {
+  const { pagePath, ...references } = aiPageContext(route);
+  return { title: route.meta.title || pagePath || '工作区', reference: Object.values(references)[0] };
+});
 
 // 小屏时按视口收窄，避免浮窗超出屏幕。
 const windowStyle = computed(() => {
@@ -229,8 +234,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="ai-dock-root">
-    <!-- 收起状态：右下角圆形入口，仅显示 bot 图标和未读提示点。
-         工作台页面已经内置对话区，这里不再显示入口，避免压住底部提示文字。 -->
+    <!-- 工作台、知识库和图谱已有交互区，不重复显示入口。 -->
     <button
       v-if="!panelVisible && !triggerHidden"
       class="dock-trigger"
@@ -240,14 +244,16 @@ onBeforeUnmount(() => {
       title="打开 AI 助手（Ctrl+K）"
       @click="openDock"
     >
-      <AppIcon name="bot" :size="22" />
-      <span v-if="unreadHint" class="dock-dot" />
+      <AppIcon name="bot" :size="18" />
+      <span class="dock-trigger-label">AI 助手</span>
+      <kbd class="dock-key" aria-hidden="true">Ctrl+K</kbd>
+      <span v-if="unreadHint" class="dock-dot" aria-label="有新回答" />
     </button>
 
     <section
       v-else-if="panelVisible"
       class="ai-dock"
-      :class="{ 'is-minimized': minimized }"
+      :class="{ 'is-minimized': minimized, 'is-side-docked': sideDocked }"
       :style="windowStyle"
       role="dialog"
       aria-label="AI 助手浮窗"
@@ -261,14 +267,26 @@ onBeforeUnmount(() => {
         </div>
         <div class="dock-tools" @pointerdown.stop>
           <button
+            class="dock-side-toggle"
             type="button"
+            :class="{ 'is-on': sideDocked }"
+            :aria-pressed="sideDocked"
+            aria-label="右侧停靠"
+            :title="sideDocked ? '恢复浮窗' : '停靠到右侧'"
+            @click="sideDocked = !sideDocked"
+          >
+            <AppIcon name="columns" :size="16" />
+          </button>
+          <button
+            type="button"
+            class="dock-pin"
             :class="{ 'is-on': pinned }"
             :aria-pressed="pinned ? 'true' : 'false'"
             :title="pinned ? '已钉住右下角' : '未钉住，可拖动'"
             aria-label="钉住浮窗"
             @click="togglePin"
           >
-            <AppIcon name="link" :size="13" />
+            <AppIcon name="pin" :size="16" />
           </button>
           <button
             type="button"
@@ -285,6 +303,13 @@ onBeforeUnmount(() => {
       </header>
 
       <template v-if="!minimized">
+        <div class="dock-context">
+          <AppIcon name="clipboard" :size="14" />
+          <span class="dock-context-page" :title="currentPage.title">当前页：{{ currentPage.title }}</span>
+          <span v-if="currentPage.reference" class="dock-reference mes-mono" :title="currentPage.reference">
+            {{ currentPage.reference }}
+          </span>
+        </div>
         <div ref="messageList" class="dock-body">
           <div v-if="!hasMessages" class="dock-welcome">
             <span class="dock-welcome-mark"><AppIcon name="bot" :size="18" /></span>
@@ -309,7 +334,7 @@ onBeforeUnmount(() => {
             <span v-if="message.dataGaps?.length" class="dock-msg-gap">
               <AppIcon name="alert" :size="11" />未取到：{{ message.dataGaps.join('、') }}
             </span>
-            <span class="dock-msg-time">{{ message.time }}</span>
+            <span class="dock-msg-time mes-num">{{ message.time }}</span>
           </div>
 
           <div v-if="dockSending" class="dock-thinking">
@@ -366,93 +391,96 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-/* 悬浮助手沿用系统视觉基线：单一主色、1px 描边、小圆角，不使用渐变、发光和玻璃拟态。 */
-.ai-dock-root {
-  --dock-line: var(--mes-border, var(--mes-border));
-  --dock-line-soft: var(--mes-border-light, #eef1f5);
-  --dock-bg: var(--mes-surface, #fff);
-  --dock-bg-soft: var(--mes-surface-muted, #f7f8fa);
-  --dock-text: var(--mes-text, var(--mes-text));
-  --dock-text-2: var(--mes-text-secondary, #646a73);
-  --dock-text-3: var(--mes-text-muted, var(--mes-text-muted));
-  --dock-radius: 8px;
-}
 .dock-input-options {
   display: flex;
   align-items: center;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: var(--mes-space-1) var(--mes-space-2);
+  padding-block-start: var(--mes-space-1);
 }
 .dock-input-options > button {
   min-height: 32px;
-  padding: 2px 0;
+  padding: 0;
   color: var(--mes-primary);
   border: 0;
   background: transparent;
   font: inherit;
-  font-size: 12px;
+  font-size: var(--mes-font-small);
   cursor: pointer;
 }
 
 .dock-trigger {
   position: fixed;
-  z-index: 60;
-  right: 24px;
-  bottom: 24px;
+  z-index: var(--mes-z-dock);
+  right: var(--mes-space-5);
+  bottom: max(var(--mes-space-4), env(safe-area-inset-bottom));
   display: inline-flex;
-  width: 52px;
-  height: 52px;
+  min-height: 40px;
   align-items: center;
   justify-content: center;
-  color: #fff;
-  border: 1px solid var(--mes-primary);
-  border-radius: 50%;
-  background: var(--mes-primary);
-  box-shadow: 0 6px 18px rgb(15 35 60 / 18%);
+  gap: var(--mes-space-2);
+  padding: 0 14px;
+  color: var(--mes-primary);
+  font: inherit;
+  font-size: var(--mes-font-label);
+  font-weight: 600;
+  border: 1px solid var(--mes-primary-border);
+  border-radius: var(--mes-radius-pill);
+  background: var(--mes-surface-elevated);
+  box-shadow: var(--mes-shadow-xs);
   cursor: pointer;
-  transition:
-    background-color 140ms ease,
-    transform 140ms ease;
+  transition: background-color var(--mes-duration-fast) var(--mes-ease-standard);
 }
 
 .dock-trigger:hover {
-  background: var(--mes-primary-hover, #1859c4);
-  transform: translateY(-1px);
+  background: var(--mes-primary-soft);
 }
 .dock-trigger:active {
-  transform: translateY(0);
+  background: var(--mes-primary-soft-hover);
+}
+.dock-key {
+  padding-inline: var(--mes-space-1);
+  color: var(--mes-text-secondary);
+  font: inherit;
+  font-family: var(--mes-font-mono);
+  font-size: var(--mes-font-small);
+  font-weight: 500;
+  border: 1px solid var(--mes-border);
+  border-radius: var(--mes-radius-sm);
+  background: var(--mes-surface-muted);
 }
 
 .dock-dot {
   position: absolute;
-  top: 9px;
-  right: 9px;
-  width: 8px;
-  height: 8px;
-  border: 1.5px solid var(--mes-primary);
-  border-radius: 50%;
-  background: #fff;
+  top: var(--mes-space-1);
+  right: var(--mes-space-1);
+  width: var(--mes-space-2);
+  height: var(--mes-space-2);
+  border: 1px solid var(--mes-surface);
+  border-radius: var(--mes-radius-pill);
+  background: var(--mes-primary);
 }
 
 .ai-dock {
   position: fixed;
-  z-index: 60;
+  z-index: var(--mes-z-dock);
   display: flex;
   overflow: hidden;
   flex-direction: column;
-  border: 1px solid var(--dock-line);
-  border-radius: var(--dock-radius);
-  background: var(--dock-bg);
-  box-shadow: 0 12px 32px rgb(15 35 60 / 16%);
+  border: 1px solid var(--mes-border);
+  border-radius: var(--mes-radius-lg);
+  background: var(--mes-surface-elevated);
+  box-shadow: var(--mes-shadow-md);
 }
 
 .dock-head {
   display: flex;
   flex: none;
   align-items: center;
-  gap: 8px;
-  padding: 9px 8px 9px 10px;
-  border-bottom: 1px solid var(--dock-line-soft);
-  background: var(--dock-bg);
+  gap: var(--mes-space-2);
+  padding: var(--mes-space-2) var(--mes-space-3);
+  border-bottom: 1px solid var(--mes-border-subtle);
+  background: var(--mes-surface-elevated);
   cursor: grab;
   user-select: none;
   touch-action: none;
@@ -464,15 +492,15 @@ onBeforeUnmount(() => {
 
 .dock-avatar {
   display: inline-flex;
-  width: 24px;
-  height: 24px;
+  width: var(--mes-space-6);
+  height: var(--mes-space-6);
   flex: none;
   align-items: center;
   justify-content: center;
   color: var(--mes-primary);
-  border: 1px solid var(--mes-primary-border, #bcd3fb);
-  border-radius: 6px;
-  background: var(--mes-primary-soft, #eaf2ff);
+  border: 1px solid var(--mes-primary-border);
+  border-radius: var(--mes-radius-sm);
+  background: var(--mes-primary-soft);
 }
 
 .dock-title {
@@ -485,42 +513,70 @@ onBeforeUnmount(() => {
 }
 
 .dock-title strong {
-  color: var(--dock-text);
-  font-size: 12.5px;
+  color: var(--mes-text);
+  font-size: var(--mes-font-body);
   font-weight: 600;
 }
 .dock-title small {
-  color: var(--dock-text-3);
-  font-size: 10.5px;
+  color: var(--mes-text-muted);
+  font-size: var(--mes-font-small);
 }
 
 .dock-tools {
   display: flex;
   flex: none;
-  gap: 2px;
+  gap: var(--mes-space-1);
 }
 
 .dock-tools button {
   display: inline-flex;
-  width: 24px;
-  height: 24px;
+  width: 28px;
+  height: 28px;
   align-items: center;
   justify-content: center;
-  color: var(--dock-text-2);
+  color: var(--mes-text-secondary);
   border: 1px solid transparent;
-  border-radius: 4px;
+  border-radius: var(--mes-radius-sm);
   background: transparent;
   cursor: pointer;
 }
 
 .dock-tools button:hover {
-  color: var(--dock-text);
-  background: var(--dock-bg-soft);
+  color: var(--mes-text);
+  background: var(--mes-surface-hover);
 }
 .dock-tools button.is-on {
   color: var(--mes-primary);
-  border-color: var(--mes-primary-border, #bcd3fb);
-  background: var(--mes-primary-soft, #eaf2ff);
+  border-color: var(--mes-primary-border);
+  background: var(--mes-primary-soft);
+}
+.dock-tools .dock-side-toggle {
+  display: none;
+}
+.dock-context {
+  display: flex;
+  min-height: 32px;
+  flex: none;
+  align-items: center;
+  gap: var(--mes-space-2);
+  padding-inline: var(--mes-space-3);
+  border-bottom: 1px solid var(--mes-border-subtle);
+  background: var(--mes-surface-elevated);
+  color: var(--mes-text-secondary);
+  font-size: var(--mes-font-small);
+}
+.dock-context-page,
+.dock-reference {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dock-reference {
+  padding-inline: var(--mes-space-1);
+  background: var(--mes-surface-muted);
+  border: 1px solid var(--mes-border-subtle);
+  border-radius: var(--mes-radius-sm);
 }
 
 .dock-body {
@@ -528,48 +584,47 @@ onBeforeUnmount(() => {
   min-height: 0;
   flex: 1;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--mes-space-3);
   overflow-y: auto;
-  padding: 12px;
-  background: var(--dock-bg-soft);
+  padding: var(--mes-space-3);
+  background: var(--mes-surface-muted);
 }
 
 .dock-welcome {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 6px;
-  padding: 4px 2px;
+  gap: var(--mes-space-2);
+  padding-block: var(--mes-space-1);
 }
 
 .dock-welcome-mark {
   display: inline-flex;
-  width: 34px;
-  height: 34px;
+  width: 32px;
+  height: 32px;
   align-items: center;
   justify-content: center;
-  margin-bottom: 2px;
   color: var(--mes-primary);
-  border: 1px solid var(--mes-primary-border, #bcd3fb);
-  border-radius: 8px;
-  background: var(--mes-primary-soft, #eaf2ff);
+  border: 1px solid var(--mes-primary-border);
+  border-radius: var(--mes-radius);
+  background: var(--mes-primary-soft);
 }
 
 .dock-welcome strong {
-  color: var(--dock-text);
-  font-size: 13px;
+  color: var(--mes-text);
+  font-size: var(--mes-font-label);
 }
 .dock-msg {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: var(--mes-space-1);
   max-width: 88%;
 }
 
 .dock-msg p {
   margin: 0;
-  padding: 8px 10px;
-  font-size: 12.5px;
+  padding: var(--mes-space-2) var(--mes-space-3);
+  font-size: var(--mes-font-body);
   line-height: 1.65;
   white-space: pre-wrap;
   word-break: break-word;
@@ -581,56 +636,56 @@ onBeforeUnmount(() => {
 }
 
 .dock-msg.is-user p {
-  color: #fff;
+  color: var(--mes-text-inverse);
   border: 1px solid var(--mes-primary);
-  border-radius: 8px 8px 2px 8px;
+  border-radius: var(--mes-radius);
   background: var(--mes-primary);
 }
 
 .dock-msg.is-assistant p,
 .dock-msg.is-system p {
-  color: var(--dock-text);
-  border: 1px solid var(--dock-line);
-  border-radius: 8px 8px 8px 2px;
-  background: var(--dock-bg);
+  color: var(--mes-text);
+  border: 1px solid var(--mes-border);
+  border-radius: var(--mes-radius);
+  background: var(--mes-surface-elevated);
 }
 
 .dock-msg.is-system p {
-  color: var(--mes-danger, #d64545);
-  border-color: var(--mes-danger, #d64545);
-  background: var(--mes-danger-soft, #fdeeee);
+  color: var(--mes-danger);
+  border-color: var(--mes-danger-border);
+  background: var(--mes-danger-soft);
 }
 
 .dock-msg-time {
-  color: var(--dock-text-3);
-  font-size: 10px;
+  color: var(--mes-text-muted);
+  font-size: var(--mes-font-small);
 }
 
 .dock-msg-meta,
 .dock-msg-command {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  color: var(--dock-text-3);
-  font-size: 10.5px;
+  flex-wrap: wrap;
+  gap: var(--mes-space-1);
+  color: var(--mes-text-muted);
+  font-size: var(--mes-font-small);
 }
 
-.dock-msg-command {
-  color: var(--mes-warning, #d98a00);
-}
-
+.dock-msg-command,
 .dock-msg-gap {
-  display: inline-flex;
+  color: var(--mes-warning);
+}
+.dock-msg-gap {
+  display: flex;
   align-items: center;
-  gap: 4px;
-  color: var(--mes-warning, #d98a00);
-  font-size: 10.5px;
+  gap: var(--mes-space-1);
+  font-size: var(--mes-font-small);
 }
 
 .dock-msg-command button {
-  padding: 0 2px;
+  padding: 0 var(--mes-space-1);
   color: var(--mes-primary);
-  font-size: 10.5px;
+  font-size: var(--mes-font-small);
   border: 0;
   background: none;
   text-decoration: underline;
@@ -640,27 +695,27 @@ onBeforeUnmount(() => {
 .dock-thinking {
   display: flex;
   align-items: center;
-  gap: 4px;
-  color: var(--dock-text-3);
-  font-size: 11px;
+  gap: var(--mes-space-1);
+  color: var(--mes-text-muted);
+  font-size: var(--mes-font-small);
 }
 
 .dock-thinking .dot {
-  width: 4px;
-  height: 4px;
-  border-radius: 50%;
+  width: var(--mes-space-1);
+  height: var(--mes-space-1);
+  border-radius: var(--mes-radius-pill);
   background: var(--mes-primary);
-  animation: dock-blink 1.1s ease-in-out infinite;
+  animation: dock-blink calc(6 * var(--mes-duration-base)) var(--mes-ease-standard) infinite;
 }
 
 .dock-thinking .dot:nth-child(2) {
-  animation-delay: 0.16s;
+  animation-delay: var(--mes-duration-base);
 }
 .dock-thinking .dot:nth-child(3) {
-  animation-delay: 0.32s;
+  animation-delay: calc(2 * var(--mes-duration-base));
 }
 .dock-thinking span:last-child {
-  margin-left: 3px;
+  margin-left: var(--mes-space-1);
 }
 
 @keyframes dock-blink {
@@ -675,47 +730,47 @@ onBeforeUnmount(() => {
 
 .dock-foot {
   flex: none;
-  padding: 9px 10px 10px;
-  border-top: 1px solid var(--dock-line-soft);
-  background: var(--dock-bg);
+  padding: var(--mes-space-2) var(--mes-space-3);
+  border-top: 1px solid var(--mes-border-subtle);
+  background: var(--mes-surface-elevated);
 }
 
 .dock-prompts {
   display: flex;
   flex-wrap: wrap;
-  gap: 5px;
-  margin-bottom: 8px;
+  gap: var(--mes-space-1);
+  margin-bottom: var(--mes-space-2);
 }
 
 .dock-prompts button {
   max-width: 100%;
   overflow: hidden;
-  padding: 3px 8px;
-  color: var(--dock-text-2);
-  font-size: 11px;
+  padding: var(--mes-space-1) var(--mes-space-2);
+  color: var(--mes-text-secondary);
+  font-size: var(--mes-font-small);
   text-overflow: ellipsis;
   white-space: nowrap;
-  border: 1px solid var(--dock-line);
-  border-radius: 20px;
-  background: var(--dock-bg);
+  border: 1px solid var(--mes-border);
+  border-radius: var(--mes-radius-pill);
+  background: var(--mes-surface-elevated);
   cursor: pointer;
 }
 
 .dock-prompts button:hover {
   color: var(--mes-primary);
-  border-color: var(--mes-primary-border, #bcd3fb);
-  background: var(--mes-primary-soft, #eaf2ff);
+  border-color: var(--mes-primary-border);
+  background: var(--mes-primary-soft);
 }
 
 .dock-input {
   display: flex;
   align-items: flex-end;
-  gap: 6px;
-  padding: 5px 5px 5px 9px;
-  border: 1px solid var(--dock-line);
-  border-radius: 6px;
-  background: var(--dock-bg);
-  transition: border-color 140ms ease;
+  gap: var(--mes-space-2);
+  padding: var(--mes-space-1) var(--mes-space-1) var(--mes-space-1) var(--mes-space-2);
+  border: 1px solid var(--mes-border);
+  border-radius: var(--mes-radius-sm);
+  background: var(--mes-surface-elevated);
+  transition: border-color var(--mes-duration-fast) var(--mes-ease-standard);
 }
 
 .dock-input:focus-within {
@@ -723,13 +778,14 @@ onBeforeUnmount(() => {
 }
 
 .dock-input textarea {
-  min-height: 20px;
+  min-width: 0;
+  min-height: var(--mes-space-5);
   max-height: 76px;
   flex: 1;
-  padding: 2px 0;
-  color: var(--dock-text);
+  padding: var(--mes-space-1) 0;
+  color: var(--mes-text);
   font: inherit;
-  font-size: 12.5px;
+  font-size: var(--mes-font-body);
   line-height: 1.6;
   border: 0;
   background: transparent;
@@ -738,42 +794,47 @@ onBeforeUnmount(() => {
 }
 
 .dock-input textarea::placeholder {
-  color: var(--dock-text-3);
+  color: var(--mes-text-muted);
 }
 
 .dock-send {
   display: inline-flex;
-  width: 26px;
-  height: 26px;
+  width: 32px;
+  height: 32px;
   flex: none;
   align-items: center;
   justify-content: center;
-  color: #fff;
+  color: var(--mes-text-inverse);
   border: 1px solid var(--mes-primary);
-  border-radius: 5px;
+  border-radius: var(--mes-radius-sm);
   background: var(--mes-primary);
   cursor: pointer;
 }
 
 .dock-send:hover:not(:disabled) {
-  background: var(--mes-primary-hover, #1859c4);
+  background: var(--mes-primary-hover);
 }
 .dock-send:disabled {
-  color: var(--dock-text-3);
-  border-color: var(--dock-line);
-  background: var(--dock-bg-soft);
+  color: var(--mes-text-muted);
+  border-color: var(--mes-border);
+  background: var(--mes-surface-muted);
   cursor: not-allowed;
 }
 .dock-send.is-stop {
-  color: var(--dock-text-2);
-  border-color: var(--dock-line);
-  background: var(--dock-bg);
+  color: var(--mes-text-secondary);
+  border-color: var(--mes-border);
+  background: var(--mes-surface-elevated);
+}
+.dock-send.is-stop:hover:not(:disabled) {
+  color: var(--mes-danger);
+  border-color: var(--mes-danger-border);
+  background: var(--mes-danger-soft);
 }
 
 .dock-hint {
-  margin: 6px 0 0;
-  color: var(--dock-text-3);
-  font-size: 10px;
+  margin: 0;
+  color: var(--mes-text-muted);
+  font-size: var(--mes-font-small);
 }
 
 /* 最小化只保留标题栏，宽度不变但高度收到标题栏高度。 */
@@ -781,12 +842,53 @@ onBeforeUnmount(() => {
   height: auto !important;
 }
 
-@media (max-width: 768px) {
+@media (min-width: 1280px) {
+  .dock-tools .dock-side-toggle {
+    display: inline-flex;
+  }
+  .ai-dock.is-side-docked {
+    /* 停靠时仅覆盖呈现位置，恢复浮窗后沿用原来的钉住和拖动坐标。 */
+    inset: auto var(--mes-space-3) var(--mes-space-3) auto !important;
+  }
+  .ai-dock.is-side-docked:not(.is-minimized) {
+    top: calc(var(--mes-header-height) + var(--mes-tabs-height) + var(--mes-space-3)) !important;
+    height: auto !important;
+  }
+  .is-side-docked .dock-head {
+    pointer-events: none;
+  }
+  .is-side-docked .dock-tools {
+    pointer-events: auto;
+  }
+  .is-side-docked .dock-pin {
+    display: none;
+  }
+}
+
+@media (max-width: 640px) {
   .dock-trigger {
-    right: 16px;
-    bottom: 16px;
-    width: 46px;
-    height: 46px;
+    right: var(--mes-space-4);
+    width: var(--mes-touch-target);
+    height: var(--mes-touch-target);
+    padding: 0;
+  }
+  .dock-trigger-label,
+  .dock-key {
+    display: none;
+  }
+}
+
+@media (pointer: coarse) {
+  .dock-trigger,
+  .dock-tools button,
+  .dock-send,
+  .dock-prompts button,
+  .dock-input-options > button {
+    min-height: var(--mes-touch-target);
+  }
+  .dock-tools button,
+  .dock-send {
+    min-width: var(--mes-touch-target);
   }
 }
 

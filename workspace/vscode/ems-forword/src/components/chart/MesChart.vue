@@ -4,6 +4,7 @@ import { init, use } from 'echarts/core';
 import { BarChart, LineChart, PieChart } from 'echarts/charts';
 import { GridComponent, LegendComponent, TooltipComponent } from 'echarts/components';
 import { CanvasRenderer } from 'echarts/renderers';
+import { applyMesChartTheme } from '@/utils/chart-theme';
 import { activeThemeKey } from '@/utils/theme';
 
 // ECharts按需注册，只打包项目实际使用的柱状图、折线图、饼图和必要组件。
@@ -13,50 +14,13 @@ use([BarChart, LineChart, PieChart, GridComponent, LegendComponent, TooltipCompo
 const props = defineProps({
   option: { type: Object, required: true },
   height: { type: String, default: '300px' },
+  themeMode: { type: String, default: 'light' },
 });
 
 const chartElement = ref();
 // chart和ResizeObserver不是界面状态，无需使用ref；保留实例用于更新和销毁。
 let chart;
 let resizeObserver;
-
-// Read the same tokens as forms and navigation; preserve explicit series semantics.
-function palette() {
-  const css = getComputedStyle(document.documentElement);
-  return ['--mes-primary', '--mes-accent', '--mes-warning', '--mes-danger', '--mes-info'].map(
-    (name) => css.getPropertyValue(name).trim(),
-  );
-}
-
-// 坐标轴和网格线统一成浅灰细线，数值刻度用次要文字色。
-const AXIS_BASE = {
-  axisLine: { lineStyle: { color: '#e6eaf0' } },
-  axisTick: { show: false },
-  axisLabel: { color: '#647987', fontSize: 12 },
-  splitLine: { lineStyle: { color: '#f0f3f7' } },
-};
-
-function withTheme(option) {
-  const next = { ...option, color: option.color || palette() };
-  if (next.xAxis && !Array.isArray(next.xAxis)) {
-    next.xAxis = {
-      ...AXIS_BASE,
-      ...next.xAxis,
-      axisLabel: { ...AXIS_BASE.axisLabel, ...(next.xAxis.axisLabel || {}) },
-    };
-  }
-  if (next.yAxis && !Array.isArray(next.yAxis)) {
-    next.yAxis = {
-      ...AXIS_BASE,
-      ...next.yAxis,
-      axisLabel: { ...AXIS_BASE.axisLabel, ...(next.yAxis.axisLabel || {}) },
-    };
-  }
-  if (next.legend && !next.legend.textStyle) {
-    next.legend = { ...next.legend, textStyle: { color: '#5b6b82', fontSize: 11 }, itemWidth: 10, itemHeight: 8 };
-  }
-  return next;
-}
 
 // 首次调用时初始化ECharts，后续调用只用新option覆盖图表内容。
 function renderChart() {
@@ -67,12 +31,12 @@ function renderChart() {
     // DOM挂载后只初始化一次图表实例，之后更新只调用setOption。
     chart = init(chartElement.value);
   }
-  chart.setOption(withTheme(props.option), { notMerge: true });
+  chart.setOption(applyMesChartTheme(props.option, { mode: props.themeMode }), { notMerge: true });
 }
 
 // deep:true保证option内部的series、xAxis等嵌套数据变化时也重新绘制。
 watch(() => props.option, renderChart, { deep: true });
-watch(activeThemeKey, renderChart, { flush: 'post' });
+watch([activeThemeKey, () => props.themeMode], renderChart, { flush: 'post' });
 
 // 组件挂载后绘图，并开始监听图表容器尺寸。
 onMounted(() => {

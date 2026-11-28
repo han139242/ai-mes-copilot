@@ -102,6 +102,10 @@ const nodesById = computed(() => new Map(normalized.value.nodes.map((n) => [n.id
 const selectedBranchOpen = computed(() => branches.value.some(({ anchorId }) => anchorId === selected.value?.id));
 const selectedBranchPending = computed(() => pendingBranches.value.has(selected.value?.id));
 
+function nodeDisplayLabel(node) {
+  return node?.displayName || node?.label || '';
+}
+
 function nodeTitle(node) {
   return node?.displayName && node.displayName !== node.label ? `${node.displayName} · ${node.label}` : node?.label || '';
 }
@@ -539,7 +543,7 @@ function buildOption(fresh = false) {
         show: true,
         position: 'bottom',
         distance: 6,
-        formatter: () => node.label,
+        formatter: () => nodeDisplayLabel(node),
         color: isSelected || isPathNode ? '#0F172A' : '#1E293B',
         fontSize: isSelected || isPathNode || deg >= maxDegree * 0.65 ? 12.5 : 11.5,
         fontWeight: isSelected || isPathNode || deg >= maxDegree * 0.55 ? 700 : 500,
@@ -616,8 +620,8 @@ function buildOption(fresh = false) {
         const rec = params.data?.record;
         if (!rec) return '';
         if (params.dataType === 'edge') {
-          const src = nodesById.value.get(rec.source)?.label || rec.source;
-          const tgt = nodesById.value.get(rec.target)?.label || rec.target;
+          const src = nodeDisplayLabel(nodesById.value.get(rec.source)) || rec.source;
+          const tgt = nodeDisplayLabel(nodesById.value.get(rec.target)) || rec.target;
           return `${src} — ${tgt}\n${shortEdgeLabel(rec.label)} · ${rec.sources?.length || 0} 条原文依据`;
         }
         const deg = degreeById.value.get(rec.id) || 0;
@@ -786,10 +790,11 @@ watch([normalized, selected, showAllEdgeLabels, pathFrom, pathTo, hopDepth, acti
           type="button"
           class="ikg-chip"
           :class="{ 'is-active': selected?.kind === 'node' && selected.id === node.id }"
+          :title="nodeTitle(node)"
           @click="selectNode(node)"
         >
           <span class="ikg-dot" :style="{ background: themeForType(node.type).main }" />
-          <span>{{ node.label }}</span>
+          <span>{{ nodeDisplayLabel(node) }}</span>
         </button>
       </div>
 
@@ -854,12 +859,12 @@ watch([normalized, selected, showAllEdgeLabels, pathFrom, pathTo, hopDepth, acti
       <div class="ikg-path-inputs">
         <select v-model="pathFrom" aria-label="路径起点">
           <option value="">选择起点实体…</option>
-          <option v-for="n in normalized.nodes" :key="n.id" :value="n.id">{{ n.label }}（{{ n.type }}）</option>
+          <option v-for="n in normalized.nodes" :key="n.id" :value="n.id">{{ nodeTitle(n) }}（{{ n.type }}）</option>
         </select>
         <span class="ikg-path-arrow">→</span>
         <select v-model="pathTo" aria-label="路径终点">
           <option value="">选择终点实体…</option>
-          <option v-for="n in normalized.nodes" :key="n.id" :value="n.id">{{ n.label }}（{{ n.type }}）</option>
+          <option v-for="n in normalized.nodes" :key="n.id" :value="n.id">{{ nodeTitle(n) }}（{{ n.type }}）</option>
         </select>
         <label v-if="pathResult?.state === 'found'" class="ikg-path-check">
           <input v-model="pathOnly" type="checkbox" />仅看路径
@@ -922,9 +927,9 @@ watch([normalized, selected, showAllEdgeLabels, pathFrom, pathTo, hopDepth, acti
           <template v-if="pathResult.state === 'found'">
             <div class="ikg-path-chain">
               <template v-for="(n, idx) in pathResult.nodes" :key="n.id">
-                <button type="button" class="ikg-chain-node" @click="selectNode(n)">
+                <button type="button" class="ikg-chain-node" :title="nodeTitle(n)" @click="selectNode(n)">
                   <span class="ikg-dot" :style="{ background: themeForType(n.type).main }" />
-                  {{ n.label }}
+                  {{ nodeDisplayLabel(n) }}
                 </button>
                 <span v-if="idx < pathResult.nodes.length - 1" class="ikg-chain-sep">→</span>
               </template>
@@ -937,7 +942,7 @@ watch([normalized, selected, showAllEdgeLabels, pathFrom, pathTo, hopDepth, acti
               <div v-for="(edge, idx) in pathResult.edges" :key="edge.id" class="ikg-hop-card">
                 <div class="ikg-hop-title">
                   <span class="ikg-hop-num">{{ idx + 1 }}</span>
-                  <strong>{{ pathResult.nodes[idx].label }} — {{ pathResult.nodes[idx + 1].label }}</strong>
+                  <strong>{{ nodeDisplayLabel(pathResult.nodes[idx]) }} — {{ nodeDisplayLabel(pathResult.nodes[idx + 1]) }}</strong>
                 </div>
                 <p class="ikg-hop-rel">{{ edge.label }}</p>
                 <div v-if="edge.sources?.length" class="ikg-source-chips">
@@ -1014,12 +1019,13 @@ watch([normalized, selected, showAllEdgeLabels, pathFrom, pathTo, hopDepth, acti
               :key="`${item.edge.id}-${idx}`"
               type="button"
               class="ikg-neighbor-row"
+              :title="nodeTitle(item.other)"
               @click="selectNode(item.other)"
             >
               <span class="ikg-rel-tag">{{ item.relation }}</span>
               <span class="ikg-nb-target">
                 <span class="ikg-dot" :style="{ background: themeForType(item.other.type).main }" />
-                <strong>{{ item.other.label }}</strong>
+                <strong>{{ nodeDisplayLabel(item.other) }}</strong>
                 <small>{{ item.other.type }}</small>
               </span>
             </button>
@@ -1052,12 +1058,12 @@ watch([normalized, selected, showAllEdgeLabels, pathFrom, pathTo, hopDepth, acti
             <button type="button" class="ikg-text-btn" @click="clearSelection">返回概览</button>
           </header>
           <div class="ikg-edge-endpoints">
-            <button type="button" class="ikg-chain-node" @click="selectNode(nodesById.get(selected.record.source))">
-              {{ nodesById.get(selected.record.source)?.label }}
+            <button type="button" class="ikg-chain-node" :title="nodeTitle(nodesById.get(selected.record.source))" @click="selectNode(nodesById.get(selected.record.source))">
+              {{ nodeDisplayLabel(nodesById.get(selected.record.source)) }}
             </button>
             <span aria-hidden="true">—</span>
-            <button type="button" class="ikg-chain-node" @click="selectNode(nodesById.get(selected.record.target))">
-              {{ nodesById.get(selected.record.target)?.label }}
+            <button type="button" class="ikg-chain-node" :title="nodeTitle(nodesById.get(selected.record.target))" @click="selectNode(nodesById.get(selected.record.target))">
+              {{ nodeDisplayLabel(nodesById.get(selected.record.target)) }}
             </button>
           </div>
           <p class="ikg-desc">{{ selected.record.label }}</p>
@@ -1095,10 +1101,11 @@ watch([normalized, selected, showAllEdgeLabels, pathFrom, pathTo, hopDepth, acti
               :key="node.id"
               type="button"
               class="ikg-hub-row"
+              :title="nodeTitle(node)"
               @click="selectNode(node)"
             >
               <span class="ikg-dot" :style="{ background: themeForType(node.type).main }" />
-              <strong>{{ node.label }}</strong>
+              <strong>{{ nodeDisplayLabel(node) }}</strong>
               <span class="ikg-hub-type">{{ node.type }}</span>
               <em class="ikg-hub-deg">{{ degreeById.get(node.id) || 0 }} 关联</em>
             </button>

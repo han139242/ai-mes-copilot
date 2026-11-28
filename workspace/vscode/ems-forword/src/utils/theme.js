@@ -10,58 +10,73 @@ const DEFAULT_VERSION_KEY = 'mes_ui_theme_default_version';
 const CURRENT_DEFAULT_VERSION = 'blue-default-20260711';
 const DEFAULT_THEME = 'blue';
 
-// 可选主题清单：key用于存储和CSS选择，preview用于主题抽屉，chart用于ECharts配色。
+const preview = {
+  header: 'var(--mes-header-bg)',
+  sidebar: 'var(--mes-sidebar)',
+  content: 'var(--mes-bg)',
+};
+const chart = { primary: '--mes-primary', data: '--mes-data' };
+
+// 缩略图使用各自作用域的 Token，与页面共享同一份色板。
 export const themeOptions = [
   {
     key: 'blue',
     name: '天蓝白',
     mode: '明亮导航',
-    preview: { header: '#fcfdff', sidebar: '#edf3fb', content: '#f0f5fc' },
-    chart: { primary: '#0b59bc', data: '#4075aa' },
+    preview,
+    chart,
   },
   {
     key: 'cream',
     name: '晴空米白',
     mode: '明亮导航',
-    preview: { header: '#fffdf8', sidebar: '#fcfaf4', content: '#f7f5ee' },
-    chart: { primary: '#176fa7', data: '#7196a9' },
+    preview,
+    chart,
   },
   {
     key: 'dark',
     name: '墨色导航',
     mode: '深色导航',
-    preview: { header: '#223544', sidebar: '#223544', content: '#f7f5ee' },
-    chart: { primary: '#176fa7', data: '#7196a9' },
+    preview,
+    chart,
   },
   {
     key: 'green',
     name: '制造绿',
     mode: '明亮导航',
-    preview: { header: '#fffdf8', sidebar: '#fcfaf4', content: '#f7f5ee' },
-    chart: { primary: '#236b52', data: '#3979bd' },
+    preview,
+    chart,
   },
   {
     key: 'orange',
     name: '工业橙',
     mode: '明亮导航',
-    preview: { header: '#fffdf8', sidebar: '#fcfaf4', content: '#f7f5ee' },
-    chart: { primary: '#95561e', data: '#347cab' },
+    preview,
+    chart,
   },
   {
     key: 'red',
     name: '企业红',
     mode: '明亮导航',
-    preview: { header: '#fffdf8', sidebar: '#fcfaf4', content: '#f7f5ee' },
-    chart: { primary: '#a23e48', data: '#287c9f' },
+    preview,
+    chart,
   },
 ];
 
 // 当前主题键是响应式状态，切换后使用它的组件会自动更新。
 export const activeThemeKey = ref(DEFAULT_THEME);
-// 根据当前键取得完整主题对象，不存在时回退第一套主题。
-export const activeTheme = computed(
-  () => themeOptions.find((item) => item.key === activeThemeKey.value) || themeOptions[0],
-);
+// 保留首页旧图表读取的 chart 字段，颜色直接取自已应用的主题。
+export const activeTheme = computed(() => {
+  const option = themeOptions.find((item) => item.key === activeThemeKey.value) || themeOptions[0];
+  const styles = getComputedStyle(document.documentElement);
+  return {
+    ...option,
+    chart: {
+      primary: styles.getPropertyValue(option.chart.primary).trim(),
+      data: styles.getPropertyValue(option.chart.data).trim(),
+    },
+  };
+});
 
 // 校验主题键是否存在，不合法的值统一回退到默认蓝色主题。
 function normalizeTheme(themeKey) {
@@ -72,8 +87,8 @@ function normalizeTheme(themeKey) {
 function applyTheme(themeKey) {
   // 将主题名写到 <html data-theme="...">，tokens.css 会据此切换整套 CSS 变量。
   const normalized = normalizeTheme(themeKey);
-  activeThemeKey.value = normalized;
   document.documentElement.dataset.theme = normalized;
+  activeThemeKey.value = normalized;
   return normalized;
 }
 
@@ -83,13 +98,10 @@ export function initTheme() {
   let storedTheme = DEFAULT_THEME;
   try {
     const defaultVersion = localStorage.getItem(DEFAULT_VERSION_KEY);
-    const persistedTheme = localStorage.getItem(STORAGE_KEY);
+    storedTheme = normalizeTheme(localStorage.getItem(STORAGE_KEY));
     if (defaultVersion !== CURRENT_DEFAULT_VERSION) {
-      storedTheme = !persistedTheme || persistedTheme === 'dark' ? DEFAULT_THEME : persistedTheme;
       localStorage.setItem(STORAGE_KEY, storedTheme);
       localStorage.setItem(DEFAULT_VERSION_KEY, CURRENT_DEFAULT_VERSION);
-    } else {
-      storedTheme = persistedTheme || DEFAULT_THEME;
     }
   } catch {
     // 浏览器禁用localStorage时继续使用当前默认主题。

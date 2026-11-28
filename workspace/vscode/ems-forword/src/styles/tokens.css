@@ -1,81 +1,178 @@
-/* AI-MES visual system: quiet surfaces, clear hierarchy, one action colour.
-   Theme keys remain stable so existing preferences continue to work. */
-:root {
-  --mes-primary: #176fa7;
-  --mes-primary-hover: #105b8c;
-  --mes-primary-active: #0d4b75;
-  --mes-primary-soft: #eef5f8;
-  --mes-primary-border: #cbdfe9;
-  --mes-primary-rgb: 23 111 167;
-  --mes-accent: #7196a9;
-  --mes-accent-hover: #307fab;
-  --mes-accent-soft: #eef5f8;
-  --mes-accent-border: #cbdfe9;
-  --mes-accent-rgb: 75 154 195;
-  --mes-header-bg: #fffdf8;
+/* ==========================================================================
+   AI-MES Copilot Design System Tokens v2.0
+   Precision Industrial Workspace — Quiet Surfaces, Tabular Data, Semantic Clarity
+   ========================================================================== */
+
+:root,
+:root[data-theme='blue'],
+.theme-layout-preview {
+  /* 1. Brand & Action (默认：工业精密钴蓝) */
+  --mes-primary: #1456b8;
+  --mes-primary-hover: #0f4596;
+  --mes-primary-active: #0b3575;
+  --mes-primary-soft: #edf4ff;
+  --mes-primary-soft-hover: #dceaff;
+  --mes-primary-border: #bfd6f6;
+  --mes-primary-rgb: 20 86 184;
+
+  --mes-accent: #3b6ea5;
+  --mes-accent-hover: #2c5787;
+  --mes-accent-soft: #eef4fa;
+  --mes-accent-border: #c9d9eb;
+  --mes-accent-rgb: 59 110 165;
+
+  /* 2. Neutral Surfaces (四级表面明度阶梯：画布 < 侧栏/次表面 < 卡片表面 < 浮层) */
+  --mes-bg: #f3f5f8;                /* L0: 页面画布底色 */
+  --mes-surface-muted: #f7f9fc;     /* L1: 表头/查询条/次级分区 */
+  --mes-surface: #ffffff;           /* L2: 主内容卡片/表格/表单容器 */
+  --mes-surface-elevated: #ffffff;  /* L3: 弹窗/抽屉/下拉浮层 */
+  --mes-surface-hover: #f1f5f9;     /* 通用列表/按钮悬停底色 */
+
+  /* 3. Borders (三级描边强度) */
+  --mes-border-subtle: #e8edf3;     /* 表格内横线/极轻分隔 */
+  --mes-border: #dce3ec;            /* 标准卡片/面板/输入框描边 */
+  --mes-border-strong: #bcc8d8;     /* 悬停/强调边界 */
+
+  /* 4. Typography Colors (WCAG AA >= 4.5:1) */
+  --mes-text: #111927;              /* 主标题/正文/核心KPI数值 (对比度 ~16:1) */
+  --mes-text-secondary: #435061;    /* 次要说明/表头/表单标签 (对比度 ~7.8:1) */
+  --mes-text-muted: #64748b;        /* 辅助提示/时间/占位符 (对比度 ~4.7:1) */
+  --mes-text-inverse: #ffffff;      /* 深色按钮/深色导航反白文字 */
+
+  /* 5. Shell: Header, Sidebar, Tabs */
+  --mes-header-bg: #ffffff;
   --mes-header-bg-image: none;
-  --mes-header-hover: #edf5f9;
-  --mes-header-text: #343b3e;
-  --mes-header-muted: #687174;
-  --mes-header-border: #e5e3db;
-  --mes-header-control-bg: #faf8f1;
-  --mes-header-control-text: #646c6f;
-  --mes-header-divider: #e5e3db;
-  --mes-brand-bg: #fcfaf4;
-  --mes-sidebar: #fcfaf4;
-  --mes-sidebar-raised: #f2f1eb;
-  --mes-sidebar-text: #5e6669;
-  --mes-sidebar-muted: #687276;
-  --mes-sidebar-border: #e6e3db;
-  --mes-sidebar-active: #edf4f7;
-  --mes-sidebar-active-text: #236a93;
-  --mes-sidebar-featured: #f3f6f6;
-  --mes-sidebar-featured-border: #d8e2e7;
-  --mes-sidebar-group: #687276;
+  --mes-header-hover: #f1f5f9;
+  --mes-header-text: #111927;
+  --mes-header-muted: #5a687a;
+  --mes-header-border: #dce3ec;
+  --mes-header-control-bg: #f4f6fa;
+  --mes-header-control-text: #435061;
+  --mes-header-divider: #dce3ec;
+
+  --mes-brand-bg: #f8fafc;
+  --mes-sidebar: #f8fafc;
+  --mes-sidebar-raised: #eef2f7;
+  --mes-sidebar-text: #374455;
+  --mes-sidebar-muted: #64748b;
+  --mes-sidebar-border: #dce3ec;
+  --mes-sidebar-active: var(--mes-primary-soft);
+  --mes-sidebar-active-text: var(--mes-primary);
+  --mes-sidebar-featured: #f1f6fd;
+  --mes-sidebar-featured-border: var(--mes-primary-border);
+  --mes-sidebar-group: #64748b;
+
+  --mes-tabs-bg: #f8fafc;
+  --mes-tab-surface: #ffffff;
+  --mes-tab-hover: #eef2f7;
+
   --mes-command-bg: #ffffff;
-  --mes-command-border: #e5e3db;
-  --mes-command-accent: #176fa7;
-  --mes-data: #7196a9;
-  --mes-data-soft: #eef5f8;
-  --mes-success: #23734f;
-  --mes-success-soft: #edf7f0;
-  --mes-warning: #996313;
-  --mes-warning-soft: #fff7e7;
-  --mes-danger: #bd4247;
-  --mes-danger-soft: #fceff0;
-  --mes-info: #62716a;
-  --mes-info-soft: #f0f3f1;
-  --mes-bg: #f7f5ee;
-  --mes-surface: #fffefa;
-  --mes-surface-muted: #faf9f5;
-  --mes-tabs-bg: #fffdf8;
-  --mes-tab-surface: #eef5f8;
-  --mes-border: #e6e4dd;
-  --mes-border-strong: #c8d4db;
-  --mes-text: #343b3e;
-  --mes-text-secondary: #5e6669;
-  --mes-text-muted: #687276;
-  --mes-shadow-sm: 0 2px 6px rgb(35 59 78 / 3%);
-  --mes-shadow-md: 0 16px 48px rgb(35 59 78 / 12%);
-  --mes-shadow-glow: 0 0 0 3px rgb(var(--mes-primary-rgb) / 10%);
-  --mes-radius-sm: 6px;
-  --mes-radius: 10px;
-  --mes-radius-lg: 14px;
-  --mes-sidebar-width: 232px;
-  --mes-sidebar-collapsed-width: 66px;
-  --mes-header-height: 64px;
-  --mes-tabs-height: 44px;
-  --mes-gap: 20px;
-  --mes-page-padding: 24px 28px 28px;
-  --mes-content-inset: 52px;
-  --mes-font: 'Microsoft YaHei', 'PingFang SC', 'Noto Sans CJK SC', Inter, 'Segoe UI', sans-serif;
-  --mes-font-small: 12px;
-  --mes-font-label: 13px;
-  --mes-font-body: 14px;
-  --mes-font-section: 16px;
+  --mes-command-border: #dce3ec;
+  --mes-command-accent: var(--mes-primary);
+
+  /* 6. Semantic & Industrial Status Colors (严禁页面私自另造状态色) */
+  --mes-success: #157a54;           /* 良品 / 已完成 / 正常运行 / 已连接 */
+  --mes-success-soft: #ecfdf3;
+  --mes-success-border: #abefc6;
+
+  --mes-warning: #b5650d;           /* 预警 / 维保 / 待确认 / 缺料提示 */
+  --mes-warning-soft: #fffaeb;
+  --mes-warning-border: #fedf89;
+
+  --mes-danger: #c43235;            /* 故障 / 停机 / 不良 / 紧急阻塞 */
+  --mes-danger-soft: #fef3f2;
+  --mes-danger-border: #fecdca;
+
+  --mes-info: #4b5d73;              /* 待机 / 草稿 / 未开始 / 中性说明 */
+  --mes-info-soft: #f2f4f7;
+  --mes-info-border: #d0d5dd;
+
+  /* 专用工业设备与工单状态语义映射 */
+  --mes-status-running: var(--mes-success);
+  --mes-status-running-bg: var(--mes-success-soft);
+  --mes-status-idle: #476c9b;
+  --mes-status-idle-bg: #eef4fb;
+  --mes-status-maintenance: var(--mes-warning);
+  --mes-status-maintenance-bg: var(--mes-warning-soft);
+  --mes-status-fault: var(--mes-danger);
+  --mes-status-fault-bg: var(--mes-danger-soft);
+  --mes-status-stopped: #64748b;
+  --mes-status-stopped-bg: #f1f5f9;
+  --mes-status-repaired: #2d8a68;
+  --mes-status-repaired-bg: #edfaf4;
+
+  /* 数据主色与图表 6 色序（色盲友好、高区分度） */
+  --mes-data: #1456b8;
+  --mes-data-soft: #edf4ff;
+  --mes-chart-1: var(--mes-primary);
+  --mes-chart-2: #2b8a8e;
+  --mes-chart-3: #d97706;
+  --mes-chart-4: #c43235;
+  --mes-chart-5: #6366f1;
+  --mes-chart-6: #64748b;
+  --mes-chart-axis: #cbd5e1;
+  --mes-chart-grid: #edf1f7;
+  --mes-chart-label: #5a687a;
+
+  /* 7. Typography Scale (全站中文严格 >= 12px) */
+  --mes-font: 'Inter', 'PingFang SC', 'Microsoft YaHei UI', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Segoe UI', sans-serif;
+  --mes-font-mono: 'JetBrains Mono', 'Cascadia Mono', 'SFMono-Regular', Consolas, 'Liberation Mono', monospace;
+
+  --mes-font-small: 12px;           /* 辅助说明/时间戳/表格次要信息/Tag文字（硬下限） */
+  --mes-font-label: 13px;           /* 表格正文/表单标签/侧栏菜单/按钮文字 */
+  --mes-font-body: 14px;            /* 正文/输入框/卡片标题 */
+  --mes-font-section: 16px;         /* 分区标题/抽屉与弹窗标题 */
+  --mes-font-page-title: 20px;      /* 页面 H1 统一主标题 */
+  --mes-font-kpi: 26px;             /* 核心指标读数 */
+
+  /* 8. Spacing Grid (严格 4px 基准) */
+  --mes-space-1: 4px;
+  --mes-space-2: 8px;
+  --mes-space-3: 12px;
+  --mes-space-4: 16px;
+  --mes-space-5: 20px;
+  --mes-space-6: 24px;
+  --mes-gap: 16px;
+  --mes-page-padding: 20px 24px 24px;
+  --mes-content-inset: 44px;
+
+  /* 9. Radius System (严格 3 档 + 胶囊，彻底消灭 3/5/7/14/20px 散值) */
+  --mes-radius-sm: 6px;             /* 按钮、输入框、Tag、小图标块、下拉项 */
+  --mes-radius: 8px;                /* 卡片、表格容器、面板、内嵌工作区 */
+  --mes-radius-lg: 12px;            /* Dialog 弹窗、浮窗 AiDock、登录主卡 */
+  --mes-radius-pill: 999px;         /* 状态圆点、徽章胶囊 */
+
+  /* 10. Elevation Shadows (克制层级，平面卡片默认无阴影) */
+  --mes-shadow-xs: 0 1px 2px rgb(15 23 42 / 5%);
+  --mes-shadow-sm: 0 2px 8px rgb(15 23 42 / 7%);
+  --mes-shadow-md: 0 12px 32px rgb(15 23 42 / 14%);
+  --mes-shadow-glow: 0 0 0 3px rgb(var(--mes-primary-rgb) / 14%);
+  --mes-chart-tooltip-shadow: 0 8px 24px rgba(15, 23, 42, 0.14);
+  --mes-table-fixed-shadow: -6px 0 12px -8px rgb(15 23 42 / 14%);
+
+  /* 11. Motion & Z-Index Layers */
+  --mes-duration-fast: 120ms;
+  --mes-duration-base: 180ms;
+  --mes-ease-standard: cubic-bezier(0.2, 0, 0, 1);
+
+  --mes-z-header: 20;
+  --mes-z-tabs: 19;
+  --mes-z-sidebar: 30;
+  --mes-z-mobile-mask: 39;
+  --mes-z-mobile-sidebar: 40;
+  --mes-z-dock: 55;
+  --mes-z-skip: 100;
+
+  /* 12. Shell Geometry */
+  --mes-sidebar-width: 228px;
+  --mes-sidebar-collapsed-width: 64px;
+  --mes-header-height: 52px;
+  --mes-tabs-height: 36px;
   --mes-touch-target: 44px;
+
+  /* 13. Element Plus Global Variable Bridge */
   --el-color-primary: var(--mes-primary);
-  --el-color-primary-light-3: color-mix(in srgb, var(--mes-primary) 70%, white);
+  --el-color-primary-light-3: color-mix(in srgb, var(--mes-primary) 72%, white);
   --el-color-primary-light-5: color-mix(in srgb, var(--mes-primary) 50%, white);
   --el-color-primary-light-7: color-mix(in srgb, var(--mes-primary) 30%, white);
   --el-color-primary-light-8: color-mix(in srgb, var(--mes-primary) 20%, white);
@@ -89,102 +186,131 @@
   --el-color-warning-light-9: var(--mes-warning-soft);
   --el-color-danger-light-9: var(--mes-danger-soft);
   --el-color-info-light-9: var(--mes-info-soft);
-  --el-border-radius-base: 7px;
-  --el-border-radius-small: 5px;
+  --el-color-success-light-8: var(--mes-success-border);
+  --el-color-warning-light-8: var(--mes-warning-border);
+  --el-color-danger-light-8: var(--mes-danger-border);
+  --el-color-info-light-8: var(--mes-info-border);
+  --el-border-radius-base: var(--mes-radius-sm);
+  --el-border-radius-small: 4px;
   --el-border-color: var(--mes-border);
-  --el-border-color-light: var(--mes-border);
+  --el-border-color-light: var(--mes-border-subtle);
+  --el-border-color-lighter: var(--mes-border-subtle);
   --el-fill-color-light: var(--mes-surface-muted);
+  --el-fill-color-lighter: var(--mes-surface-hover);
   --el-text-color-primary: var(--mes-text);
   --el-text-color-regular: var(--mes-text-secondary);
   --el-text-color-secondary: var(--mes-text-muted);
   --el-text-color-placeholder: var(--mes-text-muted);
   --el-font-family: var(--mes-font);
   --el-bg-color: var(--mes-surface);
+  --el-bg-color-overlay: var(--mes-surface-elevated);
   --el-fill-color-blank: var(--mes-surface);
 }
 
-/* The default palette carries the login's blue into the sidebar and workspace. */
-:root[data-theme='blue'] {
-  --mes-primary: #0b59bc;
-  --mes-primary-hover: #094b9e;
-  --mes-primary-active: #083b78;
-  --mes-primary-soft: #e4effe;
-  --mes-primary-border: #c3d7f2;
-  --mes-primary-rgb: 11 89 188;
-  --mes-accent: #4075aa;
-  --mes-accent-hover: #0b59bc;
-  --mes-accent-soft: #eaf2fc;
-  --mes-accent-border: #cbdcf0;
-  --mes-accent-rgb: 64 117 170;
-  --mes-header-bg: #fcfdff;
-  --mes-header-hover: #edf4ff;
-  --mes-header-text: #162e4a;
-  --mes-header-muted: #506782;
-  --mes-header-border: #d5e1ef;
-  --mes-header-control-bg: #f2f6fb;
-  --mes-header-control-text: #415a76;
-  --mes-header-divider: #d5e1ef;
-  --mes-brand-bg: #edf3fb;
-  --mes-sidebar: #edf3fb;
-  --mes-sidebar-raised: #f7faff;
-  --mes-sidebar-text: #304862;
-  --mes-sidebar-muted: #536b86;
-  --mes-sidebar-border: #d0deee;
-  --mes-sidebar-active: #dfeafe;
-  --mes-sidebar-active-text: #064b9e;
-  --mes-sidebar-featured: #e9f1fc;
-  --mes-sidebar-featured-border: #cadbf1;
-  --mes-sidebar-group: #506880;
-  --mes-command-border: #d5e1ef;
-  --mes-command-accent: #0b59bc;
-  --mes-data: #4075aa;
-  --mes-data-soft: #eaf2fc;
-  --mes-bg: #f0f5fc;
-  --mes-surface: #ffffff;
-  --mes-surface-muted: #f6f9fd;
-  --mes-tabs-bg: #fcfdff;
-  --mes-tab-surface: #e5effd;
-  --mes-border: #d5e1ef;
-  --mes-border-strong: #b9cde4;
-  --mes-text: #172f4b;
-  --mes-text-secondary: #3d5470;
-  --mes-text-muted: #526b86;
+/* 保留既有 5 个备选主题键，修复主题联动漏洞 */
+:root[data-theme='cream'],
+.theme-layout-preview[data-theme='cream'] {
+  --mes-primary: #176fa7;
+  --mes-primary-hover: #105b8c;
+  --mes-primary-active: #0d4b75;
+  --mes-primary-soft: #ecf5fa;
+  --mes-primary-soft-hover: #dcecf5;
+  --mes-primary-border: #c4dce9;
+  --mes-primary-rgb: 23 111 167;
+  --mes-bg: #f6f4ed;
+  --mes-surface: #fffefb;
+  --mes-surface-muted: #faf8f2;
+  --mes-surface-hover: #f1eee5;
+  --mes-header-bg: #fffdf8;
+  --mes-header-hover: var(--mes-surface-hover);
+  --mes-header-control-bg: var(--mes-surface-muted);
+  --mes-header-divider: var(--mes-border);
+  --mes-brand-bg: var(--mes-sidebar);
+  --mes-sidebar: #fbf9f2;
+  --mes-sidebar-raised: #f0ede4;
+  --mes-tabs-bg: #faf8f2;
+  --mes-tab-surface: var(--mes-surface-elevated);
+  --mes-tab-hover: var(--mes-surface-hover);
+  --mes-command-border: var(--mes-border);
+  --mes-border: #e4e0d5;
+  --mes-border-subtle: #eeebe2;
+  --mes-border-strong: #c8c2b4;
+  --mes-header-border: #e4e0d5;
+  --mes-sidebar-border: #e4e0d5;
+  --mes-text: #22282b;
+  --mes-text-secondary: #535c61;
+  --mes-text-muted: #6c767c;
 }
 
-/* Alternate navigation retains the same component geometry. */
-:root[data-theme='dark'] {
-  --mes-header-bg: #223544;
-  --mes-header-hover: #314959;
-  --mes-header-text: #f0f7fb;
-  --mes-header-muted: #bdcfda;
-  --mes-header-control-text: #deebf3;
-  --mes-header-control-bg: #2b4252;
-  --mes-header-divider: #425c6f;
-  --mes-header-border: #425c6f;
-  --mes-brand-bg: #223544;
-  --mes-sidebar: #223544;
-  --mes-sidebar-raised: #30495c;
-  --mes-sidebar-text: #cadbe6;
-  --mes-sidebar-muted: #adc5d5;
-  --mes-sidebar-border: #395368;
-  --mes-sidebar-active: #355971;
+:root[data-theme='dark'],
+.theme-layout-preview[data-theme='dark'] {
+  /* 深色导航 + 冷静浅灰工作台（不破坏浅色图表与业务表单可读性） */
+  --mes-header-bg: #162230;
+  --mes-header-hover: #223347;
+  --mes-header-text: #f1f5f9;
+  --mes-header-muted: #9db0c6;
+  --mes-header-control-bg: #1f2f42;
+  --mes-header-control-text: #dce6f2;
+  --mes-header-divider: #2c4057;
+  --mes-header-border: #26384d;
+  --mes-brand-bg: #162230;
+  --mes-sidebar: #162230;
+  --mes-sidebar-raised: #223347;
+  --mes-sidebar-text: #cbd8e6;
+  --mes-sidebar-muted: #8fa5be;
+  --mes-sidebar-border: #26384d;
+  --mes-sidebar-active: #274463;
   --mes-sidebar-active-text: #ffffff;
-  --mes-sidebar-featured: #30495c;
-  --mes-sidebar-featured-border: #49697f;
-  --mes-sidebar-group: #adc5d5;
+  --mes-sidebar-featured: #1d2e42;
+  --mes-sidebar-featured-border: #334e6b;
+  --mes-sidebar-group: #8fa5be;
+  --mes-tab-hover: #e5ebf3;
 }
-:root[data-theme='green'] {
-  --mes-primary: #236b52; --mes-primary-hover: #18543e; --mes-primary-active: #10412e;
-  --mes-primary-soft: #eaf5ee; --mes-primary-border: #bdd9c9; --mes-primary-rgb: 35 107 82;
+
+:root[data-theme='green'],
+.theme-layout-preview[data-theme='green'] {
+  --mes-primary: #1b6b50;
+  --mes-primary-hover: #14543e;
+  --mes-primary-active: #0e3f2e;
+  --mes-primary-soft: #eaf6f1;
+  --mes-primary-soft-hover: #d8ede4;
+  --mes-primary-border: #b8dccd;
+  --mes-primary-rgb: 27 107 80;
 }
-:root[data-theme='orange'] {
-  --mes-primary: #95561e; --mes-primary-hover: #774115; --mes-primary-active: #61320d;
-  --mes-primary-soft: #fcf2e8; --mes-primary-border: #e5cdb6; --mes-primary-rgb: 149 86 30;
+
+:root[data-theme='orange'],
+.theme-layout-preview[data-theme='orange'] {
+  --mes-primary: #a65717;
+  --mes-primary-hover: #864510;
+  --mes-primary-active: #6b350b;
+  --mes-primary-soft: #fdf3e8;
+  --mes-primary-soft-hover: #fae6d1;
+  --mes-primary-border: #ebcba9;
+  --mes-primary-rgb: 166 87 23;
 }
-:root[data-theme='red'] {
-  --mes-primary: #a23e48; --mes-primary-hover: #82303a; --mes-primary-active: #68242d;
-  --mes-primary-soft: #fbf0f1; --mes-primary-border: #e5c5c9; --mes-primary-rgb: 162 62 72;
+
+:root[data-theme='red'],
+.theme-layout-preview[data-theme='red'] {
+  --mes-primary: #a8333f;
+  --mes-primary-hover: #892630;
+  --mes-primary-active: #6d1d25;
+  --mes-primary-soft: #fcf0f1;
+  --mes-primary-soft-hover: #f8dfe2;
+  --mes-primary-border: #e8bfc4;
+  --mes-primary-rgb: 168 51 63;
 }
+
+/* 彩色主题的重点项和数据沿用自身主色，工作区保持统一的中性层次。 */
+:is(:root, .theme-layout-preview):is([data-theme='cream'], [data-theme='green'], [data-theme='orange'], [data-theme='red']) {
+  --mes-sidebar-featured: var(--mes-primary-soft);
+  --mes-data: var(--mes-primary);
+  --mes-data-soft: var(--mes-primary-soft);
+}
+
 @media (max-width: 768px) {
-  :root { --mes-page-padding: 16px 12px 20px; --mes-content-inset: 36px; }
+  :root,
+  :root[data-theme='blue'] {
+    --mes-page-padding: 14px 12px 20px;
+    --mes-content-inset: 32px;
+  }
 }

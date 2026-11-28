@@ -8,7 +8,6 @@ import { firstAccessiblePath, getModuleDefinition } from '@/config/navigation';
 const emit = defineEmits(['refresh']);
 const route = useRoute();
 const router = useRouter();
-defineProps({ compact: Boolean });
 const closingPath = ref('');
 const tabsScroll = ref();
 
@@ -103,7 +102,7 @@ watch(
 
 <template>
   <!-- 左侧循环显示已打开页面标签，右侧提供刷新和关闭其他标签操作。 -->
-  <nav class="app-tabs" :class="{ 'is-compact': compact }" aria-label="已打开页面">
+  <nav class="app-tabs" aria-label="已打开页面">
     <div ref="tabsScroll" class="tabs-scroll">
       <div v-for="tab in tabs" :key="tab.path" class="tab-item" :class="{ active: isActive(tab) }">
         <button
@@ -149,6 +148,9 @@ watch(
 <style scoped>
 /* 多页签栏样式：控制横向滚动、激活状态、关闭按钮和右侧操作区。 */
 .app-tabs {
+  position: sticky;
+  z-index: var(--mes-z-tabs);
+  top: var(--mes-header-height);
   display: flex;
   width: 100%;
   height: var(--mes-tabs-height);
@@ -156,27 +158,17 @@ watch(
   border-bottom: 1px solid var(--mes-border);
   background: var(--mes-tabs-bg);
 }
-.app-tabs.is-compact {
-  height: 40px;
-  border-bottom: 0;
-  background: transparent;
-}
-.is-compact .tabs-scroll {
-  padding: 0;
-  gap: 4px;
-}
-.is-compact .tab-item {
-  font-size: 13px;
-}
 
 .tabs-scroll {
   display: flex;
+  height: 100%;
   min-width: 0;
   flex: 1;
   align-items: center;
-  gap: 2px;
+  gap: var(--mes-space-1);
   overflow-x: auto;
-  padding: 0 10px;
+  padding: 0 var(--mes-space-3);
+  scroll-padding-inline: var(--mes-space-3);
   scrollbar-width: none;
 }
 
@@ -187,32 +179,32 @@ watch(
 .tab-item {
   position: relative;
   display: inline-flex;
-  height: 36px;
+  height: 28px;
   min-width: 82px;
   max-width: 174px;
   flex: none;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: var(--mes-space-1);
   margin: 0;
-  padding: 0 8px 0 12px;
+  padding: 0 var(--mes-space-1) 0 var(--mes-space-3);
   color: var(--mes-text-secondary);
-  border: 0;
-  border-right: 0;
-  border-radius: 6px;
+  border: 1px solid transparent;
+  border-radius: var(--mes-radius-sm);
   background: transparent;
-  font-size: 12px;
+  font-size: var(--mes-font-label);
   cursor: pointer;
 }
 
 .tab-item:hover {
   color: var(--mes-text);
-  background: rgb(255 255 255 / 62%);
+  background: var(--mes-tab-hover);
 }
 
 .tab-item.active {
   z-index: 1;
   color: var(--mes-primary);
+  border-color: var(--mes-border);
   background: var(--mes-tab-surface);
   box-shadow: none;
   font-weight: 600;
@@ -246,7 +238,7 @@ watch(
 .tab-close {
   display: inline-flex;
   width: 24px;
-  height: 28px;
+  height: 24px;
   flex: none;
   align-items: center;
   justify-content: center;
@@ -267,7 +259,7 @@ watch(
   display: flex;
   flex: none;
   align-items: center;
-  padding: 0 7px;
+  padding: 0 var(--mes-space-2);
   border-left: 1px solid var(--mes-border);
   background: transparent;
 }
@@ -281,16 +273,19 @@ watch(
 }
 
 @media (max-width: 640px) {
-  .tab-open,
-  .tab-close {
-    min-height: 36px;
-  }
-  .tab-item {
-    min-width: 94px;
+  .tabs-scroll {
+    padding-inline: var(--mes-space-2);
   }
 
   .tab-actions {
-    display: none;
+    padding: 0 var(--mes-space-1);
+  }
+}
+
+@media (pointer: coarse) {
+  .tab-close,
+  .tab-actions :deep(.el-button) {
+    min-width: var(--mes-touch-target);
   }
 }
 </style>

@@ -1,5 +1,4 @@
 <script setup>
-import { appName } from '@/config/branding';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import dayjs from 'dayjs';
@@ -7,7 +6,14 @@ import { ElNotification } from 'element-plus';
 import AppIcon from '@/components/common/AppIcon.vue';
 import ThemeDrawer from '@/components/layout/ThemeDrawer.vue';
 import { authRevision, clearAuth, getCurrentUser, isFrameworkPreview } from '@/utils/auth';
-import { firstAccessiblePath, getModuleDefinition, getNavigationItems, isNotificationRouteAccessible } from '@/config/navigation';
+import {
+  firstAccessiblePath,
+  getModuleDefinition,
+  getNavigationGroups,
+  getNavigationItems,
+  isNotificationRouteAccessible,
+  moduleCatalog,
+} from '@/config/navigation';
 import { openAiAssistant, openBusinessForm } from '@/utils/app-events';
 import { activeTheme } from '@/utils/theme';
 import { getCurrentUserInfo, logout } from '@/api/auth';
@@ -22,6 +28,7 @@ import { businessCommands, businessCommandsState, loadBusinessCommands } from '@
 // 顶部栏负责菜单开关、全局搜索、通知、全屏、主题和用户退出。
 defineProps({
   mobile: { type: Boolean, default: false },
+  navigationExpanded: { type: Boolean, default: true },
 });
 
 // toggle事件通知父布局切换桌面侧栏或移动端菜单。
@@ -96,6 +103,15 @@ const breadcrumbTitle = computed(() => {
     return getModuleDefinition(route.params.moduleKey).title;
   }
   return route.meta.title || '首页';
+});
+const breadcrumbModule = computed(() => {
+  const domain = route.path.split('/')[1];
+  const parent =
+    moduleCatalog[domain]?.title ||
+    getNavigationGroups().find(({ items }) =>
+      items.some((item) => item.path === route.path || (item.key && item.key === route.params.moduleKey)),
+    )?.label;
+  return parent === breadcrumbTitle.value ? '' : parent;
 });
 
 const searchScopes = computed(() => [
@@ -612,18 +628,26 @@ onBeforeUnmount(() => {
   <!-- 顶部栏包含菜单开关、面包屑、全局搜索、AI、通知、主题、全屏和用户菜单。 -->
   <header class="app-header">
     <div class="header-left">
-      <el-tooltip content="展开或收起导航" placement="bottom">
-        <el-button class="header-icon-button" text aria-label="展开或收起导航" @click="emit('toggle')">
+      <el-tooltip content="展开或收起导航" placement="bottom" :disabled="mobile">
+        <el-button
+          class="header-icon-button"
+          text
+          aria-label="展开或收起导航"
+          aria-controls="mes-sidebar"
+          :aria-expanded="navigationExpanded"
+          @click="emit('toggle')"
+        >
           <AppIcon name="menu" :size="20" />
         </el-button>
       </el-tooltip>
 
-      <div v-if="$slots.navigation" v-show="!mobile" class="header-navigation"><slot name="navigation" /></div>
-      <div v-if="mobile || !$slots.navigation" class="breadcrumb">
-        <span>{{ appName }}</span>
-        <AppIcon name="right" :size="14" />
-        <strong>{{ breadcrumbTitle }}</strong>
-      </div>
+      <nav class="breadcrumb" aria-label="当前位置">
+        <template v-if="breadcrumbModule">
+          <span class="breadcrumb-module">{{ breadcrumbModule }}</span>
+          <span class="breadcrumb-separator" aria-hidden="true">/</span>
+        </template>
+        <strong :title="breadcrumbTitle" aria-current="page">{{ breadcrumbTitle }}</strong>
+      </nav>
     </div>
 
     <div class="header-actions">
@@ -636,104 +660,104 @@ onBeforeUnmount(() => {
         @click="openSearch"
       >
         <AppIcon name="search" :size="17" />
-        <span>搜索或办理</span>
+        <span>搜索页面或办理…</span>
+        <kbd aria-hidden="true">Ctrl Shift K</kbd>
       </button>
 
-      <div class="header-clock">
-        <strong>{{ timeText }}</strong>
-        <span>{{ dateText }}</span>
-      </div>
-
-      <el-tooltip :content="fullscreenActive ? fullscreenLabel : '进入网页全屏 · 窗口全屏用 F11'" placement="bottom">
-        <el-button
-          class="header-icon-button hide-mobile"
-          text
-          :aria-label="fullscreenLabel"
-          :aria-pressed="fullscreenActive"
-          :disabled="fullscreenPending"
-          @click="toggleFullscreen"
+      <div v-if="canViewNotifications || canViewAlerts" class="header-action-group" role="group" aria-label="运营态势">
+        <el-popover
+          v-if="canViewNotifications"
+          v-model:visible="notificationOpen"
+          placement="bottom"
+          width="min(340px, calc(100vw - 24px))"
+          trigger="click"
+          popper-class="notification-popover"
         >
-          <AppIcon name="fullscreen" :size="18" />
-        </el-button>
-      </el-tooltip>
+          <template #reference>
+            <el-badge
+              class="notification-badge"
+              :value="unreadNotificationCount"
+              :max="99"
+              :hidden="unreadNotificationCount === 0"
+            >
+              <el-button class="header-icon-button" text aria-label="消息中心">
+                <AppIcon name="bell" :size="18" />
+              </el-button>
+            </el-badge>
+          </template>
+          <div class="notification-head">
+            <strong>消息中心</strong>
+            <span>{{ unreadNotificationCount ? `${unreadNotificationCount} 条未读` : '暂无未读' }}</span>
+          </div>
+          <div v-if="notificationLoading" class="notification-empty">正在刷新消息</div>
+          <div v-else-if="recentNotifications.length" class="notification-preview-list">
+            <button
+              v-for="item in recentNotifications"
+              :key="item.recipientId"
+              type="button"
+              class="notification-preview-item"
+              @click="openNotification(item)"
+            >
+              <span class="notification-preview-dot" :class="`is-${String(item.severity || 'INFO').toLowerCase()}`" />
+              <span class="notification-preview-copy">
+                <strong>{{ item.title }}</strong>
+                <span>{{ item.summary || item.bizNo || '业务状态已更新' }}</span>
+                <small>{{ categoryLabel(item.category) }} · {{ notificationTime(item.occurredTime) }}</small>
+              </span>
+              <AppIcon name="right" :size="14" />
+            </button>
+            <el-button class="notification-center-action" text @click="openNotificationCenter">
+              查看全部消息
+              <AppIcon name="right" :size="14" />
+            </el-button>
+          </div>
+          <div v-else class="notification-empty">
+            <span>暂无未读消息</span>
+            <el-button text @click="openNotificationCenter">查看消息中心</el-button>
+          </div>
+        </el-popover>
 
-      <el-tooltip :content="`界面主题：${activeTheme.name}`" placement="bottom">
-        <el-button class="header-icon-button header-secondary" text aria-label="界面主题" @click="themeOpen = true">
-          <AppIcon name="palette" :size="18" />
-        </el-button>
-      </el-tooltip>
-
-      <el-popover
-        v-if="canViewNotifications"
-        v-model:visible="notificationOpen"
-        placement="bottom"
-        :width="340"
-        trigger="click"
-        popper-class="notification-popover"
-      >
-        <template #reference>
+        <el-tooltip v-if="canViewAlerts" content="预警中心" placement="bottom" :disabled="mobile">
           <el-badge
-            class="notification-badge"
-            :value="unreadNotificationCount"
+            class="notification-badge compact-heading-control"
+            :value="alertBadgeCount"
             :max="99"
-            :hidden="unreadNotificationCount === 0"
+            :hidden="alertBadgeCount === 0"
+            :type="alertPending.critical > 0 ? 'danger' : 'warning'"
           >
-            <el-button class="header-icon-button" text aria-label="消息中心">
-              <AppIcon name="bell" :size="18" />
+            <el-button class="header-icon-button" text aria-label="预警中心" @click="router.push('/ai/alert')">
+              <AppIcon name="alert" :size="18" />
             </el-button>
           </el-badge>
-        </template>
-        <div class="notification-head">
-          <strong>消息中心</strong>
-          <span>{{ unreadNotificationCount ? `${unreadNotificationCount} 条未读` : '暂无未读' }}</span>
-        </div>
-        <div v-if="notificationLoading" class="notification-empty">正在刷新消息</div>
-        <div v-else-if="recentNotifications.length" class="notification-preview-list">
-          <button
-            v-for="item in recentNotifications"
-            :key="item.recipientId"
-            type="button"
-            class="notification-preview-item"
-            @click="openNotification(item)"
+        </el-tooltip>
+      </div>
+
+      <div class="header-action-group" role="group" aria-label="工作区工具">
+        <el-tooltip v-if="canUseAi" content="AI 工作台" placement="bottom" :disabled="mobile">
+          <el-button class="header-icon-button header-assistant" text aria-label="AI 工作台" @click="openAiAssistant">
+            <AppIcon name="bot" :size="18" />
+          </el-button>
+        </el-tooltip>
+        <el-tooltip :content="`界面主题：${activeTheme.name}`" placement="bottom" :disabled="mobile">
+          <el-button class="header-icon-button compact-heading-control" text aria-label="界面主题" @click="themeOpen = true">
+            <AppIcon name="palette" :size="18" />
+          </el-button>
+        </el-tooltip>
+        <el-tooltip :content="fullscreenActive ? fullscreenLabel : '进入网页全屏 · 窗口全屏用 F11'" placement="bottom">
+          <el-button
+            class="header-icon-button header-fullscreen"
+            text
+            :aria-label="fullscreenLabel"
+            :aria-pressed="fullscreenActive"
+            :disabled="fullscreenPending"
+            @click="toggleFullscreen"
           >
-            <span class="notification-preview-dot" :class="`is-${String(item.severity || 'INFO').toLowerCase()}`" />
-            <span class="notification-preview-copy">
-              <strong>{{ item.title }}</strong>
-              <span>{{ item.summary || item.bizNo || '业务状态已更新' }}</span>
-              <small>{{ categoryLabel(item.category) }} · {{ notificationTime(item.occurredTime) }}</small>
-            </span>
-            <AppIcon name="right" :size="14" />
-          </button>
-          <el-button class="notification-center-action" text @click="openNotificationCenter">
-            查看全部消息
-            <AppIcon name="right" :size="14" />
+            <AppIcon name="fullscreen" :size="18" />
           </el-button>
-        </div>
-        <div v-else class="notification-empty">
-          <span>暂无未读消息</span>
-          <el-button text @click="openNotificationCenter">查看消息中心</el-button>
-        </div>
-      </el-popover>
+        </el-tooltip>
+      </div>
 
-      <el-tooltip v-if="canViewAlerts" content="预警中心" placement="bottom">
-        <el-badge
-          class="notification-badge header-secondary"
-          :value="alertBadgeCount"
-          :max="99"
-          :hidden="alertBadgeCount === 0"
-          :type="alertPending.critical > 0 ? 'danger' : 'warning'"
-        >
-          <el-button class="header-icon-button" text aria-label="预警中心" @click="router.push('/ai/alert')">
-            <AppIcon name="alert" :size="18" />
-          </el-button>
-        </el-badge>
-      </el-tooltip>
-
-      <el-tooltip v-if="canUseAi" content="AI 工作台" placement="bottom">
-        <el-button class="header-icon-button header-secondary" text aria-label="AI 工作台" @click="openAiAssistant">
-          <AppIcon name="bot" :size="18" />
-        </el-button>
-      </el-tooltip>
+      <time class="header-clock mes-num" :datetime="timeText" :title="dateText">{{ timeText }}</time>
 
       <el-dropdown trigger="click" @command="handleCommand">
         <button class="user-entry" type="button" :aria-label="`账号菜单 · ${displayName}`">
@@ -842,15 +866,15 @@ onBeforeUnmount(() => {
 /* 顶部栏样式：控制桌面/移动布局、搜索弹窗、通知下拉和用户操作区域。 */
 .app-header {
   position: sticky;
-  z-index: 20;
+  z-index: var(--mes-z-header);
   top: 0;
   display: flex;
   width: 100%;
   height: var(--mes-header-height);
   align-items: center;
   justify-content: space-between;
-  gap: 20px;
-  padding: 0 20px 0 12px;
+  gap: var(--mes-space-4);
+  padding: 0 var(--mes-space-5) 0 var(--mes-space-3);
   color: var(--mes-header-text);
   border-bottom: 1px solid var(--mes-header-border);
   background: var(--mes-header-bg);
@@ -858,6 +882,7 @@ onBeforeUnmount(() => {
 
 .header-left,
 .header-actions,
+.header-action-group,
 .breadcrumb,
 .user-entry,
 .global-search {
@@ -868,21 +893,25 @@ onBeforeUnmount(() => {
 .header-left {
   min-width: 0;
   flex: 1;
-  gap: 10px;
-}
-.header-navigation {
-  min-width: 0;
-  flex: 1;
+  gap: var(--mes-space-2);
 }
 
 .header-actions {
   flex: none;
-  gap: 7px;
+  gap: var(--mes-space-2);
+}
+
+.header-action-group {
+  gap: var(--mes-space-1);
+  padding-inline-start: var(--mes-space-2);
+  border-inline-start: 1px solid var(--mes-header-divider);
 }
 
 .header-icon-button.el-button {
-  width: 38px;
-  height: 38px;
+  width: 34px;
+  height: 34px;
+  flex: none;
+  margin: 0;
   padding: 0;
   color: var(--mes-header-text);
 }
@@ -892,31 +921,48 @@ onBeforeUnmount(() => {
   background: var(--mes-header-hover);
 }
 
+.header-assistant.el-button {
+  color: var(--mes-header-text);
+  border: 1px solid var(--mes-sidebar-featured-border);
+  border-radius: var(--mes-radius-pill);
+  background: var(--mes-sidebar-featured);
+}
+
+.header-assistant.el-button:hover {
+  border-color: var(--mes-primary);
+}
+
 .breadcrumb {
   min-width: 0;
-  gap: 7px;
+  gap: var(--mes-space-2);
   color: var(--mes-header-muted);
-  font-size: 13px;
+  font-size: var(--mes-font-label);
+}
+
+.breadcrumb-module,
+.breadcrumb-separator {
+  flex: none;
+  white-space: nowrap;
 }
 
 .breadcrumb strong {
   overflow: hidden;
   color: var(--mes-header-text);
-  font-size: 13.5px;
   font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .global-search {
-  width: 172px;
+  width: 210px;
   height: 32px;
-  gap: 8px;
-  padding: 0 10px;
+  gap: var(--mes-space-1);
+  padding: 0 var(--mes-space-2);
   color: var(--mes-header-control-text);
   border: 1px solid var(--mes-header-border);
-  border-radius: 6px;
+  border-radius: var(--mes-radius-sm);
   background: var(--mes-header-control-bg);
+  font-size: var(--mes-font-small);
   cursor: pointer;
 }
 
@@ -927,37 +973,36 @@ onBeforeUnmount(() => {
 }
 
 .global-search span {
-  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.global-search kbd {
+  flex: none;
+  margin-inline-start: auto;
+  padding: 0 var(--mes-space-1);
+  border: 1px solid var(--mes-header-border);
+  border-radius: var(--mes-radius-sm);
+  background: var(--mes-header-bg);
+  font: inherit;
+  white-space: nowrap;
 }
 
 .header-clock {
-  display: flex;
-  height: 34px;
-  min-width: 70px;
-  flex-direction: column;
-  align-items: flex-end;
-  justify-content: center;
-  margin: 0 8px;
-  line-height: 1.15;
-}
-
-.header-clock strong {
-  color: var(--mes-header-text);
-  font-size: 15px;
-  font-variant-numeric: tabular-nums;
-}
-
-.header-clock span {
-  margin-top: 3px;
+  display: none;
+  padding-inline: var(--mes-space-1);
   color: var(--mes-header-muted);
-  font-size: 10px;
+  font-family: var(--mes-font-mono);
+  font-size: var(--mes-font-small);
+  font-variant-numeric: tabular-nums;
 }
 
 .user-entry {
   min-width: 132px;
-  height: 44px;
-  gap: 9px;
-  padding: 3px 5px 3px 8px;
+  height: var(--mes-touch-target);
+  gap: var(--mes-space-2);
+  padding: 0 var(--mes-space-1) 0 var(--mes-space-2);
   color: var(--mes-header-text);
   border: 0;
   border-left: 1px solid var(--mes-header-divider);
@@ -965,18 +1010,22 @@ onBeforeUnmount(() => {
   cursor: pointer;
 }
 
+.user-entry:hover {
+  background: var(--mes-header-hover);
+}
+
 .user-avatar {
   display: inline-flex;
-  width: 30px;
-  height: 30px;
+  width: 28px;
+  height: 28px;
   flex: none;
   align-items: center;
   justify-content: center;
   color: var(--mes-header-text);
   border: 1px solid var(--mes-header-border);
-  border-radius: 50%;
+  border-radius: var(--mes-radius-pill);
   background: var(--mes-header-control-bg);
-  font-size: 11.5px;
+  font-size: var(--mes-font-small);
   font-weight: 500;
 }
 
@@ -992,34 +1041,33 @@ onBeforeUnmount(() => {
 .user-copy strong {
   max-width: 78px;
   overflow: hidden;
-  font-size: 12.5px;
+  font-size: var(--mes-font-label);
   font-weight: 500;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .user-copy small {
-  margin-top: 3px;
   color: var(--mes-header-muted);
-  font-size: 10px;
+  font-size: var(--mes-font-small);
 }
 
 .notification-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding-bottom: 10px;
+  padding-bottom: var(--mes-space-2);
   border-bottom: 1px solid var(--mes-border);
 }
 
 .notification-head strong {
-  font-size: 13px;
+  font-size: var(--mes-font-label);
 }
 
 .notification-head span,
 .notification-empty {
   color: var(--mes-text-muted);
-  font-size: 11px;
+  font-size: var(--mes-font-small);
 }
 
 .notification-badge {
@@ -1029,17 +1077,22 @@ onBeforeUnmount(() => {
 .notification-badge :deep(.el-badge__content) {
   top: 7px;
   right: 7px;
-  min-width: 17px;
-  height: 17px;
-  padding: 0 4px;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 var(--mes-space-1);
   border: 2px solid var(--mes-header-bg);
   background: var(--mes-danger);
-  font-size: 9px;
-  line-height: 13px;
+  font-family: var(--mes-font-mono);
+  font-size: var(--mes-font-small);
+  line-height: 1;
+}
+
+.notification-badge :deep(.el-badge__content--warning) {
+  background: var(--mes-warning);
 }
 
 .notification-preview-list {
-  padding-top: 8px;
+  padding-top: var(--mes-space-2);
 }
 
 .notification-preview-item {
@@ -1048,14 +1101,14 @@ onBeforeUnmount(() => {
   min-height: 68px;
   grid-template-columns: 8px minmax(0, 1fr) auto;
   align-items: center;
-  gap: 10px;
-  padding: 9px 4px;
+  gap: var(--mes-space-2);
+  padding: var(--mes-space-2) var(--mes-space-1);
   color: var(--mes-text-secondary);
   border: 0;
-  border-bottom: 1px solid var(--el-border-color-light);
+  border-bottom: 1px solid var(--mes-border-subtle);
   background: transparent;
   font: inherit;
-  font-size: 12px;
+  font-size: var(--mes-font-small);
   text-align: left;
   cursor: pointer;
 }
@@ -1067,7 +1120,7 @@ onBeforeUnmount(() => {
 .notification-preview-dot {
   width: 7px;
   height: 7px;
-  border-radius: 50%;
+  border-radius: var(--mes-radius-pill);
   background: var(--mes-info);
 }
 
@@ -1084,7 +1137,7 @@ onBeforeUnmount(() => {
   display: flex;
   min-width: 0;
   flex-direction: column;
-  gap: 3px;
+  gap: var(--mes-space-1);
 }
 
 .notification-preview-copy strong,
@@ -1096,24 +1149,24 @@ onBeforeUnmount(() => {
 
 .notification-preview-copy strong {
   color: var(--mes-text);
-  font-size: 12px;
+  font-size: var(--mes-font-label);
 }
 
 .notification-preview-copy span {
   color: var(--mes-text-secondary);
-  font-size: 11px;
+  font-size: var(--mes-font-small);
 }
 
 .notification-preview-copy small {
   color: var(--mes-text-muted);
-  font-size: 9px;
+  font-size: var(--mes-font-small);
 }
 
 .notification-center-action.el-button {
   width: 100%;
   height: 36px;
-  gap: 5px;
-  margin-top: 6px;
+  gap: var(--mes-space-1);
+  margin-top: var(--mes-space-2);
   border-radius: var(--mes-radius-sm);
 }
 
@@ -1121,8 +1174,8 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   flex-direction: column;
-  gap: 4px;
-  padding: 34px 0 24px;
+  gap: var(--mes-space-1);
+  padding: var(--mes-space-6) 0;
   text-align: center;
 }
 
@@ -1130,29 +1183,30 @@ onBeforeUnmount(() => {
   display: flex;
   max-height: min(56vh, 480px);
   flex-direction: column;
-  gap: 4px;
-  margin-top: 8px;
+  gap: var(--mes-space-1);
+  margin-top: var(--mes-space-2);
   overflow-y: auto;
 }
 .navigation-search-input {
   display: flex;
   min-height: 46px;
   align-items: center;
-  gap: 10px;
-  padding: 0 12px;
+  gap: var(--mes-space-2);
+  padding: 0 var(--mes-space-3);
   color: var(--mes-text-secondary);
-  border: 1px solid var(--mes-border);
+  border: 1px solid var(--mes-command-border);
   border-radius: var(--mes-radius-sm);
-  background: var(--mes-surface);
+  background: var(--mes-command-bg);
 }
 .navigation-search-input:focus-within {
-  border-color: var(--mes-primary);
-  outline: 2px solid var(--mes-primary-soft);
+  border-color: var(--mes-command-accent);
+  outline: 2px solid var(--mes-command-accent);
+  outline-offset: 2px;
 }
 .navigation-search-input input {
   width: 100%;
   min-width: 0;
-  min-height: 44px;
+  min-height: var(--mes-touch-target);
   padding: 0;
   color: var(--mes-text);
   border: 0;
@@ -1166,14 +1220,14 @@ onBeforeUnmount(() => {
 
 .search-scopes {
   display: flex;
-  gap: 6px;
-  margin-top: 12px;
-  padding-bottom: 8px;
+  gap: var(--mes-space-1);
+  margin-top: var(--mes-space-3);
+  padding-bottom: var(--mes-space-2);
   border-bottom: 1px solid var(--mes-border);
 }
 .search-scopes button {
   min-height: 36px;
-  padding: 4px 12px;
+  padding: var(--mes-space-1) var(--mes-space-3);
   color: var(--mes-text-secondary);
   border: 1px solid transparent;
   border-radius: var(--mes-radius-sm);
@@ -1192,8 +1246,8 @@ onBeforeUnmount(() => {
   min-height: 46px;
   grid-template-columns: 34px minmax(0, 1fr) auto 15px;
   align-items: center;
-  gap: 10px;
-  padding: 5px 10px;
+  gap: var(--mes-space-2);
+  padding: var(--mes-space-1) var(--mes-space-2);
   color: var(--mes-text);
   border: 0;
   border-radius: var(--mes-radius-sm);
@@ -1209,30 +1263,30 @@ onBeforeUnmount(() => {
 }
 
 .search-section-label {
-  margin: 12px 0 0;
+  margin: var(--mes-space-3) 0 0;
   color: var(--mes-text-secondary);
-  font-size: 12px;
+  font-size: var(--mes-font-small);
 }
 .search-result-copy {
   display: flex;
   min-width: 0;
   flex-direction: column;
-  gap: 3px;
+  gap: var(--mes-space-1);
 }
 .search-result-copy strong {
-  font-size: 14px;
+  font-size: var(--mes-font-body);
   font-weight: 600;
 }
 .search-result-copy small {
   overflow: hidden;
   color: var(--mes-text-secondary);
-  font-size: 12px;
+  font-size: var(--mes-font-small);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .search-result-kind {
   color: var(--mes-text-secondary);
-  font-size: 12px;
+  font-size: var(--mes-font-small);
   white-space: nowrap;
 }
 .search-results button > :last-child {
@@ -1242,20 +1296,20 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
-  padding: 12px 10px;
+  gap: var(--mes-space-2);
+  padding: var(--mes-space-3) var(--mes-space-2);
   color: var(--mes-text-secondary);
   font-size: var(--mes-font-label);
 }
 .search-keyboard-hint {
   display: flex;
   justify-content: space-between;
-  gap: 12px;
-  margin-top: 14px;
-  padding-top: 12px;
+  gap: var(--mes-space-3);
+  margin-top: var(--mes-space-3);
+  padding-top: var(--mes-space-3);
   border-top: 1px solid var(--mes-border);
   color: var(--mes-text-secondary);
-  font-size: 12px;
+  font-size: var(--mes-font-small);
 }
 .search-keyboard-hint kbd {
   font: inherit;
@@ -1278,60 +1332,91 @@ onBeforeUnmount(() => {
 }
 
 .search-empty {
-  padding: 30px 0;
+  padding: var(--mes-space-6) 0;
   color: var(--mes-text-secondary);
   text-align: center;
 }
 
-@media (max-width: 1500px) {
+@media (min-width: 1600px) {
   .header-clock {
+    display: inline;
+  }
+}
+
+@media (max-width: 1180px) {
+  .global-search > span,
+  .global-search > kbd {
+    display: none;
+  }
+
+  .global-search {
+    width: 36px;
+    justify-content: center;
+    padding: 0;
+  }
+}
+
+@media (max-width: 1024px) {
+  .header-fullscreen {
     display: none;
   }
 }
-@media (max-width: 1180px) {
-  .global-search > span,
-  .header-clock,
+
+@media (max-width: 640px) {
+  .app-header {
+    gap: var(--mes-space-1);
+    padding-inline: var(--mes-space-2);
+  }
+
+  .header-left,
+  .header-actions {
+    gap: var(--mes-space-1);
+  }
+
+  .header-action-group {
+    gap: 0;
+    padding-inline-start: 0;
+    border-inline-start: 0;
+  }
+
+  .breadcrumb-module,
+  .breadcrumb-separator,
   .user-copy,
   .user-entry > .app-icon {
     display: none;
   }
 
   .user-entry {
-    min-width: 40px;
-    padding: 3px 0 3px 8px;
-  }
-
-  .global-search {
     width: var(--mes-touch-target);
-    height: var(--mes-touch-target);
+    min-width: 0;
     justify-content: center;
     padding: 0;
-  }
-
-  .app-header {
-    padding-right: 10px;
+    border: 0;
   }
 }
+
 .compact-account-action {
   display: none;
 }
 
-@media (max-width: 720px) {
-  .hide-mobile {
+@media (max-width: 360px) {
+  .compact-heading-control {
     display: none;
   }
-}
 
-@media (max-width: 520px) {
-  .header-secondary {
-    display: none;
-  }
   .compact-account-action {
     display: flex;
   }
-  .breadcrumb > span,
-  .breadcrumb > .app-icon {
-    display: none;
+}
+
+@media (pointer: coarse) {
+  .global-search {
+    min-width: var(--mes-touch-target);
+    min-height: var(--mes-touch-target);
+  }
+
+  .search-scopes button {
+    min-height: var(--mes-touch-target);
   }
 }
 </style>
