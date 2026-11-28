@@ -871,12 +871,21 @@ onBeforeUnmount(() => {
   min-width: 0;
   min-height: 0;
   overflow: hidden;
-  padding: 12px 16px 14px;
+  padding: 10px 14px 12px;
 }
 
 .gc-explore-wrap > :deep(.ikg-root) {
   flex: 1;
   min-height: 0;
+}
+
+.gc-explore-wrap :deep(.ikg-topbar) {
+  padding: 7px 12px;
+  gap: 8px;
+}
+
+.gc-explore-wrap :deep(.ikg-legend-bar) {
+  padding: 5px 10px;
 }
 
 .gc-explore-wrap :deep(.ikg-main) {
@@ -887,7 +896,7 @@ onBeforeUnmount(() => {
 .gc-explore-wrap :deep(.ikg-stage-wrap),
 .gc-explore-wrap :deep(.ikg-inspector) {
   height: 100%;
-  min-height: 360px;
+  min-height: 0;
 }
 
 .gc-side-col {

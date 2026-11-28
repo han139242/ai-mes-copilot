@@ -467,7 +467,7 @@ function topologyKeyOf(nodes, edges) {
  * 2) 拖拽节点松手回弹或触发重排；
  * 3) 点击节点/切换边标签时坐标体系切换引发的双重缩放坍缩。
  */
-function computeForcePositions(nodes, edges) {
+function computeForcePositions(nodes, edges, targetAspect = 1.85) {
   const result = new Map();
   if (!nodes.length) return result;
   if (nodes.length === 1) {
@@ -506,13 +506,14 @@ function computeForcePositions(nodes, edges) {
   }
   components.sort((a, b) => b.length - a.length);
 
+  const aspect = Math.max(1.15, Math.min(2.4, Number(targetAspect) || 1.85));
   const compLayouts = components.map((comp) => {
     const k = comp.length;
     if (k === 1) {
       return {
         coords: new Map([[comp[0].id, [0, 0]]]),
-        width: 110,
-        height: 70,
+        width: 120,
+        height: 76,
       };
     }
 
@@ -522,20 +523,24 @@ function computeForcePositions(nodes, edges) {
     const idSet = new Set(sorted.map((n) => n.id));
     const compEdges = edges.filter((e) => idSet.has(e.source) && idSet.has(e.target) && e.source !== e.target);
 
-    const idealLen = Math.max(125, Math.min(175, 105 + Math.sqrt(k) * 14));
-    const initRadius = Math.max(120, (k * 38) / (2 * Math.PI));
+    const idealLen = Math.max(130, Math.min(180, 110 + Math.sqrt(k) * 14));
+    const initRadiusY = Math.max(120, (k * 34) / (2 * Math.PI));
+    const initRadiusX = initRadiusY * Math.sqrt(aspect);
     const pos = new Map();
     sorted.forEach((n, idx) => {
       const angle = (2 * Math.PI * idx) / k - Math.PI / 2;
       const deg = adj.get(n.id)?.size || 0;
-      // 核心高连接度节点初始略靠内，减少交叉
-      const r = deg >= 4 ? initRadius * 0.58 : initRadius;
-      pos.set(n.id, [Math.cos(angle) * r, Math.sin(angle) * r]);
+      const rScale = deg >= 4 ? 0.56 : 1;
+      pos.set(n.id, [Math.cos(angle) * initRadiusX * rScale, Math.sin(angle) * initRadiusY * rScale]);
     });
 
     const iterations = k > 60 ? 130 : 180;
-    const minSepX = 114;
-    const minSepY = 66;
+    const minSepX = 126;
+    const minSepY = 74;
+    // 用各向异性引力配合目标画布宽高比，让 1:1 preserveAspect 下充分利用宽屏画布
+    const gravityX = 0.045 / Math.sqrt(aspect);
+    const gravityY = 0.045 * Math.sqrt(aspect);
+
     for (let iter = 0; iter < iterations; iter += 1) {
       const temp = idealLen * 0.45 * (1 - iter / iterations) + 1.5;
       const disp = new Map(sorted.map((n) => [n.id, [0, 0]]));
@@ -549,16 +554,14 @@ function computeForcePositions(nodes, edges) {
           const [bx, by] = pos.get(idB);
           let dx = ax - bx;
           let dy = ay - by;
-          const distSq = dx * dx + dy * dy;
-          const dist = Math.sqrt(distSq) || 0.01;
+          const dist = Math.hypot(dx, dy) || 0.01;
           if (dist < 0.02) {
             dx = ((i + 1) % 3 - 1) * 0.5;
             dy = ((j + 1) % 3 - 1) * 0.5;
           }
           let force = (idealLen * idealLen) / dist;
-          // 针对中文宽标签做额外椭圆排斥
           if (Math.abs(dx) < minSepX && Math.abs(dy) < minSepY) {
-            force *= 1.85;
+            force *= 1.9;
           }
           const fx = (dx / dist) * force;
           const fy = (dy / dist) * force;
@@ -591,9 +594,8 @@ function computeForcePositions(nodes, edges) {
       for (const n of sorted) {
         const p = pos.get(n.id);
         const d = disp.get(n.id);
-        // 温和向心引力，防止叶节点漂移过远
-        d[0] -= p[0] * 0.045;
-        d[1] -= p[1] * 0.045;
+        d[0] -= p[0] * gravityX;
+        d[1] -= p[1] * gravityY;
         const len = Math.hypot(d[0], d[1]) || 1;
         const step = Math.min(len, temp);
         p[0] += (d[0] / len) * step;
@@ -602,7 +604,7 @@ function computeForcePositions(nodes, edges) {
     }
 
     // 2. 确定性中文标签盒防重叠微调
-    for (let pass = 0; pass < 32; pass += 1) {
+    for (let pass = 0; pass < 36; pass += 1) {
       let moved = false;
       for (let i = 0; i < k; i += 1) {
         const pA = pos.get(sorted[i].id);
@@ -645,24 +647,24 @@ function computeForcePositions(nodes, edges) {
     }
     return {
       coords: normalizedCoords,
-      width: Math.max(110, maxX - minX + 110),
-      height: Math.max(70, maxY - minY + 70),
+      width: Math.max(120, maxX - minX + 120),
+      height: Math.max(76, maxY - minY + 76),
     };
   });
 
-  // 3. 将主分量置于左侧核心，小分量整齐排在右侧一列（而非推到数千像素外）
+  // 3. 将主分量置于左侧核心，小分量整齐排在右侧一列
   const main = compLayouts[0];
   for (const [id, [x, y]] of main.coords.entries()) {
     result.set(id, [x, y]);
   }
   let sideY = 0;
-  const sideX = main.width + 64;
+  const sideX = main.width + 72;
   for (let i = 1; i < compLayouts.length; i += 1) {
     const comp = compLayouts[i];
     for (const [id, [x, y]] of comp.coords.entries()) {
       result.set(id, [sideX + x, sideY + y]);
     }
-    sideY += comp.height + 52;
+    sideY += comp.height + 56;
   }
   return result;
 }
@@ -695,12 +697,15 @@ function ensureLayoutPositions(nodes, edges, fresh = false) {
     nodePositions = computeCircularPositions(nodes);
     return { topologyChanged: true };
   }
+  const canvasW = canvasEl.value?.clientWidth || 960;
+  const canvasH = canvasEl.value?.clientHeight || 520;
+  const targetAspect = Math.max(1.2, Math.min(2.3, (canvasW - 88) / Math.max(200, canvasH - 112)));
   if (fresh || !nodePositions.size) {
-    nodePositions = computeForcePositions(nodes, edges);
+    nodePositions = computeForcePositions(nodes, edges, targetAspect);
     return { topologyChanged: true };
   }
   // 增量展开邻居时保留已有节点坐标，仅在父节点附近放置新增节点
-  const computed = computeForcePositions(nodes, edges);
+  const computed = computeForcePositions(nodes, edges, targetAspect);
   const next = new Map();
   let sumX = 0;
   let sumY = 0;
@@ -949,19 +954,20 @@ function buildOption(fresh = false) {
         id: `kg-network-${layoutMode.value}-${layoutSeed}`,
         type: 'graph',
         layout: 'none',
+        preserveAspect: 'contain',
         left: 44,
         right: 44,
         top: 64,
-        bottom: 48,
+        bottom: 52,
         roam: 'move',
         roamTrigger: 'global',
+        nodeScaleRatio: 1,
         draggable: true,
         scaleLimit: { min: 0.35, max: 3.5 },
         zoom: fresh ? 1 : (existingSeries?.zoom || 1),
         center: fresh ? ['50%', '50%'] : (existingSeries?.center || ['50%', '50%']),
         // LightRAG sorts endpoints for undirected relationships.
         edgeSymbol: ['none', 'none'],
-        labelLayout: { moveOverlap: 'shiftY' },
         emphasis: {
           focus: hasPath ? 'none' : 'adjacency',
           scale: 1.12,

@@ -316,6 +316,8 @@ test('interactive graph adds and removes available neighbors and renders text-on
   assert.equal(tooltip.renderMode, 'richText');
   assert.match(tooltip.formatter({ data: { record: { id: '1', label: '测试标签', type: '物料' } } }), /测试标签 · 物料/);
   assert.equal(option.series[0].layout, 'none');
+  assert.equal(option.series[0].preserveAspect, 'contain');
+  assert.equal(option.series[0].nodeScaleRatio, 1);
   assert.equal(option.series[0].roam, 'move');
   assert.equal(option.series[0].roamTrigger, 'global');
   assert.equal(option.series[0].draggable, true);

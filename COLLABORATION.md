@@ -6,7 +6,7 @@
 
 同步修复三项现场实测问题：
 1. 修复 AI 工作台右栏「本轮依据 → 关系图谱」（`KnowledgeGraph.vue`）在 `v-show` 隐藏挂载时因 `0×0` 提前返回而跳过 `ResizeObserver` 绑定导致的画布空白问题，并补充隐藏转可见自动出图回归测试。
-2. 优化知识图谱「自由探索」（`InteractiveKnowledgeGraph.vue` 与 `graph-center.vue`）交互与排布：改用确定性分连通分量力导向与中文标签防重叠算法配合 ECharts `layout: 'none'`（彻底杜绝孤立分量飞远、自动缩放压至 32% 以及拖拽/点选切换坐标体系引发的节点坍缩），补全 `roamTrigger: 'global'` 支持空白区平移、区分拖拽与空白点击、拖拽节点落位稳定保留且支持视角锚定、新增适应窗口按钮，并修复容器高度导致的右下角缩放栏裁切。
+2. 优化知识图谱「自由探索」（`InteractiveKnowledgeGraph.vue` 与 `graph-center.vue`）交互与排布：改用确定性分连通分量力导向与中文标签防重叠算法配合 ECharts `layout: 'none'`、`preserveAspect: 'contain'` 与 `nodeScaleRatio: 1`（彻底杜绝孤立分量飞远、自动缩放压至 32%、节点横向拉扁以及拖拽比例失真），补全 `roamTrigger: 'global'` 支持空白区平移、区分拖拽与空白点击、拖拽节点落位稳定保留且支持视角锚定、新增适应窗口按钮，并去掉自由探索容器固定 `min-height: 360px` 彻底消除小屏下右下角缩放栏被裁切的问题。
 
 3. 修复首页「我的待办」在历史积压超限时高危类别占满 200 条上限而饿死其他类别的问题（`AiTodoServiceImpl.java` 改为按类别轮转均衡采样），并将 `AiTodoPanel.vue` 顶部统计胶囊升级为可点击分类筛选按钮。
 
