@@ -78,12 +78,8 @@ let searchSequence = 0;
 let scopedSearch = false;
 let wheelFrame = null;
 let wheelInput;
-let lastTopologyKey = '';
 let pointerDownPos = null;
 let suppressBlankClickUntil = 0;
-let suppressNodeClickUntil = 0;
-let cameraAnchorId = '';
-let nodePositions = new Map();
 
 function normalize(value) {
   const graph = normalizeKnowledgeGraph(value, props.documents);
@@ -456,323 +452,12 @@ function zoomBy(factor, originX = chart?.getWidth() / 2, originY = chart?.getHei
   zoomPercent.value = Math.round(current * 100);
 }
 
-function topologyKeyOf(nodes, edges) {
-  return `${layoutMode.value}|${nodes.map((n) => n.id).join(',')}|${edges.map((e) => e.id).join(',')}`;
-}
-
-/**
- * 确定性分连通分量力导向 + 中文标签防重叠排布（纯 JS 计算，配合 ECharts layout:'none'）。
- * 彻底消除 ECharts 运行时 force 模拟导致的：
- * 1) 孤立分量飞远后被缩放压成 32% 小团；
- * 2) 拖拽节点松手回弹或触发重排；
- * 3) 点击节点/切换边标签时坐标体系切换引发的双重缩放坍缩。
- */
-function computeForcePositions(nodes, edges, targetAspect = 1.85) {
-  const result = new Map();
-  if (!nodes.length) return result;
-  if (nodes.length === 1) {
-    result.set(nodes[0].id, [0, 0]);
-    return result;
-  }
-
-  const adj = new Map(nodes.map((n) => [n.id, new Set()]));
-  for (const e of edges) {
-    if (adj.has(e.source) && adj.has(e.target) && e.source !== e.target) {
-      adj.get(e.source).add(e.target);
-      adj.get(e.target).add(e.source);
-    }
-  }
-
-  // 1. 拆分为连通分量，大分量在前，孤立/小分量统一紧凑排布在右侧，避免被斥力推飞
-  const visited = new Set();
-  const components = [];
-  for (const node of nodes) {
-    if (visited.has(node.id)) continue;
-    const comp = [];
-    const queue = [node];
-    visited.add(node.id);
-    while (queue.length) {
-      const cur = queue.shift();
-      comp.push(cur);
-      for (const nextId of adj.get(cur.id) || []) {
-        if (!visited.has(nextId)) {
-          visited.add(nextId);
-          const nextNode = nodes.find((n) => n.id === nextId);
-          if (nextNode) queue.push(nextNode);
-        }
-      }
-    }
-    components.push(comp);
-  }
-  components.sort((a, b) => b.length - a.length);
-
-  const aspect = Math.max(1.15, Math.min(2.4, Number(targetAspect) || 1.85));
-  const compLayouts = components.map((comp) => {
-    const k = comp.length;
-    if (k === 1) {
-      return {
-        coords: new Map([[comp[0].id, [0, 0]]]),
-        width: 120,
-        height: 76,
-      };
-    }
-
-    const sorted = [...comp].sort(
-      (a, b) => (a.type || '').localeCompare(b.type || '') || (adj.get(b.id)?.size || 0) - (adj.get(a.id)?.size || 0),
-    );
-    const idSet = new Set(sorted.map((n) => n.id));
-    const compEdges = edges.filter((e) => idSet.has(e.source) && idSet.has(e.target) && e.source !== e.target);
-
-    const idealLen = Math.max(130, Math.min(180, 110 + Math.sqrt(k) * 14));
-    const initRadiusY = Math.max(120, (k * 34) / (2 * Math.PI));
-    const initRadiusX = initRadiusY * Math.sqrt(aspect);
-    const pos = new Map();
-    sorted.forEach((n, idx) => {
-      const angle = (2 * Math.PI * idx) / k - Math.PI / 2;
-      const deg = adj.get(n.id)?.size || 0;
-      const rScale = deg >= 4 ? 0.56 : 1;
-      pos.set(n.id, [Math.cos(angle) * initRadiusX * rScale, Math.sin(angle) * initRadiusY * rScale]);
-    });
-
-    const iterations = k > 60 ? 130 : 180;
-    const minSepX = 126;
-    const minSepY = 74;
-    // 用各向异性引力配合目标画布宽高比，让 1:1 preserveAspect 下充分利用宽屏画布
-    const gravityX = 0.045 / Math.sqrt(aspect);
-    const gravityY = 0.045 * Math.sqrt(aspect);
-
-    for (let iter = 0; iter < iterations; iter += 1) {
-      const temp = idealLen * 0.45 * (1 - iter / iterations) + 1.5;
-      const disp = new Map(sorted.map((n) => [n.id, [0, 0]]));
-
-      for (let i = 0; i < k; i += 1) {
-        const idA = sorted[i].id;
-        const [ax, ay] = pos.get(idA);
-        const da = disp.get(idA);
-        for (let j = i + 1; j < k; j += 1) {
-          const idB = sorted[j].id;
-          const [bx, by] = pos.get(idB);
-          let dx = ax - bx;
-          let dy = ay - by;
-          const dist = Math.hypot(dx, dy) || 0.01;
-          if (dist < 0.02) {
-            dx = ((i + 1) % 3 - 1) * 0.5;
-            dy = ((j + 1) % 3 - 1) * 0.5;
-          }
-          let force = (idealLen * idealLen) / dist;
-          if (Math.abs(dx) < minSepX && Math.abs(dy) < minSepY) {
-            force *= 1.9;
-          }
-          const fx = (dx / dist) * force;
-          const fy = (dy / dist) * force;
-          da[0] += fx;
-          da[1] += fy;
-          const db = disp.get(idB);
-          db[0] -= fx;
-          db[1] -= fy;
-        }
-      }
-
-      for (const e of compEdges) {
-        const pA = pos.get(e.source);
-        const pB = pos.get(e.target);
-        if (!pA || !pB) continue;
-        const dx = pA[0] - pB[0];
-        const dy = pA[1] - pB[1];
-        const dist = Math.hypot(dx, dy) || 0.01;
-        const force = (dist * dist) / (idealLen * 1.15);
-        const fx = (dx / dist) * force;
-        const fy = (dy / dist) * force;
-        const da = disp.get(e.source);
-        const db = disp.get(e.target);
-        da[0] -= fx;
-        da[1] -= fy;
-        db[0] += fx;
-        db[1] += fy;
-      }
-
-      for (const n of sorted) {
-        const p = pos.get(n.id);
-        const d = disp.get(n.id);
-        d[0] -= p[0] * gravityX;
-        d[1] -= p[1] * gravityY;
-        const len = Math.hypot(d[0], d[1]) || 1;
-        const step = Math.min(len, temp);
-        p[0] += (d[0] / len) * step;
-        p[1] += (d[1] / len) * step;
-      }
-    }
-
-    // 2. 确定性中文标签盒防重叠微调
-    for (let pass = 0; pass < 36; pass += 1) {
-      let moved = false;
-      for (let i = 0; i < k; i += 1) {
-        const pA = pos.get(sorted[i].id);
-        for (let j = i + 1; j < k; j += 1) {
-          const pB = pos.get(sorted[j].id);
-          const dx = pA[0] - pB[0];
-          const dy = pA[1] - pB[1];
-          const overlapX = minSepX - Math.abs(dx);
-          const overlapY = minSepY - Math.abs(dy);
-          if (overlapX > 0 && overlapY > 0) {
-            moved = true;
-            if (overlapX < overlapY) {
-              const push = (overlapX * 0.52) * (dx >= 0 ? 1 : -1);
-              pA[0] += push;
-              pB[0] -= push;
-            } else {
-              const push = (overlapY * 0.52) * (dy >= 0 ? 1 : -1);
-              pA[1] += push;
-              pB[1] -= push;
-            }
-          }
-        }
-      }
-      if (!moved) break;
-    }
-
-    let minX = Infinity;
-    let maxX = -Infinity;
-    let minY = Infinity;
-    let maxY = -Infinity;
-    for (const [x, y] of pos.values()) {
-      if (x < minX) minX = x;
-      if (x > maxX) maxX = x;
-      if (y < minY) minY = y;
-      if (y > maxY) maxY = y;
-    }
-    const normalizedCoords = new Map();
-    for (const [id, [x, y]] of pos.entries()) {
-      normalizedCoords.set(id, [x - minX, y - minY]);
-    }
-    return {
-      coords: normalizedCoords,
-      width: Math.max(120, maxX - minX + 120),
-      height: Math.max(76, maxY - minY + 76),
-    };
-  });
-
-  // 3. 将主分量置于左侧核心，小分量整齐排在右侧一列
-  const main = compLayouts[0];
-  for (const [id, [x, y]] of main.coords.entries()) {
-    result.set(id, [x, y]);
-  }
-  let sideY = 0;
-  const sideX = main.width + 72;
-  for (let i = 1; i < compLayouts.length; i += 1) {
-    const comp = compLayouts[i];
-    for (const [id, [x, y]] of comp.coords.entries()) {
-      result.set(id, [sideX + x, sideY + y]);
-    }
-    sideY += comp.height + 56;
-  }
-  return result;
-}
-
-function computeCircularPositions(nodes) {
-  const result = new Map();
-  if (!nodes.length) return result;
-  if (nodes.length === 1) {
-    result.set(nodes[0].id, [0, 0]);
-    return result;
-  }
-  const ordered = [...nodes].sort(
-    (a, b) => (a.type || '').localeCompare(b.type || '') || (degreeById.value.get(b.id) || 0) - (degreeById.value.get(a.id) || 0),
-  );
-  const radius = Math.max(220, (ordered.length * 64) / (2 * Math.PI));
-  ordered.forEach((node, idx) => {
-    const angle = (2 * Math.PI * idx) / ordered.length - Math.PI / 2;
-    result.set(node.id, [Math.cos(angle) * radius, Math.sin(angle) * radius]);
-  });
-  return result;
-}
-
-function ensureLayoutPositions(nodes, edges, fresh = false) {
-  const nextTopology = topologyKeyOf(nodes, edges);
-  const topologyChanged = fresh || nextTopology !== lastTopologyKey;
-  if (!topologyChanged && nodes.every((n) => nodePositions.has(n.id))) {
-    return { topologyChanged: false };
-  }
-  if (layoutMode.value === 'circular') {
-    nodePositions = computeCircularPositions(nodes);
-    return { topologyChanged: true };
-  }
-  const canvasW = canvasEl.value?.clientWidth || 960;
-  const canvasH = canvasEl.value?.clientHeight || 520;
-  const targetAspect = Math.max(1.2, Math.min(2.3, (canvasW - 88) / Math.max(200, canvasH - 112)));
-  if (fresh || !nodePositions.size) {
-    nodePositions = computeForcePositions(nodes, edges, targetAspect);
-    return { topologyChanged: true };
-  }
-  // 增量展开邻居时保留已有节点坐标，仅在父节点附近放置新增节点
-  const computed = computeForcePositions(nodes, edges, targetAspect);
-  const next = new Map();
-  let sumX = 0;
-  let sumY = 0;
-  let keptCount = 0;
-  for (const n of nodes) {
-    const existing = nodePositions.get(n.id);
-    if (existing) {
-      next.set(n.id, existing);
-      sumX += existing[0];
-      sumY += existing[1];
-      keptCount += 1;
-    }
-  }
-  if (!keptCount) {
-    nodePositions = computed;
-    return { topologyChanged: true };
-  }
-  const cx = sumX / keptCount;
-  const cy = sumY / keptCount;
-  let addedIdx = 0;
-  for (const n of nodes) {
-    if (next.has(n.id)) continue;
-    const neighborEdge = edges.find((e) => (e.source === n.id && next.has(e.target)) || (e.target === n.id && next.has(e.source)));
-    const anchorId = neighborEdge ? (neighborEdge.source === n.id ? neighborEdge.target : neighborEdge.source) : null;
-    const anchor = anchorId ? next.get(anchorId) : [cx, cy];
-    const angle = (addedIdx * 2.39996) % (2 * Math.PI);
-    const radius = 135 + Math.floor(addedIdx / 6) * 55;
-    next.set(n.id, [anchor[0] + Math.cos(angle) * radius, anchor[1] + Math.sin(angle) * radius]);
-    addedIdx += 1;
-  }
-  nodePositions = next;
-  return { topologyChanged: true };
-}
-
 function fitViewport() {
   if (!chart) return;
-  chart.setOption({ series: [{ zoom: 1, center: ['50%', '50%'] }] });
-  zoomPercent.value = 100;
-}
-
-function captureDraggedNode(event) {
-  if (!chart || !event?.target) return;
-  const series = chart.getModel?.()?.getSeriesByIndex(0);
-  const data = series?.getData?.();
-  if (!data?.count?.()) return;
-  let index = -1;
-  for (let target = event.target; target && index < 0; target = target.parent || target.__hostTarget) {
-    for (let i = 0; i < data.count(); i += 1) {
-      if (data.getItemGraphicEl(i) === target) {
-        index = i;
-        break;
-      }
-    }
-  }
-  if (index < 0) return;
-  const id = data.getId(index);
-  const pt = data.getItemLayout(index);
-  if (id == null || !Array.isArray(pt) || pt.length < 2 || !pt.every(Number.isFinite)) return;
-  const prev = nodePositions.get(id);
-  const movedDist = prev ? Math.hypot(pt[0] - prev[0], pt[1] - prev[1]) * (series.option.zoom || 1) : 0;
-  if (movedDist < 3) return;
-  nodePositions.set(id, [pt[0], pt[1]]);
-  // 锚定另一个未移动节点，防止拖拽扩展包围盒后下次刷新视角偏移
-  const otherId = [...nodePositions.keys()].find((key) => key !== id);
-  cameraAnchorId = otherId || '';
-  suppressNodeClickUntil = performance.now() + 260;
-  suppressBlankClickUntil = performance.now() + 260;
+  const { nodes } = displayedGraph.value;
+  const targetZoom = nodes.length > 24 ? 0.92 : 1.05;
+  chart.setOption({ series: [{ zoom: targetZoom, center: ['50%', '50%'] }] });
+  zoomPercent.value = Math.round(targetZoom * 100);
 }
 
 function onGraphWheel(event) {
@@ -804,9 +489,6 @@ function onGraphKeydown(event) {
 }
 
 function resetCameraAndLayout() {
-  cameraAnchorId = '';
-  nodePositions = new Map();
-  lastTopologyKey = '';
   layoutSeed += 1;
   zoomPercent.value = 100;
   renderChart(true);
@@ -814,7 +496,6 @@ function resetCameraAndLayout() {
 
 function buildOption(fresh = false) {
   const { nodes, edges } = displayedGraph.value;
-  ensureLayoutPositions(nodes, edges, fresh);
   const colors = graphTheme.value;
   const pathColor = colors.status.running;
   const focusColor = colors.palette[0];
@@ -842,16 +523,13 @@ function buildOption(fresh = false) {
     const isPathNode = pathNodeIds.value.has(node.id);
     const isFocused = !highlightNodes || highlightNodes.has(node.id);
     const isTypeMuted = Boolean(activeType.value && (node.type || '其他') !== activeType.value && !isSelected);
-    const size = Math.round(22 + (deg / maxDegree) * 18) + (isSelected ? 6 : isPathNode ? 4 : 0);
-    const [x, y] = nodePositions.get(node.id) || [0, 0];
+    const size = Math.round(24 + (deg / maxDegree) * 22) + (isSelected ? 6 : isPathNode ? 4 : 0);
 
     return {
       id: node.id,
       name: node.label,
       record: node,
       value: deg,
-      x,
-      y,
       symbol: 'circle',
       symbolSize: size,
       itemStyle: {
@@ -922,9 +600,12 @@ function buildOption(fresh = false) {
   });
 
   const existingSeries = !fresh && chart ? chart.getOption()?.series?.[0] : null;
+  const defaultZoom = nodes.length > 24 ? 0.9 : 1.05;
 
   return {
-    animation: false,
+    animation: true,
+    animationDuration: 360,
+    animationDurationUpdate: 240,
     backgroundColor: 'transparent',
     textStyle: { fontFamily: colors.fontFamily, fontSize: colors.fontSize },
     tooltip: {
@@ -953,21 +634,26 @@ function buildOption(fresh = false) {
       {
         id: `kg-network-${layoutMode.value}-${layoutSeed}`,
         type: 'graph',
-        layout: 'none',
-        preserveAspect: 'contain',
-        left: 44,
-        right: 44,
-        top: 64,
-        bottom: 52,
+        layout: layoutMode.value,
         roam: 'move',
         roamTrigger: 'global',
-        nodeScaleRatio: 1,
         draggable: true,
         scaleLimit: { min: 0.35, max: 3.5 },
-        zoom: fresh ? 1 : (existingSeries?.zoom || 1),
-        center: fresh ? ['50%', '50%'] : (existingSeries?.center || ['50%', '50%']),
+        zoom: fresh ? defaultZoom : (existingSeries?.zoom || defaultZoom),
+        center: fresh ? undefined : existingSeries?.center,
         // LightRAG sorts endpoints for undirected relationships.
         edgeSymbol: ['none', 'none'],
+        force: {
+          initLayout: 'circular',
+          repulsion: nodes.length > 25 ? 760 : 880,
+          edgeLength: nodes.length > 25 ? [115, 195] : [125, 200],
+          gravity: 0.1,
+          friction: 0.6,
+          layoutAnimation: true,
+        },
+        circular: {
+          rotateLabel: false,
+        },
         emphasis: {
           focus: hasPath ? 'none' : 'adjacency',
           scale: 1.12,
@@ -990,14 +676,12 @@ function renderChart(fresh = false) {
   if (!chart) {
     chart = init(canvasEl.value, null, { renderer: 'canvas' });
     chart.on('click', (params) => {
-      if (performance.now() < suppressNodeClickUntil) return;
       const rec = params.data?.record;
       if (!rec) return;
       if (params.dataType === 'edge') selectEdge(rec);
       else selectNode(rec);
     });
     chart.on('dblclick', (params) => {
-      if (performance.now() < suppressNodeClickUntil) return;
       const rec = params.data?.record;
       if (params.dataType === 'node' && rec) toggleNeighbors(rec);
     });
@@ -1015,36 +699,13 @@ function renderChart(fresh = false) {
       }
       pointerDownPos = null;
     });
-    zr.on('dragend', captureDraggedNode);
     zr.on('click', (event) => {
       if (!event.target && selected.value && performance.now() >= suppressBlankClickUntil) {
         clearSelection();
       }
     });
   }
-  const anchorPoint = (id) => {
-    const series = chart?.getModel?.()?.getSeriesByIndex(0);
-    const pt = series?.getGraph?.()?.getNodeById(id)?.getLayout?.();
-    return pt && series.coordinateSystem?.dataToPoint ? series.coordinateSystem.dataToPoint(pt) : null;
-  };
-  const anchor = !fresh && cameraAnchorId ? cameraAnchorId : '';
-  const prevAnchor = anchor ? anchorPoint(anchor) : null;
-  cameraAnchorId = '';
-
-  const { nodes, edges } = displayedGraph.value;
   chart.setOption(buildOption(fresh), fresh);
-  lastTopologyKey = topologyKeyOf(nodes, edges);
-
-  if (prevAnchor) {
-    const nextAnchor = anchorPoint(anchor);
-    if (nextAnchor) {
-      chart.dispatchAction({
-        type: 'graphRoam',
-        dx: prevAnchor[0] - nextAnchor[0],
-        dy: prevAnchor[1] - nextAnchor[1],
-      });
-    }
-  }
   const z = chart.getOption()?.series?.[0]?.zoom || 1;
   zoomPercent.value = Math.round(z * 100);
 }
@@ -1259,7 +920,7 @@ watch([normalized, selected, showAllEdgeLabels, pathFrom, pathTo, hopDepth, acti
         <!-- 悬浮左上提示：当前画布统计 -->
         <div class="ikg-float-stat">
           <span>当前展示 <strong>{{ displayedGraph.nodes.length }}</strong> 实体 · <strong>{{ displayedGraph.edges.length }}</strong> 关系</span>
-          <span class="ikg-float-tip">拖动画布平移 · 拖动节点固定位置 · Ctrl / ⌘ + 滚轮缩放 · 双击展开关联</span>
+          <span class="ikg-float-tip">拖动节点弹性联动 · 拖空白处平移画布 · Ctrl / ⌘ + 滚轮缩放 · 双击展开关联</span>
         </div>
 
         <!-- 悬浮右下缩放控件 -->
