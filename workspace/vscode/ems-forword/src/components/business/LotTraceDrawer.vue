@@ -20,6 +20,7 @@ const state = ref('loading');
 const data = ref(null);
 const names = ref({});
 const batchOrigins = ref({});
+const batchIds = ref({});
 const materialUnits = ref({});
 const error = ref('');
 const title = ref();
@@ -132,6 +133,7 @@ function verifyOutput(row) {
     data: data.value,
     names: names.value,
     batchOrigins: batchOrigins.value,
+    batchIds: batchIds.value,
     materialUnits: materialUnits.value,
     referencesReady,
     scrollTop: title.value?.closest('.el-drawer__body')?.scrollTop ?? 0,
@@ -160,6 +162,7 @@ async function returnToOutputs() {
   data.value = source.data;
   names.value = source.names;
   batchOrigins.value = source.batchOrigins;
+  batchIds.value = source.batchIds;
   materialUnits.value = source.materialUnits;
   state.value = 'ready';
   error.value = '';
@@ -217,14 +220,17 @@ async function hydrate(payload, stillCurrent) {
       );
       if (key === 'wms-material-batch') {
         const origins = {};
+        const batchKeys = {};
         for (const { row } of matching) {
           if (!row?.batchNo) {
             continue;
           }
           const origin = materialBatchOrigin(row);
+          if (isResourceFocusId(row.batchId)) { batchKeys[row.batchNo] = row.batchId; }
           if (origin) {origins[row.batchNo] = origin;}
         }
         batchOrigins.value = origins;
+        batchIds.value = batchKeys;
       }
       if (key === 'mdm-material' && isNavigationPathAccessible(getResourceConfig('mdm-unit').routePath)) {
         materialUnits.value = Object.fromEntries(matching.map((item) => [item.value, item.row?.unitId]));
@@ -283,9 +289,11 @@ async function load() {
   data.value = null;
   names.value = {};
   batchOrigins.value = {};
+  batchIds.value = {};
   materialUnits.value = {};
   error.value = '';
   if (!open.value || closing || !selection) {
+    state.value = 'idle';
     controller?.abort();
     return;
   }
@@ -429,8 +437,22 @@ onBeforeUnmount(() => controller?.abort());
           v-if="canShowRelations"
           :lot-no="data.lotNo"
           :batch-origins="batchOrigins"
+          :batch-ids="batchIds"
           :verdict="verdict"
-        />
+        >
+          <template #links="{ batchId }">
+            <div class="trace-detail-links">
+              <button v-if="canNavigate('mfg-work-order', data.workOrderId)"
+                      type="button" @click="goTo('mfg-work-order', data.workOrderId)">查看工单</button>
+              <button v-if="canNavigate('wms-material-batch', batchId)"
+                      type="button" @click="goTo('wms-material-batch', batchId)">查看物料批次</button>
+              <button v-if="canNavigate('qms-inspection-order', data.inspection?.inspectionId)"
+                      type="button" @click="goTo('qms-inspection-order', data.inspection.inspectionId, {
+                        focus: data.inspection.inspectionId, productLotId: data.productLotId, inspectionType: 'FINAL',
+                      })">查看终检单</button>
+            </div>
+          </template>
+        </ProductLotRelations>
         <section class="trace-records">
           <h3>{{ isInputs ? '本批直接投料' : '使用该批次的生产记录' }}</h3>
           <p v-if="drilldown && !matchedUsage" class="trace-feedback" role="status">
@@ -637,8 +659,40 @@ onBeforeUnmount(() => controller?.abort());
 }
 .trace-heading h2 {
   margin: 0;
-  font-size: 20px;
-  overflow-wrap: anywhere;
+  font-size: 1.25rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.trace-heading > div {
+  min-width: 0;
+}
+.trace-detail-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.trace-detail-links:empty {
+  display: none;
+}
+.trace-detail-links button {
+  padding: 4px 9px;
+  border: 1px solid #668990;
+  border-radius: var(--mes-radius-sm);
+  background: #234751;
+  color: #e4f4f4;
+  cursor: pointer;
+  font: inherit;
+}
+.trace-detail-links button:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+@media (hover: hover) {
+  .trace-detail-links button:hover {
+    background: #305662;
+  }
 }
 .trace-heading p {
   margin: 3px 0 0;

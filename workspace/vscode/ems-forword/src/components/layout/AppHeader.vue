@@ -5,6 +5,7 @@ import dayjs from 'dayjs';
 import { ElNotification } from 'element-plus';
 import AppIcon from '@/components/common/AppIcon.vue';
 import ThemeDrawer from '@/components/layout/ThemeDrawer.vue';
+import { hudOpen, openArchitectureHud } from '@/stores/architectureTelemetry';
 import { authRevision, clearAuth, getCurrentUser, isFrameworkPreview } from '@/utils/auth';
 import {
   firstAccessiblePath,
@@ -733,6 +734,16 @@ onBeforeUnmount(() => {
       </div>
 
       <div class="header-action-group" role="group" aria-label="工作区工具">
+        <el-tooltip content="架构透视 · Alt+Shift+A" placement="bottom" :disabled="mobile">
+          <el-button
+            class="header-icon-button header-architecture" text aria-label="架构透视"
+            aria-keyshortcuts="Alt+Shift+A" aria-haspopup="dialog" :aria-expanded="hudOpen"
+            @click="openArchitectureHud"
+          >
+            <AppIcon name="activity" :size="18" />
+            <span class="architecture-label">架构透视</span>
+          </el-button>
+        </el-tooltip>
         <el-tooltip v-if="canUseAi" content="AI 工作台" placement="bottom" :disabled="mobile">
           <el-button class="header-icon-button header-assistant" text aria-label="AI 工作台" @click="openAiAssistant">
             <AppIcon name="bot" :size="18" />
@@ -919,6 +930,23 @@ onBeforeUnmount(() => {
 .header-icon-button.el-button:hover {
   color: var(--mes-header-text);
   background: var(--mes-header-hover);
+}
+
+.architecture-label {
+  display: none;
+  white-space: nowrap;
+}
+
+@media (min-width: 1200px) {
+  .header-architecture.el-button {
+    width: auto;
+    padding-inline: var(--mes-space-2);
+  }
+
+  .architecture-label {
+    display: inline;
+    margin-inline-start: var(--mes-space-1);
+  }
 }
 
 .header-assistant.el-button {

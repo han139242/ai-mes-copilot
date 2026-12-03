@@ -4,6 +4,7 @@ import dayjs from 'dayjs';
 import { useRouter } from 'vue-router';
 import AppIcon from '@/components/common/AppIcon.vue';
 import MesChart from '@/components/chart/MesChart.vue';
+import ScreenMetric from './ScreenMetric.vue';
 import {
   getDashboardSummary,
   getEquipmentStatus,
@@ -13,6 +14,7 @@ import {
 } from '@/api/dashboard';
 import { getResourcePage } from '@/api/resource';
 import { operationsEnabled } from '@/config/operations';
+import { hudOpen } from '@/stores/architectureTelemetry';
 import { useCourseLive } from '@/utils/course-live';
 import { createDashboardPreview } from '@/config/dashboard-preview';
 import { appShortName } from '@/config/branding';
@@ -90,6 +92,7 @@ const pendingOrders = ref([]);
 const scheduleError = ref('');
 const scheduleExpanded = ref(false);
 const scheduleDialog = ref(null);
+const inspectedPlanId = ref(null);
 let scheduleReturnFocus;
 const SCHEDULE_BAR_MIN_WIDTH_PERCENT = 8;
 const SCHEDULE_BAR_GAP_PERCENT = 0.45;
@@ -132,12 +135,16 @@ const reconciledLabels = {
   'equipment-changed': '设备状态已同步',
   'report-approved': '报工已同步',
 };
-function metricEvent(kpi) {
-  if (kpi.production) {
-    return visibleReceipt.value?.eventId || '';
+const receivedLabels = { 'report-approved': '报工推送', 'quality-changed': '质检推送', 'equipment-changed': '设备推送' };
+const liveReceiptLabel = computed(() => {
+  const event = courseLiveEvent.value;
+  if (!event) {
+    return '';
   }
-  return kpi.source === 'equipment' && reconciledEvent.value?.type === 'equipment-changed' ? appliedEventId.value : '';
-}
+  const at = dayjs(event.recordedAt);
+  const action = reconciledEvent.value ? reconciledLabels[event.type] : receivedLabels[event.type];
+  return at.isValid() && event.recordedAt ? `${action} · ${at.format('HH:mm:ss')}` : action;
+});
 
 const {
   state: courseLiveState,
@@ -413,6 +420,7 @@ const scheduleRows = computed(() =>
     .sort((a, b) => dayjs(a.plannedStartTime).valueOf() - dayjs(b.plannedStartTime).valueOf()),
 );
 const scheduledLineCount = computed(() => new Set(scheduleRows.value.map((item) => String(item.lineId))).size);
+const inspectedPlan = computed(() => scheduleRows.value.find((plan) => plan.planId === inspectedPlanId.value));
 const scheduledQuantity = computed(() =>
   scheduleRows.value.reduce((total, item) => total + Number(item.plannedQuantity || 0), 0),
 );
@@ -931,6 +939,11 @@ function scheduleBarStyle(item, expanded = false) {
   };
 }
 
+function orderReference(plan) {
+  const suffix = String(plan.orderNo ?? '').match(/-(?<serial>\d+)$/)?.groups.serial;
+  return suffix ? `#${suffix}` : `计划 ${plan.planId}`;
+}
+
 // 拼接排期块的悬停提示，包含订单、产品、产线、时间、数量和状态。
 function scheduleBarTitle(item) {
   return [
@@ -1049,6 +1062,7 @@ async function openSchedule() {
 // 关闭生产排期展开弹窗。
 async function closeSchedule() {
   scheduleExpanded.value = false;
+  inspectedPlanId.value = null;
   await nextTick();
   if (scheduleReturnFocus?.isConnected) {
     scheduleReturnFocus.focus();
@@ -1063,6 +1077,9 @@ async function openProductionPlans() {
 
 // 用户按Escape时只关闭展开排期，不直接退出大屏。
 function handleScreenKeydown(event) {
+  if (hudOpen.value || event.target?.closest?.('.architecture-drawer')) {
+    return;
+  }
   // 排期弹窗打开时，Escape只关闭弹窗而不退出整个大屏。
   if (event.key === 'Escape' && scheduleExpanded.value) {
     event.preventDefault();
@@ -1307,6 +1324,9 @@ onBeforeUnmount(() => {
         <span role="status"
           >{{ syncText }}<template v-if="lastUpdated"> · {{ updateText }}</template></span
         >
+        <span v-if="courseLiveState === 'connected'" class="screen-node">
+          WS · {{ courseLiveInstance }}<template v-if="liveReceiptLabel"> · {{ liveReceiptLabel }}</template>
+        </span>
       </div>
       <div class="screen-mobile-toolbar-actions">
         <button type="button" @click="toggleScreenMode">{{ screenMode === 'dark' ? '浅色' : '深色' }}</button>
@@ -1326,9 +1346,12 @@ onBeforeUnmount(() => {
         <div v-for="kpi in kpis" :key="kpi.label">
           <dt>{{ kpi.label }}</dt>
           <dd :class="{ 'text-metric': kpi.textValue }">
-            {{ kpi.value }}<small v-if="kpi.unit">{{ kpi.unit }}</small>
+            <ScreenMetric :value="kpi.value" /><small v-if="kpi.unit">{{ kpi.unit }}</small>
           </dd>
           <span v-if="kpi.pending || kpi.stale" class="mobile-read-state">{{ kpi.description }}</span>
+          <span v-else-if="kpi.production" class="mobile-read-state">
+            合格 <ScreenMetric :value="formatNumber(todayQualified)" /> / 不良 {{ formatNumber(todayDefect) }}
+          </span>
         </div>
       </dl>
       <p
@@ -1401,20 +1424,18 @@ onBeforeUnmount(() => {
           </button>
           <div>
             <strong>{{ appShortName }}</strong>
+            <span v-if="courseLiveState === 'connected'" class="screen-node">WS · {{ courseLiveInstance }}</span>
           </div>
         </div>
 
         <div class="header-title">
           <strong>智能车间生产管控大屏</strong>
-          <span v-if="visibleReceipt" class="header-report-event">
-            {{ visibleReceipt.count }} 条报工推送 · 数据 {{ visibleReceipt.checkedAt }}
-          </span>
           <span
-            v-else-if="reconciledEvent"
-            :key="reconciledEvent.eventId"
+            v-if="liveReceiptLabel"
+            :key="courseLiveEvent.eventId"
             class="header-report-event live-metric-update"
-            :title="reconciledEvent.eventId"
-            >{{ reconciledLabels[reconciledEvent.type] }}</span
+            :title="courseLiveEvent.eventId"
+            >{{ liveReceiptLabel }}</span
           >
         </div>
 
@@ -1494,12 +1515,13 @@ onBeforeUnmount(() => {
             <span class="kpi-icon"><AppIcon :name="kpi.icon" :size="34" :stroke-width="2.1" /></span>
             <div class="kpi-copy">
               <span>{{ kpi.label }}</span>
-              <strong
-                :key="metricEvent(kpi)"
-                :class="{ 'text-metric': kpi.textValue, 'live-metric-update': metricEvent(kpi) }"
-                >{{ kpi.value }}<small v-if="kpi.unit">{{ kpi.unit }}</small></strong
-              >
-              <p :class="{ 'stale-read': kpi.stale }">{{ kpi.description }}</p>
+              <strong :class="{ 'text-metric': kpi.textValue }">
+                <ScreenMetric :value="kpi.value" /><small v-if="kpi.unit">{{ kpi.unit }}</small>
+              </strong>
+              <p v-if="kpi.production && !kpi.pending && !kpi.stale">
+                合格 <ScreenMetric :value="formatNumber(todayQualified)" /> / 不良 {{ formatNumber(todayDefect) }}
+              </p>
+              <p v-else :class="{ 'stale-read': kpi.stale }">{{ kpi.description }}</p>
               <div
                 v-if="kpi.production && visibleReceipt"
                 :key="visibleReceipt.eventId"
@@ -1645,11 +1667,13 @@ onBeforeUnmount(() => {
                       :style="scheduleBarStyle(item)"
                       :title="scheduleBarTitle(item)"
                     >
-                      <b>{{ item.orderNo }}</b>
-                      <small
-                        >{{ formatProductLabel(item.productName) }} ·
-                        {{ dayjs(item.plannedStartTime).format('MM-DD HH:mm') }}</small
-                      >
+                      <b class="bar-order-full">{{ item.orderNo }}</b>
+                      <b class="bar-order-short">{{ orderReference(item) }}</b>
+                      <small class="bar-detail-full">
+                        {{ formatProductLabel(item.productName) }} ·
+                        {{ dayjs(item.plannedStartTime).format('MM-DD HH:mm') }}
+                      </small>
+                      <small class="bar-detail-short">{{ formatNumber(item.plannedQuantity) }} 件</small>
                     </span>
                   </div>
                 </div>
@@ -1705,8 +1729,8 @@ onBeforeUnmount(() => {
                     <strong>{{ line.lineName }}</strong
                     ><span><i />{{ line.statusLabel }}</span>
                   </div>
-                  <p v-if="line.focusPlan">
-                    {{ line.focusLabel }}：{{ line.focusPlan.orderNo }} ·
+                  <p v-if="line.focusPlan" :title="scheduleBarTitle(line.focusPlan)">
+                    {{ line.focusLabel }} {{ orderReference(line.focusPlan) }} ·
                     {{ formatNumber(line.focusPlan.plannedQuantity) }} 件
                   </p>
                   <p v-else>当前没有有效生产计划</p>
@@ -1793,9 +1817,10 @@ onBeforeUnmount(() => {
                   title="检验合格单数 ÷ 已判定质检单数；待判定单不进入分母"
                 >
                   <div>
-                    <strong
-                      >{{ formatPercent(qualityFocusRate) }}<small v-if="qualityFocusRate !== null">%</small></strong
-                    >
+                    <strong>
+                      <ScreenMetric :value="formatPercent(qualityFocusRate)" />
+                      <small v-if="qualityFocusRate !== null">%</small>
+                    </strong>
                   </div>
                 </div>
                 <small v-if="evaluatedInspectionCount" class="quality-dial-summary"
@@ -2033,17 +2058,25 @@ onBeforeUnmount(() => {
                 </div>
                 <div class="schedule-row-track">
                   <span v-if="!line.plans.length" class="schedule-row-empty">{{ lineEmptyScheduleText(line) }}</span>
-                  <span
+                  <button
                     v-for="item in line.plans"
                     :key="`expanded-${item.planId}`"
                     class="schedule-bar"
+                    type="button"
                     :class="[`is-${item.statusTone}`, { compact: item.geometry?.compact }]"
                     :style="scheduleBarStyle(item, true)"
+                    :aria-label="scheduleBarTitle(item)"
                     :title="scheduleBarTitle(item)"
+                    @click="inspectedPlanId = item.planId"
+                    @focus="inspectedPlanId = item.planId"
                   >
-                    <b>{{ item.orderNo }}</b>
-                    <small>{{ formatProductLabel(item.productName) }} · {{ formatScheduleTime(item) }}</small>
-                  </span>
+                    <b class="bar-order-full">{{ item.orderNo }}</b>
+                    <b class="bar-order-short">{{ orderReference(item) }}</b>
+                    <small class="bar-detail-full">
+                      {{ formatProductLabel(item.productName) }} · {{ formatScheduleTime(item) }}
+                    </small>
+                    <small class="bar-detail-short">{{ formatNumber(item.plannedQuantity) }} 件</small>
+                  </button>
                 </div>
               </div>
             </div>
@@ -2060,6 +2093,7 @@ onBeforeUnmount(() => {
           </div>
 
           <footer class="schedule-modal-footer">
+            <p v-if="inspectedPlan" class="plan-inspection" role="status">{{ scheduleBarTitle(inspectedPlan) }}</p>
             <span><i class="is-draft" />待生效</span>
             <span><i class="is-released" />待执行</span>
             <span><i class="is-running" />生产中</span>

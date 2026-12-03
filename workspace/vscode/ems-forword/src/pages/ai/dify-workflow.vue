@@ -193,8 +193,9 @@ const edgePaths = computed(() =>
     const fromState = nodeStates.value[edge.from]?.status;
     const toState = nodeStates.value[edge.to]?.status;
     const active = Boolean(fromState && toState);
-    const midX = edge.dashed ? x1 + 6 : (x1 + x2) / 2;
-    const midY = edge.dashed ? y2 - 14 : ((y1 + y2) / 2) - 6;
+    // The fallback label sits below the HTTP node, outside both curved branches.
+    const midX = edge.dashed ? x1 - 22 : (x1 + x2) / 2;
+    const midY = edge.dashed ? y2 - 17 : ((y1 + y2) / 2) - 9;
     return { ...edge, d, active, midX, midY };
   }),
 );
@@ -441,6 +442,7 @@ async function runWorkflow(presetId = null) {
             <strong class="dc-node-title">{{ node.title }}</strong>
           </button>
         </div>
+        <p class="dc-pan-hint">左右滚动查看完整流程，或按 Tab 逐个查看节点。</p>
       </div>
       <div class="dc-node-inspector">
         <span
@@ -622,6 +624,8 @@ async function runWorkflow(presetId = null) {
 
 <style scoped>
 .dify-center {
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -652,7 +656,7 @@ async function runWorkflow(presetId = null) {
   align-items: center;
   gap: 8px;
   margin: 0;
-  font-size: 17px;
+  font-size: var(--mes-font-page-title);
   font-weight: 700;
   color: var(--mes-text);
 }
@@ -748,12 +752,13 @@ async function runWorkflow(presetId = null) {
   font: inherit;
   font-size: 12px;
   cursor: pointer;
-  transition: all 0.14s ease;
 }
 
-.dc-ext-link:hover {
+@media (hover: hover) {
+ .dc-ext-link:hover {
   border-color: var(--mes-primary);
   color: var(--mes-primary);
+ }
 }
 
 .dc-canvas-card {
@@ -815,6 +820,8 @@ async function runWorkflow(presetId = null) {
 
 .dc-canvas-scroll {
   container: workflow / inline-size;
+  overflow-x: auto;
+  scrollbar-color: var(--mes-border-strong) transparent;
   background:
     radial-gradient(color-mix(in srgb, var(--mes-border-strong) 45%, transparent) 1px, transparent 1px) 0 0 / 18px 18px,
     color-mix(in srgb, var(--mes-surface-muted) 45%, var(--mes-surface));
@@ -826,6 +833,21 @@ async function runWorkflow(presetId = null) {
   aspect-ratio: 1438 / 336;
   min-height: 248px;
   margin: 0 auto;
+}
+
+.dc-pan-hint { display: none; }
+@container workflow (min-width: 780px) and (width < 1010px) {
+  .dc-canvas-stage { min-width: 1010px; }
+  .dc-pan-hint {
+    display: block;
+    position: sticky;
+    inset-inline-start: 0;
+    width: fit-content;
+    margin: 0;
+    padding: var(--mes-space-1) var(--mes-space-3);
+    color: var(--mes-text-secondary);
+    font-size: var(--mes-font-small);
+  }
 }
 
 .dc-edges-svg {
@@ -840,9 +862,7 @@ async function runWorkflow(presetId = null) {
   fill: none;
   stroke: color-mix(in srgb, var(--mes-border-strong) 85%, transparent);
   stroke-width: 2;
-  transition:
-    stroke 0.2s ease,
-    opacity 0.2s ease;
+  transition: opacity 160ms ease-out;
 }
 
 .dc-edge-path.is-dashed {
@@ -859,9 +879,13 @@ async function runWorkflow(presetId = null) {
 }
 
 .dc-edge-label {
-  font-size: var(--mes-font-small);
+  font-size: 14px;
   font-weight: 600;
   fill: var(--mes-text-secondary);
+  paint-order: stroke;
+  stroke: var(--mes-surface);
+  stroke-width: 5px;
+  stroke-linejoin: round;
 }
 
 .dc-edge-label.is-active {
@@ -874,22 +898,25 @@ async function runWorkflow(presetId = null) {
   flex-direction: column;
   justify-content: space-between;
   padding: clamp(3px, 0.55cqw, 8px) clamp(4px, 0.5cqw, 9px);
-  border: 1.5px solid var(--mes-border-strong);
+  border: 1px solid var(--mes-border-strong);
   border-radius: var(--mes-radius);
   background: var(--mes-surface);
   text-align: left;
   cursor: pointer;
   box-shadow: var(--mes-shadow-xs);
-  transition: all 0.16s ease;
+  transition: transform 140ms ease-out, opacity 140ms ease-out;
 }
 
-.dc-node:hover {
-  transform: translateY(-1px);
-  border-color: var(--mes-primary);
+@media (hover: hover) {
+  .dc-node:hover {
+    transform: translateY(-1px);
+    border-color: var(--mes-primary);
+  }
 }
 
 .dc-node.is-selected {
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--mes-primary) 30%, transparent);
+  outline: 2px solid var(--mes-primary);
+  outline-offset: 1px;
 }
 
 .dc-node.is-kind-llm {
@@ -908,7 +935,7 @@ async function runWorkflow(presetId = null) {
 
 .dc-node.is-running {
   border-color: var(--mes-primary);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--mes-primary) 28%, transparent);
+  background: var(--mes-primary-soft);
 }
 
 .dc-node.is-succeeded {
@@ -922,7 +949,7 @@ async function runWorkflow(presetId = null) {
 }
 
 .dc-node.is-untouched {
-  opacity: 0.45;
+  background: var(--mes-surface-muted);
 }
 
 .dc-node-top {
@@ -962,13 +989,11 @@ async function runWorkflow(presetId = null) {
 }
 
 .dc-node-title {
-  font-size: clamp(10.5px, 0.88cqw, 13.5px);
+  font-size: clamp(12px, 1.05cqw, 15px);
   font-weight: 650;
-  letter-spacing: -0.02em;
   color: var(--mes-text);
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  line-height: 1.3;
 }
 
 .dc-node-inspector {
@@ -1024,17 +1049,18 @@ async function runWorkflow(presetId = null) {
   flex-direction: column;
   gap: 5px;
   padding: 12px 14px;
-  border: 1.5px solid var(--mes-border);
+  border: 1px solid var(--mes-border);
   border-radius: var(--mes-radius);
   background: var(--mes-surface);
   text-align: left;
   cursor: pointer;
-  transition: all 0.14s ease;
 }
 
-.dc-preset-card:hover:not(:disabled) {
-  border-color: var(--mes-primary);
-  background: color-mix(in srgb, var(--mes-primary-soft) 40%, var(--mes-surface));
+@media (hover: hover) {
+  .dc-preset-card:hover:not(:disabled) {
+    border-color: var(--mes-primary);
+    background: color-mix(in srgb, var(--mes-primary-soft) 40%, var(--mes-surface));
+  }
 }
 
 .dc-preset-card.is-active {
@@ -1306,13 +1332,13 @@ async function runWorkflow(presetId = null) {
 @container workflow (min-width: 780px) and (max-width: 1180px) {
   .dc-node-tag,
   .dc-node-pill {
-    font-size: 9px;
+    font-size: 10px;
   }
   .dc-node-pill {
     padding: 0;
   }
 }
-@container workflow (max-width: 779px) {
+@container workflow (width < 780px) {
   .dc-canvas-stage {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(126px, 1fr));
@@ -1356,5 +1382,15 @@ async function runWorkflow(presetId = null) {
 .dc-error {
   color: var(--mes-text-secondary);
   background: var(--mes-surface-muted);
+}
+
+.dify-center :where(button, a, summary):focus-visible {
+  outline: 2px solid var(--mes-primary);
+  outline-offset: 3px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .dc-spinner { animation: none; }
+  .dc-node, .dc-edge-path { transition: none; }
+  .dc-node:hover { transform: none; }
 }
 </style>

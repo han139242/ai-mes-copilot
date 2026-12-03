@@ -908,10 +908,14 @@ onBeforeUnmount(() => {
 }
 
 .gc-mode-switch button[aria-pressed='true'] {
-  border-color: var(--mes-primary-border);
+  border-color: var(--mes-primary);
   background: var(--mes-surface);
   color: var(--mes-primary);
-  box-shadow: var(--mes-shadow-sm);
+}
+
+.gc-mode-switch button:focus-visible {
+  outline: 2px solid var(--mes-primary);
+  outline-offset: 2px;
 }
 
 .gc-mode-switch button:disabled {
@@ -1152,14 +1156,17 @@ onBeforeUnmount(() => {
 .gc-source-pieces {
   flex: 1;
   overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--mes-border-strong) transparent;
   padding-top: 10px;
   display: grid;
-  gap: 10px;
+  gap: var(--mes-space-2);
   align-content: start;
 }
 
 .gc-source-pieces article {
-  padding: 10px 12px;
+  padding: var(--mes-space-3);
   border: 1px solid var(--mes-border);
   border-radius: var(--mes-radius-sm);
   background: var(--mes-surface-muted);

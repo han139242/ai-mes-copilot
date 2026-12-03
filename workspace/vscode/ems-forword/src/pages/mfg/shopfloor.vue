@@ -3,6 +3,7 @@ import { isNavigationPathAccessible } from '@/config/navigation';
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { getCourseShopfloor } from '@/api/course';
 import { useCourseLive } from '@/utils/course-live';
+import ShopfloorTopology from './ShopfloorTopology.vue';
 
 const stations = ref([]);
 const busy = ref(false);
@@ -12,6 +13,10 @@ const selectedTone = ref('');
 const search = ref('');
 const latestChange = ref(null);
 const selectedStationId = ref(null);
+const inspectorOpen = ref(false);
+const focusedLine = ref(null);
+const eventHistory = ref([]);
+const queuedEquipmentEvents = [];
 const canViewShift = isNavigationPathAccessible('/mfg/shift-output');
 let refreshTimer;
 let pendingRefresh = false;
@@ -90,9 +95,33 @@ function productionFlow(workshop) {
   return assembly && components.length ? { assembly, components } : null;
 }
 const routing = computed(() => new Map(workshops.value.map((shop) => [shop.id, productionFlow(shop)])));
+const selectedStation = computed(() => stations.value.find((station) => station.stationId === selectedStationId.value));
+const selectedHistory = computed(() =>
+  eventHistory.value.filter((entry) => entry.stationId === selectedStationId.value),
+);
+const equipmentBreakdown = computed(() => {
+  const station = selectedStation.value;
+  if (!station) {
+    return [];
+  }
+  return [
+    { label: '运行', value: station.running, tone: 'running' },
+    { label: '维护', value: station.maintenance, tone: 'maintenance' },
+    { label: '待处理', value: station.attention, tone: 'attention' },
+    { label: '其他', value: station.equipmentCount - station.running - station.maintenance - station.attention, tone: 'idle' },
+  ];
+});
+
+function openStation(id) {
+  selectedStationId.value = id;
+  inspectorOpen.value = true;
+}
+
 function focusLine(id) {
+  focusedLine.value = id;
   const heading = document.getElementById(`station-line-${id}`);
-  heading?.scrollIntoView({ block: 'nearest' });
+  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  heading?.scrollIntoView({ block: 'nearest', behavior: reducedMotion ? 'instant' : 'smooth' });
   heading?.focus({ preventScroll: true });
 }
 function equipmentTotals(line) {
@@ -115,6 +144,7 @@ async function refresh() {
   }
   busy.value = true;
   pendingRefresh = false;
+  const triggers = queuedEquipmentEvents.splice(0);
   try {
     const { data } = await getCourseShopfloor();
     if (!Array.isArray(data)) {
@@ -124,9 +154,10 @@ async function refresh() {
       return;
     }
     acceptedAt.value = new Date().toLocaleTimeString('zh-CN', { hour12: false });
-    const previous = new Map(stations.value.map((station) => [station.stationId, stationTone(station)]));
+    const previous = new Map(stations.value.map((station) => [station.stationId, station]));
     const changed = data.filter(
-      (station) => previous.has(station.stationId) && previous.get(station.stationId) !== stationTone(station),
+      (station) => previous.has(station.stationId) &&
+        stationTone(previous.get(station.stationId)) !== stationTone(station),
     );
     if (changed.length) {
       latestChange.value = {
@@ -134,10 +165,31 @@ async function refresh() {
         stations: changed.map((station) => ({
           id: station.stationId,
           code: station.stationCode,
-          from: previous.get(station.stationId),
+          from: stationTone(previous.get(station.stationId)),
           to: stationTone(station),
         })),
       };
+    }
+    // 推送只含事件 ID。工位归属只能从事件触发的快照回读比较得到。
+    if (triggers.length && !error.value) {
+      const records = [];
+      for (const station of data) {
+        const before = previous.get(station.stationId);
+        const fields = ['status', 'running', 'maintenance', 'attention', 'equipmentCount'];
+        if (!before || !fields.some((key) => before[key] !== station[key])) {
+          continue;
+        }
+        records.push({
+          stationId: station.stationId,
+          at: acceptedAt.value,
+          events: triggers,
+          from: stationTone(before),
+          to: stationTone(station),
+          before,
+          after: station,
+        });
+      }
+      eventHistory.value = [...records, ...eventHistory.value].slice(0, 100);
     }
     stations.value = data;
     error.value = '';
@@ -156,6 +208,7 @@ async function refresh() {
 const { state, start, stop } = useCourseLive({
   onEvent: (message) => {
     if (message.type === 'equipment-changed') {
+      queuedEquipmentEvents.push(message.eventId);
       refresh();
     }
   },
@@ -244,24 +297,18 @@ onBeforeUnmount(() => {
     </div>
     <section v-for="workshop in workshops" :key="workshop.id" class="workshop">
       <h2>{{ workshop.name || `车间 ${workshop.id}` }}</h2>
-      <div v-if="routing.get(workshop.id) && !search && !selectedTone" class="line-flow" aria-label="车间工艺流向">
-        <div class="component-lines">
-          <button
-            v-for="line in routing.get(workshop.id).components"
-            :key="line.id"
-            type="button"
-            @click="focusLine(line.id)"
-          >
-            {{ line.name }} <span>{{ line.stations.length }} 工位</span>
-          </button>
-        </div>
-        <span class="flow-junction" aria-hidden="true">→</span>
-        <button class="assembly-line" type="button" @click="focusLine(routing.get(workshop.id).assembly.id)">
-          <strong>{{ routing.get(workshop.id).assembly.name }}</strong
-          ><span>{{ routing.get(workshop.id).assembly.stations.length }} 工位</span>
-        </button>
-      </div>
-      <section v-for="line in workshop.lines.values()" :key="line.id" class="shopfloor-line">
+      <ShopfloorTopology
+        v-if="routing.get(workshop.id) && !search && !selectedTone"
+        :flow="routing.get(workshop.id)"
+        :focused="focusedLine"
+        @focus-line="focusLine"
+      />
+      <section
+        v-for="line in workshop.lines.values()"
+        :key="line.id"
+        class="shopfloor-line"
+        :class="{ 'is-focused': focusedLine === line.id }"
+      >
         <div class="line-identity">
           <h3 :id="'station-line-' + line.id" tabindex="-1">{{ line.name || `产线 ${line.id}` }}</h3>
           <template v-if="equipmentTotals(line).count">
@@ -284,9 +331,10 @@ onBeforeUnmount(() => {
             <button
               type="button"
               class="station-toggle"
-              :aria-expanded="selectedStationId === station.stationId"
+              aria-haspopup="dialog"
+              :aria-expanded="inspectorOpen && selectedStationId === station.stationId"
               :aria-label="'查看' + station.stationName + '工位详情'"
-              @click="selectedStationId = selectedStationId === station.stationId ? null : station.stationId"
+              @click="openStation(station.stationId)"
             >
               <span class="station-code">{{ station.stationCode }}</span>
               <strong>{{ station.stationName || '未命名工位' }}</strong>
@@ -297,18 +345,70 @@ onBeforeUnmount(() => {
                 ></span
               >
             </button>
-            <div v-if="selectedStationId === station.stationId" class="station-detail">
-              <span>绑定 {{ station.equipmentCount }} 台 · 维护 {{ station.maintenance }} 台</span>
-              <RouterLink
-                v-if="canViewShift"
-                :to="{ path: '/mfg/shift-output', query: { stationId: station.stationId } }"
-                >查看此工位班次 ↗</RouterLink
-              >
-            </div>
           </li>
         </ul>
       </section>
     </section>
+    <el-drawer
+      v-model="inspectorOpen"
+      class="station-inspector"
+      modal-class="station-inspector-overlay"
+      title="工位详情"
+      size="min(430px, 100%)"
+      append-to-body
+    >
+      <article v-if="selectedStation" class="inspector-body">
+        <header>
+          <code>{{ selectedStation.stationCode }}</code>
+          <h2>{{ selectedStation.stationName || '未命名工位' }}</h2>
+          <p>{{ selectedStation.workshopName }} / {{ selectedStation.lineName }}</p>
+          <span class="station-status inspector-status" :data-tone="stationTone(selectedStation)">
+            {{ tones[stationTone(selectedStation)] }}
+          </span>
+        </header>
+        <section>
+          <h3>绑定设备 <b>{{ selectedStation.equipmentCount }} 台</b></h3>
+          <dl class="inspector-meters">
+            <div v-for="part in equipmentBreakdown" :key="part.tone" :data-tone="part.tone">
+              <dt>{{ part.label }}</dt>
+              <dd>
+                <progress aria-hidden="true" :value="part.value" :max="selectedStation.equipmentCount || 1" />
+                <b>{{ part.value }} 台</b>
+              </dd>
+            </div>
+          </dl>
+        </section>
+        <section>
+          <h3>实时状态轨迹</h3>
+          <p v-if="!selectedHistory.length">本页会话尚未在设备推送后的回读中观察到此工位变化。</p>
+          <ol v-else class="station-history">
+            <li v-for="entry in selectedHistory" :key="entry.events.join(',')">
+              <time>{{ entry.at }}</time>
+              <b>{{ entry.from === entry.to ? tones[entry.to] : tones[entry.from] + ' → ' + tones[entry.to] }}</b>
+              <span>
+                运行 {{ entry.before.running }} → {{ entry.after.running }} 台 ·
+                维护 {{ entry.before.maintenance }} → {{ entry.after.maintenance }} 台
+              </span>
+              <span>
+                待处理 {{ entry.before.attention }} → {{ entry.after.attention }} 台 ·
+                绑定 {{ entry.before.equipmentCount }} → {{ entry.after.equipmentCount }} 台
+              </span>
+              <small>触发回读的推送 · {{ entry.events.join('、') }}</small>
+            </li>
+          </ol>
+        </section>
+        <nav class="inspector-links" aria-label="工位关联页面">
+          <RouterLink
+            v-if="canViewShift"
+            :to="{ path: '/mfg/shift-output', query: { stationId: selectedStation.stationId } }"
+          >
+            查看此工位班次产量 (RMI) ↗
+          </RouterLink>
+          <RouterLink v-if="isNavigationPathAccessible('/eam/equipment')" to="/eam/equipment">前往设备台账 ↗</RouterLink>
+        </nav>
+      </article>
+      <p v-else role="status">本次读取已不包含该工位。</p>
+    </el-drawer>
   </main>
 </template>
 
@@ -316,7 +416,7 @@ onBeforeUnmount(() => {
 .shopfloor {
   max-width: 1480px;
   margin: 0 auto;
-  padding: clamp(18px, 3.3vw, 44px);
+  padding: var(--mes-page-padding);
   color: var(--mes-text);
 }
 .shopfloor-head,
@@ -329,8 +429,8 @@ onBeforeUnmount(() => {
 }
 .shopfloor-head h1 {
   margin: 0;
-  font-size: clamp(26px, 3.2vw, 44px);
-  line-height: 1.15;
+  font-size: 1.625rem;
+  line-height: 1.25;
 }
 .shopfloor-head p {
   color: var(--mes-text-secondary);
@@ -433,8 +533,8 @@ onBeforeUnmount(() => {
 .workshop {
   background: var(--mes-surface);
   border: 1px solid var(--mes-border);
-  border-radius: 10px;
-  padding: clamp(14px, 2.5vw, 26px);
+  border-radius: var(--mes-radius-lg);
+  padding: var(--mes-space-5);
   margin-bottom: 16px;
 }
 .workshop h2 {
@@ -444,7 +544,7 @@ onBeforeUnmount(() => {
 .shopfloor-line {
   display: grid;
   align-items: start;
-  grid-template-columns: minmax(115px, 0.85fr) 5fr;
+  grid-template-columns: minmax(115px, 0.85fr) minmax(0, 5fr);
   gap: 10px 18px;
 }
 .shopfloor-line + .shopfloor-line {
@@ -456,6 +556,11 @@ onBeforeUnmount(() => {
   margin: 9px 0;
   font-size: 16px;
 }
+.shopfloor-line.is-focused .line-identity {
+  border-inline-start: 3px solid var(--mes-primary);
+  padding-inline-start: var(--mes-space-2);
+}
+.shopfloor-line.is-focused .line-identity h3 { color: var(--mes-primary); }
 .shopfloor-stations {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 132px), 1fr));
@@ -488,75 +593,6 @@ onBeforeUnmount(() => {
   padding: 0;
   overflow-wrap: anywhere;
 }
-.line-flow {
-  display: flex;
-  align-items: center;
-  gap: 0;
-  margin: 0 0 17px;
-  padding: 12px 16px;
-  background: var(--mes-surface-muted);
-  border-radius: 8px;
-}
-.component-lines {
-  display: grid;
-  gap: 4px;
-  width: clamp(150px, 42%, 480px);
-}
-.line-flow button {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 5px;
-  position: relative;
-  padding: 5px 9px;
-  border: 1px solid var(--mes-border);
-  border-radius: 4px;
-  background: var(--mes-surface);
-  color: var(--mes-text);
-  font-family: inherit;
-  font-weight: 600;
-  font-size: 13px;
-  line-height: 1.4;
-  cursor: pointer;
-}
-.line-flow button span {
-  color: var(--mes-text-secondary);
-  font-weight: 400;
-  font-size: 12px;
-}
-.component-lines button::after {
-  content: '';
-  position: absolute;
-  left: 100%;
-  top: 50%;
-  height: 1px;
-  width: 12px;
-  background: var(--mes-border-strong);
-}
-.flow-junction {
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  width: 32px;
-  margin-left: 12px;
-  border-left: 1px solid var(--mes-border-strong);
-  height: 63px;
-  color: var(--mes-primary);
-}
-.flow-junction::before {
-  content: '';
-  display: block;
-  flex: 1;
-  height: 1px;
-  background: var(--mes-border-strong);
-}
-.line-flow .assembly-line {
-  background: var(--mes-primary-soft);
-  border-color: var(--mes-primary-border);
-  color: var(--mes-primary);
-  padding: 9px 13px;
-}
 .station-toggle {
   display: grid;
   gap: 6px;
@@ -571,18 +607,16 @@ onBeforeUnmount(() => {
   font: inherit;
   cursor: pointer;
 }
-.station-toggle:hover,
 .station-toggle[aria-expanded='true'] {
   background: var(--mes-primary-soft);
 }
-.station-detail {
-  display: grid;
-  gap: 6px;
-  padding: 0 9px 9px;
-  font-size: 12px;
+@media (hover: hover) {
+  .station-toggle:hover { background: var(--mes-primary-soft); }
 }
-.station-detail a {
-  color: var(--mes-primary);
+.shopfloor :is(button, input, a, h3):focus-visible,
+.inspector-links a:focus-visible {
+  outline: 2px solid var(--mes-primary);
+  outline-offset: 2px;
 }
 .line-identity small {
   display: block;
@@ -605,29 +639,6 @@ onBeforeUnmount(() => {
 }
 .line-identity progress::-webkit-progress-value {
   background: var(--mes-success);
-}
-@media (max-width: 650px) {
-  .line-flow {
-    padding: 8px;
-  }
-  .line-flow button {
-    font-size: 11px;
-  }
-  .line-flow .assembly-line {
-    display: grid;
-    text-align: start;
-    padding: 8px;
-  }
-  .line-flow button span {
-    font-size: 10px;
-  }
-  .component-lines {
-    width: 52%;
-  }
-  .flow-junction {
-    width: 18px;
-    height: 55px;
-  }
 }
 .shopfloor-legend button {
   display: inline-flex;
@@ -675,7 +686,90 @@ onBeforeUnmount(() => {
 .station-code {
   font-variant-numeric: tabular-nums;
 }
+.inspector-body {
+  display: grid;
+  gap: var(--mes-space-6);
+  color: var(--mes-text);
+  font-variant-numeric: tabular-nums;
+}
+.inspector-body h2 { margin: var(--mes-space-2) 0 0; font-size: 1.375rem; line-height: 1.3; }
+.inspector-body h3 {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin: 0 0 var(--mes-space-3);
+  font-size: var(--mes-font-section);
+}
+.inspector-body h3 b,
+.inspector-body p { font-size: var(--mes-font-body); color: var(--mes-text-secondary); }
+.inspector-body p { line-height: 1.6; margin: var(--mes-space-1) 0; }
+.inspector-body code { color: var(--mes-text-secondary); font-family: var(--mes-font-mono); overflow-wrap: anywhere; }
+.inspector-status {
+  display: inline-flex;
+  align-items: center;
+  margin-block-start: var(--mes-space-2);
+  padding: var(--mes-space-1) var(--mes-space-2);
+  border: 1px solid var(--mes-border);
+  border-radius: var(--mes-radius-sm);
+  font-size: var(--mes-font-label);
+}
+.inspector-meters { display: grid; gap: var(--mes-space-2); margin: 0; }
+.inspector-meters > div,
+.inspector-meters dd { display: flex; align-items: center; gap: var(--mes-space-3); }
+.inspector-meters dt { min-width: 4em; color: var(--mes-text-secondary); }
+.inspector-meters dd { flex: 1; margin: 0; }
+.inspector-meters b { min-width: 3em; text-align: end; }
+.inspector-meters progress {
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+  height: 5px;
+  border: 0;
+  overflow: hidden;
+  border-radius: var(--mes-radius-pill);
+  accent-color: var(--station-tone);
+}
+.inspector-meters progress::-webkit-progress-bar { background: var(--mes-border); }
+.inspector-meters progress::-webkit-progress-value { background: var(--station-tone); }
+.station-history { display: grid; gap: var(--mes-space-3); padding: 0; margin: 0; list-style: none; }
+.station-history li { display: grid; gap: var(--mes-space-1); font-size: var(--mes-font-label); }
+.station-history :is(time, small) { color: var(--mes-text-secondary); overflow-wrap: anywhere; }
+.inspector-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--mes-space-2);
+  padding-block-start: var(--mes-space-4);
+  border-block-start: 1px solid var(--mes-border);
+}
+.inspector-links a {
+  padding: var(--mes-space-2) var(--mes-space-3);
+  border: 1px solid var(--mes-border-strong);
+  border-radius: var(--mes-radius-sm);
+  color: var(--mes-primary);
+  text-decoration: none;
+}
+.inspector-links a:first-child { background: var(--mes-primary-soft); border-color: var(--mes-primary-border); }
+:global(.station-inspector .el-drawer__body) { overscroll-behavior: contain; }
+:global(.station-inspector-overlay .station-inspector) {
+  transition: transform var(--mes-duration-base) var(--mes-ease-standard);
+}
+:global(.station-inspector-overlay.el-drawer-fade-enter-active),
+:global(.station-inspector-overlay.el-drawer-fade-leave-active) {
+  transition: opacity var(--mes-duration-base) var(--mes-ease-standard);
+}
+:global(.station-inspector-overlay.el-drawer-fade-enter-from),
+:global(.station-inspector-overlay.el-drawer-fade-leave-to) { opacity: 0; }
+:global(.station-inspector .el-drawer__close-btn:focus-visible) {
+  outline: 2px solid var(--mes-primary);
+  outline-offset: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  :global(.station-inspector-overlay),
+  :global(.station-inspector-overlay .el-drawer) { transition: none !important; animation: none !important; }
+}
 @media (max-width: 650px) {
+  .shopfloor, .workshop { padding: var(--mes-space-3); }
+  .shopfloor-search input { font-size: 1rem; }
   .shopfloor-line {
     grid-template-columns: 1fr;
   }

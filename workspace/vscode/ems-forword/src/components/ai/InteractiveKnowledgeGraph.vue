@@ -75,6 +75,7 @@ const minZoom = 0.1;
 const maxZoom = 3.5;
 
 let chart = null;
+let fittedCamera = true;
 let resizeObserver = null;
 let layoutSeed = 0;
 let searchSequence = 0;
@@ -488,6 +489,7 @@ function fitViewport() {
     dx: width / 2 - centerX,
     dy: (height + topPadding - bottomPadding) / 2 - centerY,
   });
+  fittedCamera = true;
 }
 
 function retainForcePositions(series) {
@@ -567,6 +569,10 @@ function buildOption(fresh = false) {
   const focusColor = colors.palette[0];
   const labelRadius = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--mes-radius-sm')) || 6;
   const maxDegree = Math.max(1, ...nodes.map((n) => degreeById.value.get(n.id) || 1));
+  // In a dense overview label the main junctions. Every node still has its hover label and inspector.
+  const overviewIds = new Set([...nodes]
+    .sort((a, b) => (degreeById.value.get(b.id) || 0) - (degreeById.value.get(a.id) || 0))
+    .slice(0, 6).map((node) => node.id));
   const highlightNodes = focusHighlightSet.value;
   const hasPath = pathNodeIds.value.size > 0;
 
@@ -605,7 +611,7 @@ function buildOption(fresh = false) {
         opacity: isFocused ? (isTypeMuted ? 0.55 : 1) : 0.22,
       },
       label: {
-        show: true,
+        show: nodes.length <= 24 || isSelected || isPathNode || overviewIds.has(node.id),
         position: 'bottom',
         distance: 6,
         formatter: () => nodeDisplayLabel(node),
@@ -616,6 +622,7 @@ function buildOption(fresh = false) {
         textBorderWidth: 3,
         opacity: isFocused ? 1 : 0.3,
       },
+      emphasis: { label: { show: true } },
     };
   });
 
@@ -669,9 +676,7 @@ function buildOption(fresh = false) {
   const defaultZoom = nodes.length > 24 ? 0.9 : 1.05;
 
   return {
-    animation: true,
-    animationDuration: 360,
-    animationDurationUpdate: 240,
+    animation: false,
     backgroundColor: 'transparent',
     textStyle: { fontFamily: colors.fontFamily, fontSize: colors.fontSize },
     tooltip: {
@@ -705,7 +710,7 @@ function buildOption(fresh = false) {
         roamTrigger: 'global',
         draggable: true,
         labelLayout: ({ dataType, dataIndex }) => ({
-          hideOverlap: dataType === 'node'
+          hideOverlap: dataType !== 'edge'
             && seriesNodes[dataIndex]?.id !== selected.value?.id
             && !pathNodeIds.value.has(seriesNodes[dataIndex]?.id),
         }),
@@ -757,6 +762,7 @@ function renderChart(fresh = false) {
       if (params.dataType === 'node' && rec) toggleNeighbors(rec);
     });
     chart.on('graphroam', () => {
+      fittedCamera = false;
       const z = chart?.getModel().getSeriesByIndex(0)?.option.zoom || 1;
       zoomPercent.value = Math.round(z * 100);
     });
@@ -814,6 +820,9 @@ onMounted(async () => {
         } else {
           retainForcePositions(chart.getModel().getSeriesByIndex(0));
           chart.resize();
+          if (fittedCamera) {
+            fitViewport();
+          }
         }
       };
       if (typeof requestAnimationFrame !== 'function') {
@@ -1384,7 +1393,6 @@ watch(
   font-size: var(--mes-font-small);
   font-weight: 600;
   cursor: pointer;
-  transition: all 0.14s ease;
 }
 
 .ikg-chip:hover {
@@ -1705,7 +1713,10 @@ watch(
   gap: 10px;
   height: clamp(500px, calc(100dvh - 300px), 740px);
   overflow-y: auto;
-  padding: 14px 16px;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--mes-border-strong) transparent;
+  padding: var(--mes-space-3) var(--mes-space-4);
   border: 1px solid var(--mes-border);
   border-radius: var(--mes-radius);
   background: var(--mes-surface);
@@ -1830,7 +1841,6 @@ watch(
   background: var(--mes-surface);
   text-align: left;
   cursor: pointer;
-  transition: all 0.14s ease;
 }
 
 .ikg-neighbor-row:hover {

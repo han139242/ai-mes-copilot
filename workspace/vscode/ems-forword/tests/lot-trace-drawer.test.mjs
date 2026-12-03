@@ -95,6 +95,17 @@ test('反查失败后重试相同生产批，原去向在返回时仍可用', as
   assert.equal(drawer.data.value, forward);
 });
 
+test('关闭已读取的生产批详情时退出 ready 状态，过渡期间不访问已清空的批次', async () => {
+  const drawer = createDrawer();
+  drawer.setOpen(true);
+  await drawer.resolveNext([first]);
+  drawer.verifyOutput(first);
+  await drawer.resolveNext({ productLotId: 21, materials: [first] });
+  drawer.setOpen(false);
+  assert.equal(drawer.data.value, null);
+  assert.equal(drawer.state.value, 'idle');
+});
+
 test('父页面先关闭且组件稍后发出 close，下一次打开仍可重新查询', async () => {
   const drawer = createDrawer();
   drawer.setOpen(true);

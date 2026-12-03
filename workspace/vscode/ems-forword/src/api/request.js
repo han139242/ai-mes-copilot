@@ -9,6 +9,7 @@ import { ElMessage } from 'element-plus';
 // 每次请求前读取 Token；登录失效时统一清理登录信息。
 import { clearAuth, getToken } from '@/utils/auth';
 import { recordBackendConnection } from '@/utils/service-connection';
+import { beginMeasurement, recordResponse } from '@/stores/architectureTelemetry';
 
 // 记录上一次错误，避免同一个接口错误在短时间内连续弹出多次。
 let lastMessage = '';
@@ -95,7 +96,7 @@ function notifyOutageOnce(error, message) {
 // 只对幂等的 GET 请求做自动重试，写操作重试可能造成重复提交。
 function shouldRetry(error) {
   const { config } = error;
-  if (!config || config.__retryCount >= MAX_RETRY) {
+  if (!config || config.skipRetry || config.__retryCount >= MAX_RETRY) {
     return false;
   }
   if (axios.isCancel(error)) {
@@ -220,12 +221,14 @@ request.interceptors.request.use((config) => {
     // 后端从 Authorization: Bearer <token> 中识别当前登录用户。
     config.headers.Authorization = `Bearer ${token}`;
   }
+  config.architectureMeasurement = beginMeasurement();
   return config;
 });
 
 // 响应拦截器：后端返回后统一解析 ResultData，业务页面不必重复判断code。
 request.interceptors.response.use(
   (response) => {
+    recordResponse(response);
     recordBackendConnection(true);
     // 下载Excel或文件时返回的是二进制，不按普通JSON处理。
     if (response.config.responseType === 'blob') {
@@ -262,6 +265,7 @@ request.interceptors.response.use(
     return Promise.reject(error);
   },
   async (error) => {
+    recordResponse(error.response);
     // 第二个回调处理网络层错误，例如401、403、服务器异常和超时。
     if (axios.isCancel(error)) {
       return Promise.reject(error);

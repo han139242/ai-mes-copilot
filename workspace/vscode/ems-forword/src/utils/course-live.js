@@ -1,12 +1,13 @@
-import { ref } from 'vue';
+import { ref, toRef } from 'vue';
 import { createCourseLiveTicket } from '@/api/course';
+import { architectureLive, recordLiveEvent } from '@/stores/architectureTelemetry';
 
-export function useCourseLive({ onEvent = () => {}, onReconnect = () => {} } = {}) {
-  const state = ref('idle');
-  const instance = ref('');
-  const event = ref(null);
+const subscribers = new Set();
+const state = toRef(architectureLive, 'state');
+const instance = toRef(architectureLive, 'instance');
+
+function createTransport() {
   let running = false;
-  let hasConnected = false;
   let retryDelay = 1000;
   let retry;
   let handshakeTimeout;
@@ -14,7 +15,10 @@ export function useCourseLive({ onEvent = () => {}, onReconnect = () => {} } = {
   let request;
 
   function retryConnection() {
-    if (!running) return;
+    if (!running) {
+      return;
+    }
+    instance.value = '';
     state.value = 'reconnecting';
     window.clearTimeout(retry);
     retry = window.setTimeout(connect, retryDelay);
@@ -22,14 +26,18 @@ export function useCourseLive({ onEvent = () => {}, onReconnect = () => {} } = {
   }
 
   async function connect() {
-    if (!running) return;
+    if (!running) {
+      return;
+    }
     state.value = 'connecting';
     const started = new AbortController();
     request = started;
     const requestTimeout = window.setTimeout(() => started.abort(), 5000);
     try {
       const ticket = await createCourseLiveTicket(started.signal);
-      if (!running || request !== started) return;
+      if (!running || request !== started) {
+        return;
+      }
       if (!ticket) {
         state.value = 'unavailable';
         return;
@@ -41,54 +49,104 @@ export function useCourseLive({ onEvent = () => {}, onReconnect = () => {} } = {
       connection = socket;
       handshakeTimeout = window.setTimeout(() => socket.close(), 7500);
       socket.onmessage = (message) => {
-        if (!running || connection !== socket) return;
+        if (!running || connection !== socket) {
+          return;
+        }
         let data;
         try {
           data = JSON.parse(message.data);
         } catch {
           return;
         }
-        if (data.type === 'connected') {
+        if (data?.type === 'connected') {
           window.clearTimeout(handshakeTimeout);
           instance.value = data.instance;
           state.value = 'connected';
           retryDelay = 1000;
-          if (hasConnected) onReconnect();
-          hasConnected = true;
-        } else if (['report-approved', 'quality-changed', 'equipment-changed'].includes(data.type)
-            && data.eventId && event.value?.eventId !== data.eventId) {
-          event.value = data;
-          onEvent(data);
+          for (const client of subscribers) {
+            client.connected();
+          }
+        } else if (recordLiveEvent(data)) {
+          for (const client of subscribers) {
+            client.receive(data);
+          }
         }
       };
       socket.onclose = () => {
-        if (connection !== socket) return;
+        if (connection !== socket) {
+          return;
+        }
         window.clearTimeout(handshakeTimeout);
         connection = null;
         retryConnection();
       };
     } catch {
-      if (request === started) retryConnection();
+      if (request === started) {
+        retryConnection();
+      }
     } finally {
       window.clearTimeout(requestTimeout);
-      if (request === started) request = null;
+      if (request === started) {
+        request = null;
+      }
     }
   }
 
   function start() {
-    if (running) return;
+    if (running) {
+      return;
+    }
     running = true;
     connect();
   }
 
   function stop() {
     running = false;
+    state.value = 'idle';
+    instance.value = '';
     window.clearTimeout(retry);
     window.clearTimeout(handshakeTimeout);
     request?.abort();
     const socket = connection;
     connection = null;
     socket?.close();
+  }
+
+  return { start, stop };
+}
+
+// Business views and the HUD observe the same authenticated socket and event IDs.
+const transport = createTransport();
+
+export function useCourseLive({ onEvent = () => {}, onReconnect = () => {} } = {}) {
+  const event = ref(null);
+  let hasConnected = false;
+  const client = {
+    connected() {
+      if (hasConnected) {
+        onReconnect();
+      }
+      hasConnected = true;
+    },
+    receive(frame) {
+      event.value = frame;
+      onEvent(frame);
+    },
+  };
+
+  function start() {
+    if (!subscribers.has(client)) {
+      hasConnected = state.value === 'connected';
+      subscribers.add(client);
+      transport.start();
+    }
+  }
+
+  function stop() {
+    subscribers.delete(client);
+    if (!subscribers.size) {
+      transport.stop();
+    }
   }
 
   return { state, instance, event, start, stop };

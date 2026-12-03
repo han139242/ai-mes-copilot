@@ -470,6 +470,21 @@
 .compact-fixed-columns .row-actions :deep(.el-button) {
   padding: 4px 2px;
 }
+.work-report-table :deep(.cell) {
+  padding-inline: 6px;
+  font-variant-numeric: tabular-nums;
+}
+.work-report-table :deep(th .cell),
+.work-report-table .primary-cell { white-space: nowrap; }
+.work-report-table :deep(.el-table-fixed-column--right) {
+  border-inline-start: 1px solid var(--mes-border);
+}
+.work-report-table :deep(.el-table-fixed-column--right.is-first-column::before) {
+  width: 5px;
+  box-shadow: inset -3px 0 4px -4px var(--mes-text-muted);
+}
+.work-report-table .row-actions { gap: 2px; }
+.work-report-table .row-actions :deep(.el-button) { padding-inline: 2px; }
 .resource-pagination {
   display: flex;
   min-height: 58px;

@@ -274,7 +274,7 @@ onBeforeUnmount(() => {
           <h2 id="live-heading">生产动态</h2>
           <span>{{ liveStatus }}</span>
         </header>
-        <template v-if="canViewReports">
+        <div v-if="canViewReports" class="pending-queue">
           <p class="report-count">
             待审核报工 <strong>{{ pendingCount ?? '—' }}</strong> 笔
           </p>
@@ -289,7 +289,7 @@ onBeforeUnmount(() => {
             {{ pendingCount === null ? '待审报工暂不可读。' : '显示上次待审报工记录。' }}
             <button type="button" class="retry" @click="readPendingReport">重新读取</button>
           </p>
-        </template>
+        </div>
         <div class="latest-event" aria-live="polite">
           <ol v-if="activities.length" class="activity-stream">
             <li v-for="item in activities" :key="item.eventId">

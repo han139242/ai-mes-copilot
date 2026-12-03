@@ -2,7 +2,7 @@
   container: shift / inline-size;
   max-width: 1480px;
   margin: 0 auto;
-  padding: clamp(16px, 3vw, 38px);
+  padding: var(--mes-space-4);
   color: var(--mes-text);
 }
 .course-page :is(h1, h2, p, dl, dd) {
@@ -29,7 +29,7 @@
   color: var(--mes-primary);
 }
 .course-page h1 {
-  font-size: clamp(24px, 2.4vw, 36px);
+  font-size: var(--mes-font-page-title);
 }
 .course-actions {
   gap: 12px 20px;
@@ -50,10 +50,10 @@
   min-width: 0;
   border: 1px solid var(--mes-border);
   background: var(--mes-surface);
-  border-radius: 10px;
+  border-radius: var(--mes-radius);
 }
 .panel-heading h2 {
-  font-size: 21px;
+  font-size: var(--mes-font-section);
 }
 .panel-heading {
   flex-wrap: wrap;
@@ -167,7 +167,7 @@
   display: block;
   margin-top: 6px;
   width: 100%;
-  height: 5px;
+  height: 6px;
   border: 0;
   border-radius: 5px;
   overflow: hidden;
@@ -227,14 +227,26 @@
   margin-top: 12px !important;
   color: var(--mes-danger);
 }
+.pending-queue {
+  margin-block-start: var(--mes-space-4);
+  padding: var(--mes-space-3);
+  background: var(--mes-surface-muted);
+  border: 1px solid var(--mes-border);
+  border-radius: var(--mes-radius);
+}
+.shift-result time, .live-panel time, .shift-window { font-variant-numeric: tabular-nums; }
+.activity-stream li + li { border-block-start: 1px solid var(--mes-border); }
 .course-page .report-count {
-  margin-block: 18px 4px;
+  margin-block: 0 4px;
 }
 .report-count strong {
   color: var(--mes-primary);
 }
 .pending-link {
-  display: inline-block;
+  display: inline-flex;
+  gap: 5px;
+  flex-wrap: wrap;
+  font-variant-numeric: tabular-nums;
   margin: 6px 0;
   overflow-wrap: anywhere;
 }

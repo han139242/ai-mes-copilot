@@ -2213,6 +2213,7 @@ onBeforeUnmount(() => {
                       >
                         <AppIcon :name="item.icon" :size="14" />
                         <span>{{ item.label }}</span>
+                        <AppIcon v-if="activeSource.id === item.id" name="check" class="wb-chip-check" :size="14" />
                       </button>
                     </div>
                   </div>
@@ -2231,6 +2232,7 @@ onBeforeUnmount(() => {
                         @click="selectRetrievalMethod(item.value)"
                       >
                         <span>{{ item.label }}</span>
+                        <AppIcon v-if="retrievalChoice === item.value" name="check" class="wb-chip-check" :size="14" />
                       </button>
                     </div>
                   </div>

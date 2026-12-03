@@ -1088,14 +1088,15 @@
   background: var(--mes-surface);
   border: 1px solid var(--mes-border);
   border-radius: var(--mes-radius);
-  padding: 26px;
+  padding: var(--mes-space-5);
 }
 .knowledge-graph-panel > header {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
-  gap: 20px;
+  gap: var(--mes-space-3) var(--mes-space-4);
   align-items: center;
-  margin-bottom: 24px;
+  margin-bottom: var(--mes-space-4);
 }
 .knowledge-graph-panel h2,
 .settings-copy h2 {
@@ -1112,8 +1113,8 @@
 }
 .knowledge-graph-panel > header > div:last-child {
   display: flex;
-  gap: 10px;
-  flex-shrink: 0;
+  flex-wrap: wrap;
+  gap: var(--mes-space-2);
 }
 .knowledge-graph-panel > header :deep(.el-button + .el-button) {
   margin-left: 0;
@@ -1280,7 +1281,8 @@
   background: var(--mes-primary-border);
   color: var(--mes-text);
 }
-.private-knowledge :where(.files-list, .knowledge-thread, .knowledge-chat-content, .source-pieces) {
+.private-knowledge :where(.files-list, .knowledge-thread, .knowledge-chat-content, .source-pieces,
+  .knowledge-graph-body, .knowledge-navigation nav) {
   scrollbar-width: thin;
   scrollbar-color: var(--mes-border-strong) transparent;
 }
@@ -1913,7 +1915,7 @@
   flex: none;
   gap: 8px 16px;
   margin: 0;
-  padding: 13px 20px;
+  padding: var(--mes-space-3) var(--mes-space-4);
   border-bottom: 1px solid var(--mes-border);
 }
 .knowledge-graph-title-group {

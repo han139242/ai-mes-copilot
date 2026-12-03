@@ -10,6 +10,7 @@ import { getDashboardSummary, getEquipmentStatus, getProductionTrend, getQuality
 import { refreshTodos } from '@/stores/aiTodo';
 import { createDashboardPreview } from '@/config/dashboard-preview';
 import { getCurrentUser, isFrameworkPreview } from '@/utils/auth';
+import { openArchitectureHud } from '@/stores/architectureTelemetry';
 import { openAiAssistant } from '@/utils/app-events';
 import { getChartThemeTokens } from '@/utils/chart-theme';
 import { activeThemeKey } from '@/utils/theme';
@@ -82,36 +83,45 @@ const chartTheme = computed(() => {
 const numberStats = computed(() => [
   {
     label: '区间生产订单',
+    path: '/mfg/production-orders',
     value: formatNumber(summary.value.productionOrderCount),
     unit: '单',
     icon: 'clipboard',
   },
   {
     label: '运行中任务',
+    path: '/mfg/tasks',
+    query: { status: 'RUNNING' },
     value: formatNumber(summary.value.runningTaskCount),
     unit: '项',
     icon: 'activity',
   },
   {
     label: '区间合格产量',
+    path: '/mfg/work-reports',
+    query: { auditStatus: 'APPROVED' },
     value: formatNumber(summary.value.todayQualifiedQuantity),
     unit: '件',
     icon: 'check',
   },
   {
     label: '检验合格率',
+    path: '/qms/inspection-orders',
     value: settledInspectionCount.value ? Number(quality.value.qualifiedRate || 0).toFixed(2) : '—',
     unit: settledInspectionCount.value ? '%' : '',
     icon: 'shield-check',
   },
   {
     label: '区间生产工单',
+    path: '/mfg/work-orders',
     value: formatNumber(summary.value.workOrderCount),
     unit: '单',
     icon: 'package',
   },
   {
     label: '区间不良',
+    path: '/mfg/work-reports',
+    query: { auditStatus: 'APPROVED' },
     value: formatNumber(summary.value.todayDefectQuantity),
     unit: '件',
     icon: 'alert',
@@ -128,6 +138,21 @@ const shortcuts = [
   { label: '设备维修', description: '派工与关闭', icon: 'wrench', path: '/eam/repair-orders' },
   { label: '批次追溯', description: '查询产品去向', icon: 'scan', path: '/trace/product-lots' },
 ];
+const controlViews = [
+  { label: '车间工位孪生', path: '/mfg/shopfloor' },
+  { label: '班次看板（RMI）', path: '/mfg/shift-output' },
+  { label: 'AI 工作台', path: '/ai/workbench' },
+  { label: 'Dify 编排', path: '/ai/dify' },
+].filter(({ path }) => isNavigationPathAccessible(path));
+
+function openControlView(command) {
+  if (command === 'architecture') {
+    openArchitectureHud();
+  } else if (controlViews.some(({ path }) => path === command)) {
+    void router.push(command);
+  }
+}
+
 const quickCommands = computed(() => shortcuts.filter(({ path }) => isNavigationPathAccessible(path)));
 
 // 只展示需要管理人员关注的库存、设备和质量风险，并携带对应处理页面路径。
@@ -383,7 +408,14 @@ onBeforeUnmount(() => {
 
     <!-- 指标条：一整块面板内六等分，用竖线分隔，比六张卡片更紧凑。 -->
     <section class="metric-strip" aria-label="运营指标">
-      <article v-for="item in numberStats" :key="item.label" class="metric-cell" :class="{ 'is-danger': item.tone === 'danger' }">
+      <component
+        :is="isNavigationPathAccessible(item.path) ? 'router-link' : 'article'"
+        v-for="item in numberStats"
+        :key="item.label"
+        :to="isNavigationPathAccessible(item.path) ? { path: item.path, query: item.query } : undefined"
+        class="metric-cell"
+        :class="{ 'is-danger': item.tone === 'danger' }"
+      >
         <span class="metric-label">
           <AppIcon :name="item.icon" :size="13" />
           {{ item.label }}
@@ -391,7 +423,7 @@ onBeforeUnmount(() => {
         <strong class="mes-num"
           >{{ item.value }}<em v-if="item.unit">{{ item.unit }}</em></strong
         >
-      </article>
+      </component>
     </section>
 
     <!-- 常用入口：一行内联，替代原来的六张大卡。 -->
@@ -408,6 +440,19 @@ onBeforeUnmount(() => {
         <AppIcon :name="item.icon" :size="14" />
         {{ item.label }}
       </button>
+      <el-dropdown trigger="click" @command="openControlView">
+        <button class="shortcut-item command-views" type="button">
+          <AppIcon name="monitor" :size="14" />指挥视图<AppIcon name="chevron" :size="12" />
+        </button>
+        <template #dropdown>
+          <el-dropdown-menu>
+            <el-dropdown-item v-for="item in controlViews" :key="item.path" :command="item.path">
+              {{ item.label }}
+            </el-dropdown-item>
+            <el-dropdown-item command="architecture" :divided="Boolean(controlViews.length)">架构透视</el-dropdown-item>
+          </el-dropdown-menu>
+        </template>
+      </el-dropdown>
     </section>
 
     <AiTodoPanel class="dashboard-todo" />
@@ -564,12 +609,26 @@ onBeforeUnmount(() => {
   gap: 6px;
   padding: 15px clamp(10px, 1.4vw, 20px) 16px;
   border-left: 1px solid var(--mes-border);
-  transition: background-color var(--mes-duration-fast) var(--mes-ease-standard);
+  color: inherit;
+  text-decoration: none;
+  font-variant-numeric: tabular-nums;
 }
 
-.metric-cell:hover {
-  background: var(--mes-surface-muted);
+@media (hover: hover) {
+  a.metric-cell:hover { background: var(--mes-primary-soft); }
+  a.metric-cell:hover > strong { color: var(--mes-primary); }
+  .process-step:hover > span { transform: translateY(-2px); }
 }
+.dashboard-page :is(.metric-cell, .shortcut-item, .process-step):focus-visible {
+  outline: 2px solid var(--mes-primary);
+  outline-offset: -2px;
+  border-radius: var(--mes-radius-sm);
+}
+.shortcut-item.command-views {
+  border-color: var(--mes-border);
+  color: var(--mes-primary);
+}
+.shortcut-bar > :deep(.el-dropdown) { margin-inline-start: auto; }
 
 .metric-cell:first-child {
   border-left: 0;
@@ -642,10 +701,7 @@ onBeforeUnmount(() => {
   border-radius: var(--mes-radius-sm);
   background: transparent;
   cursor: pointer;
-  transition:
-    color 0.13s ease,
-    background 0.13s ease,
-    border-color 0.13s ease;
+  transition: transform var(--mes-duration-fast) ease-out;
 }
 
 .shortcut-item :deep(svg) {
@@ -771,10 +827,7 @@ onBeforeUnmount(() => {
   border: 1px solid var(--mes-border);
   border-radius: var(--mes-radius-sm);
   background: var(--mes-surface-muted);
-  transition:
-    color 0.13s ease,
-    border-color 0.13s ease,
-    background 0.13s ease;
+  transition: transform var(--mes-duration-fast) ease-out;
 }
 
 .process-step:hover > span {
@@ -925,5 +978,8 @@ onBeforeUnmount(() => {
   .process-step {
     min-height: var(--mes-touch-target);
   }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dashboard-page :is(.shortcut-item, .process-step > span) { transition: none; transform: none; }
 }
 </style>

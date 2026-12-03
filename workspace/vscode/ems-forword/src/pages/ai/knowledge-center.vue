@@ -622,7 +622,8 @@ onBeforeUnmount(() => {
     >
       <main class="kc-list-col">
         <div class="kc-filter-row">
-          <el-input v-model="search" clearable placeholder="搜索文件名、格式或分类…" class="kc-search">
+          <el-input v-model="search" clearable aria-label="搜索知识库资料"
+                    placeholder="搜索文件名、格式或分类…" class="kc-search">
             <template #prefix><AppIcon name="search" :size="15" /></template>
           </el-input>
           <span class="kc-format-hint">支持 PDF · DOCX · XLSX · TXT · MD（单文件 ≤ 8 MB，支持拖拽上传）</span>
@@ -915,8 +916,8 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 14px 20px;
-  padding: 18px 20px;
+  gap: var(--mes-space-3) var(--mes-space-5);
+  padding: var(--mes-space-4) var(--mes-space-5);
   border: 1px solid var(--mes-border);
   border-radius: var(--mes-radius-lg);
   background: var(--mes-surface);
@@ -941,7 +942,7 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 8px;
   margin: 0;
-  font-size: 19px;
+  font-size: var(--mes-font-page-title);
   font-weight: 700;
 }
 
@@ -1055,9 +1056,14 @@ onBeforeUnmount(() => {
 }
 
 .kc-tabs button[aria-pressed='true'] {
-  border-color: var(--mes-primary-border);
+  border-color: var(--mes-primary);
   background: var(--mes-primary-soft);
   color: var(--mes-primary);
+}
+
+.kc-tabs button:focus-visible {
+  outline: 2px solid var(--mes-primary);
+  outline-offset: 2px;
 }
 
 .kc-tabs em {
@@ -1335,6 +1341,9 @@ onBeforeUnmount(() => {
 }
 
 .kc-reader-pieces {
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--mes-border-strong) transparent;
   flex: 1;
   overflow: auto;
   padding-top: 10px;

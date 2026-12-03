@@ -212,6 +212,7 @@
         class="resource-table"
         :class="{
             'compact-fixed-columns': config.compactFixedColumns,
+            'work-report-table': config.key === 'mfg-work-report',
             'selection-only-highlight': config.selectionOnlyHighlight,
           }"
         @current-change="handleCurrentRowChange"
@@ -223,7 +224,7 @@
           width="48"
           :selectable="(row) => !batchDeleting && canDeleteRow(row)"
         />
-        <el-table-column type="index" label="#" width="54" align="center" />
+        <el-table-column type="index" label="#" :width="config.key === 'mfg-work-report' ? 38 : 54" align="center" />
         <el-table-column
           v-for="(item, index) in visibleTableFields"
           :key="item.prop"
