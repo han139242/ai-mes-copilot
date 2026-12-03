@@ -50,7 +50,7 @@ if($Slot -eq 'Production' -and $Action -in 'Start','Resume' -and
         if($LASTEXITCODE -or !($ports -match '127\.0\.0\.1:5181->8080/tcp')){
             throw 'The native gateway must already serve the original port 5181.'
         }
-        $probe=Invoke-WebRequest 'http://127.0.0.1:5181/_gateway-ready' -TimeoutSec 5
+        $probe=Invoke-WebRequest 'http://127.0.0.1:5181/_gateway-ready' -UseBasicParsing -TimeoutSec 5
         if($probe.StatusCode -ne 200){throw 'The native Production gateway is not ready.'}
     }
     $legacyPorts=@([int]$stage2State.BackendPort,8189,8190,8191)
@@ -149,19 +149,34 @@ foreach($service in 'worker','app-a','app-b'){
 & docker @compose up -d --wait --wait-timeout 90 gateway https
 if($LASTEXITCODE){throw 'Container readiness failed; the previously active release pointer is unchanged'}
 $base='http://127.0.0.1:'+$env:MES_HTTP_PORT
-$page=Invoke-WebRequest "$base/" -TimeoutSec 5
+$page=Invoke-WebRequest "$base/" -UseBasicParsing -TimeoutSec 5
 if($page.StatusCode -ne 200 -or $page.Content -notmatch '/assets/.+\.js' -or $page.Content -match '/@vite/client'){throw 'Compiled entry unavailable'}
 $nodes=[Collections.Generic.HashSet[string]]::new()
 foreach($attempt in 1..12){
-    $res=Invoke-WebRequest "$base/api/auth/info" -SkipHttpErrorCheck -TimeoutSec 3
-    if($res.StatusCode -eq 401){
+    $code=0; $node=''
+    try {
+        $res=Invoke-WebRequest "$base/api/auth/info" -UseBasicParsing -TimeoutSec 3
+        $code=[int]$res.StatusCode
         $node=[string](@($res.Headers['X-MES-Instance'])[0])
-        if($node -in 'app-a','app-b'){$null=$nodes.Add($node)}
+    } catch {
+        $resp=$_.Exception.Response
+        if($resp){
+            $code=[int]$resp.StatusCode
+            if($resp.Headers){
+                $vals=$null
+                if($resp.Headers.PSObject.Methods['TryGetValues'] -and $resp.Headers.TryGetValues('X-MES-Instance',[ref]$vals)){
+                    $node=[string](@($vals)[0])
+                } else {
+                    $node=[string](@($resp.Headers['X-MES-Instance'])[0])
+                }
+            }
+        }
     }
+    if($code -eq 401 -and $node -in 'app-a','app-b'){$null=$nodes.Add($node)}
     if($nodes.Count -eq 2){break}
 }
 if($nodes.Count -ne 2){throw 'Gateway did not reach both independently running application nodes'}
-$wsdl=Invoke-WebRequest "$base/course-soap/batch-trace.wsdl" -TimeoutSec 5
+$wsdl=Invoke-WebRequest "$base/course-soap/batch-trace.wsdl" -UseBasicParsing -TimeoutSec 5
 if($wsdl.StatusCode -ne 200 -or $wsdl.Content -notmatch 'GetBatchTrace'){throw 'Worker WSDL is not ready'}
 $health=Invoke-RestMethod "$base/dify-api/health" -TimeoutSec 5
 if($health.status -ne 'ok'){throw 'Dify is not ready'}
@@ -169,11 +184,11 @@ $now=[DateTimeOffset]::Now.ToString('o')
 $record=[ordered]@{slot=$Slot;release=$release;verifiedAt=$now;nodes=@('app-a','app-b');http=$env:MES_HTTP_PORT;https=$env:MES_HTTPS_PORT;dify=$health.status}
 $tempPointer=$pointer+'.'+[Guid]::NewGuid().ToString('n')+'.tmp'
 $record | ConvertTo-Json | Set-Content -LiteralPath $tempPointer -Encoding utf8
-[IO.File]::Move($tempPointer,$pointer,$true)
+Move-Item -LiteralPath $tempPointer -Destination $pointer -Force
 if($EnableScheduling){
     $enrollment=[ordered]@{schema='mes_lamp_stage2_20261108';sourceUuid=$env:MES_COURSE_REPLICA_SOURCE_UUID;serverId=351;enabledAt=$now}
     $tempMarker=$schedulerMarker+'.'+[Guid]::NewGuid().ToString('n')+'.tmp'
     $enrollment | ConvertTo-Json | Set-Content -LiteralPath $tempMarker -Encoding utf8
-    [IO.File]::Move($tempMarker,$schedulerMarker,$true)
+    Move-Item -LiteralPath $tempMarker -Destination $schedulerMarker -Force
 }
 Write-Host "Ready at $base/ and https://localhost:$($env:MES_HTTPS_PORT)/"

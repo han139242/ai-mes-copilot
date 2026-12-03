@@ -193,8 +193,8 @@ const edgePaths = computed(() =>
     const fromState = nodeStates.value[edge.from]?.status;
     const toState = nodeStates.value[edge.to]?.status;
     const active = Boolean(fromState && toState);
-    const midX = (x1 + x2) / 2;
-    const midY = ((y1 + y2) / 2) - 6;
+    const midX = edge.dashed ? x1 + 6 : (x1 + x2) / 2;
+    const midY = edge.dashed ? y2 - 14 : ((y1 + y2) / 2) - 6;
     return { ...edge, d, active, midX, midY };
   }),
 );
@@ -873,7 +873,7 @@ async function runWorkflow(presetId = null) {
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  padding: clamp(3px, 0.65cqw, 8px) clamp(3px, 0.65cqw, 10px);
+  padding: clamp(3px, 0.55cqw, 8px) clamp(4px, 0.5cqw, 9px);
   border: 1.5px solid var(--mes-border-strong);
   border-radius: var(--mes-radius);
   background: var(--mes-surface);
@@ -962,8 +962,9 @@ async function runWorkflow(presetId = null) {
 }
 
 .dc-node-title {
-  font-size: clamp(11px, 1cqw, 14px);
+  font-size: clamp(10.5px, 0.88cqw, 13.5px);
   font-weight: 650;
+  letter-spacing: -0.02em;
   color: var(--mes-text);
   white-space: nowrap;
   overflow: hidden;

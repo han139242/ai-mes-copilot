@@ -31,7 +31,7 @@ const EDGE = 12;
 
 // 工作台、知识库、图谱页面自带完整交互区，右下角悬浮球隐藏避免遮挡操作按钮。
 const triggerHidden = computed(() =>
-  ['/ai/workbench', '/ai/knowledge', '/ai/graph'].some((prefix) => route.path.startsWith(prefix)),
+  ['/ai/workbench', '/ai/knowledge', '/ai/graph', '/ai/dify'].some((prefix) => route.path.startsWith(prefix)),
 );
 
 // 浮窗是否真的渲染：工作台「工作台形态」下不渲染，否则会浮在输入区上面挡住发送按钮。

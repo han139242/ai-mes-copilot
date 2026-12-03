@@ -367,7 +367,7 @@ onBeforeUnmount(() => controller?.abort());
   margin: 8px 0 4px;
   color: #fff;
   font:
-    650 clamp(18px, 2.25vw, 34px)/1.13 Consolas,
+    650 clamp(16px, 1.55vw, 24px)/1.2 Consolas,
     monospace;
   letter-spacing: -0.045em;
 }

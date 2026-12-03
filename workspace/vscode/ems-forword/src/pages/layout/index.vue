@@ -18,7 +18,7 @@ const mobileMenuOpen = ref(false);
 const viewVersion = ref(0);
 const tabs = ref([]);
 const reserveAssistantSpace = computed(
-  () => !['/ai/workbench', '/ai/knowledge', '/ai/graph'].some((path) => route.path.startsWith(path)),
+  () => !['/ai/workbench', '/ai/knowledge', '/ai/graph', '/ai/dify'].some((path) => route.path.startsWith(path)),
 );
 let refreshPending = false;
 async function refreshCurrentPage() {
@@ -185,7 +185,7 @@ onBeforeUnmount(() => {
 }
 
 .content-region.reserve-assistant-space {
-  padding-bottom: 78px;
+  padding-bottom: 92px;
 }
 
 .mobile-mask {

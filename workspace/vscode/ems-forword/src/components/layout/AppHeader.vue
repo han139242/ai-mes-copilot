@@ -902,7 +902,7 @@ onBeforeUnmount(() => {
 }
 
 .header-action-group {
-  gap: var(--mes-space-1);
+  gap: var(--mes-space-2);
   padding-inline-start: var(--mes-space-2);
   border-inline-start: 1px solid var(--mes-header-divider);
 }
@@ -1072,6 +1072,10 @@ onBeforeUnmount(() => {
 
 .notification-badge {
   display: inline-flex;
+}
+
+.notification-badge:not(:last-child) {
+  margin-inline-end: 10px;
 }
 
 .notification-badge :deep(.el-badge__content) {
