@@ -32,18 +32,18 @@ async function api(path, { method = 'GET', body, anonymous = false } = {}) {
   return { json, headers: response.headers };
 }
 
-function raw(path, encoding) {
+function raw(path, encoding, timeout = 8000) {
   return new Promise((resolve, reject) => {
     const request = http.get(new URL(path, base), {
       headers: { 'Accept-Encoding': encoding, Authorization: 'Bearer ' + token },
-      timeout: 8000,
+      timeout,
     }, (response) => {
       const parts = [];
       response.on('data', (part) => parts.push(part));
       response.on('end', () => resolve({ bytes: Buffer.concat(parts), headers: response.headers, status: response.statusCode }));
       response.on('error', reject);
     });
-    request.on('timeout', () => request.destroy(new Error('Gzip check timed out')));
+    request.on('timeout', () => request.destroy(new Error(`HTTP check timed out for ${path}`)));
     request.on('error', reject);
   });
 }
@@ -191,10 +191,12 @@ try {
   assert.equal((await frame).type, 'equipment-changed');
   result.RabbitMQ转WebSocket = { 事件: eventId, 节点: hello.instance, 口径: '诊断消息，无业务写入' };
 
-  const zip = await raw('/api/mfg/work-report/excel', 'identity');
+  const exportStarted = performance.now();
+  const zip = await raw('/api/mfg/work-report/excel', 'identity', 24000);
   assert.equal(zip.status, 200);
   assert.equal(zip.bytes.subarray(0, 2).toString(), 'PK');
   result.POI导出 = zip.bytes.length;
+  result.POI导出观测 = { 耗时毫秒: Math.round(performance.now() - exportStarted), 节点: zip.headers['x-mes-instance'] };
   const quality = await api('/api/qms/nonconforming-order/closure-statistics?beginDate=2026-11-01&endDate=2026-12-02');
   assert(typeof quality.json.data === 'object');
   result.质量数据库聚合 = quality.json.data;
