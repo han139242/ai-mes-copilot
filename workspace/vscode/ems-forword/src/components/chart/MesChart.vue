@@ -21,6 +21,7 @@ const chartElement = ref();
 // chart和ResizeObserver不是界面状态，无需使用ref；保留实例用于更新和销毁。
 let chart;
 let resizeObserver;
+let resizeFrame = 0;
 
 // 首次调用时初始化ECharts，后续调用只用新option覆盖图表内容。
 function renderChart() {
@@ -41,14 +42,26 @@ watch([activeThemeKey, () => props.themeMode], renderChart, { flush: 'post' });
 // 组件挂载后绘图，并开始监听图表容器尺寸。
 onMounted(() => {
   renderChart();
-  // 容器尺寸改变时让ECharts自适应，不只依赖浏览器window.resize事件。
-  resizeObserver = new ResizeObserver(() => chart?.resize());
+  // 容器尺寸改变时让ECharts自适应，并用rAF合并连续回调避免ResizeObserver循环告警。
+  resizeObserver = new ResizeObserver(() => {
+    if (typeof requestAnimationFrame !== 'function') {
+      chart?.resize();
+      return;
+    }
+    if (resizeFrame) cancelAnimationFrame(resizeFrame);
+    resizeFrame = requestAnimationFrame(() => {
+      resizeFrame = 0;
+      chart?.resize();
+    });
+  });
   resizeObserver.observe(chartElement.value);
 });
 
 // 组件销毁前停止尺寸监听并释放ECharts实例。
 onBeforeUnmount(() => {
   // 页面离开时释放观察器和Canvas资源，避免多次进入页面后产生内存泄漏。
+  if (resizeFrame && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(resizeFrame);
+  resizeFrame = 0;
   resizeObserver?.disconnect();
   chart?.dispose();
   chart = null;

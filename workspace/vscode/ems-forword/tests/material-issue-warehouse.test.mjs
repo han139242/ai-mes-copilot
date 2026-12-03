@@ -9,11 +9,38 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
+import { defineResource, field, optionSets, values } from '../src/config/resources/helpers.js';
 
 const source = readFileSync(
   join(dirname(fileURLToPath(import.meta.url)), '../src/config/resources/mfg.js'),
   'utf8',
 );
+
+test('仅生产计划生成工单可选启用的半成品仓，留空或清空均沿用原请求', () => {
+  const load = new Function('defineResource', 'field', 'optionSets', 'values',
+    source.replace(/^import .+;\r?$/m, '').replace('export default [', 'return ['));
+  const resources = load(defineResource, field, optionSets, values);
+  const resource = resources.find((r) => r.key === 'mfg-production-plan');
+  const action = resource.actions.find((a) => a.key === 'generate-work-order');
+  const choice = action.fields.find((f) => f.prop === 'componentStockWarehouseId');
+  assert.equal(choice.required, false);
+  assert.equal(choice.reference, 'wms-warehouse');
+  for (const [warehouseType, status, allowed] of [
+    ['SEMI', 'ENABLE', true], ['SEMI_FINISHED', 'ENABLE', true], ['RAW', 'ENABLE', false],
+    ['LINE_SIDE', 'ENABLE', false], ['SEMI_FINISHED', 'DISABLE', false],
+  ]) {
+    assert.equal(choice.optionFilter({row: {warehouseType, status}}), allowed);
+  }
+  assert.equal(resources.flatMap((r) => r.actions || []).flatMap((a) => a.fields || [])
+    .filter((f) => f.prop === choice.prop).length, 1);
+  const page = readFileSync(new URL('../src/pages/resource/index.vue', import.meta.url), 'utf8');
+  const cleaner = page.slice(page.indexOf('function cleanParams('), page.indexOf('function resourceUrl('));
+  const cleanParams = new Function(cleaner + '\nreturn cleanParams;')();
+  for (const value of ['', null, undefined]) {
+    assert.deepEqual(cleanParams({remark:'生产备料', [choice.prop]:value}), {remark:'生产备料'});
+  }
+  assert.deepEqual(cleanParams({remark:'生产备料', [choice.prop]:8}), {remark:'生产备料', componentStockWarehouseId:8});
+});
 
 function filterBlock() {
   const start = source.indexOf('function issueWarehouseFilter');

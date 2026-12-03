@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { init, use } from 'echarts/core';
 import { GraphChart } from 'echarts/charts';
 import { TooltipComponent } from 'echarts/components';
+import { LabelLayout } from 'echarts/features';
 import { CanvasRenderer } from 'echarts/renderers';
 import AppIcon from '@/components/common/AppIcon.vue';
 import { findKnowledgePath, normalizeKnowledgeGraph } from '@/utils/private-knowledge';
@@ -11,7 +12,7 @@ import { nameManufacturingNodes } from '@/utils/manufacturing-graph';
 import { getChartThemeTokens } from '@/utils/chart-theme';
 import { activeThemeKey } from '@/utils/theme';
 
-use([GraphChart, TooltipComponent, CanvasRenderer]);
+use([GraphChart, TooltipComponent, LabelLayout, CanvasRenderer]);
 
 const props = defineProps({
   value: { type: Object, default: () => ({}) },
@@ -70,6 +71,8 @@ const zoomPercent = ref(100);
 const branches = ref([]);
 const pendingBranches = ref(new Map());
 const branchNotice = ref('');
+const minZoom = 0.1;
+const maxZoom = 3.5;
 
 let chart = null;
 let resizeObserver = null;
@@ -77,6 +80,7 @@ let layoutSeed = 0;
 let searchSequence = 0;
 let scopedSearch = false;
 let wheelFrame = null;
+let resizeFrame = 0;
 let wheelInput;
 let pointerDownPos = null;
 let suppressBlankClickUntil = 0;
@@ -448,16 +452,78 @@ function zoomBy(factor, originX = chart?.getWidth() / 2, originY = chart?.getHei
     originX,
     originY,
   });
-  const current = chart.getOption()?.series?.[0]?.zoom || 1;
-  zoomPercent.value = Math.round(current * 100);
 }
 
 function fitViewport() {
-  if (!chart) return;
-  const { nodes } = displayedGraph.value;
-  const targetZoom = nodes.length > 24 ? 0.92 : 1.05;
-  chart.setOption({ series: [{ zoom: targetZoom, center: ['50%', '50%'] }] });
-  zoomPercent.value = Math.round(targetZoom * 100);
+  const series = chart?.getModel().getSeriesByIndex(0);
+  const data = series?.getData();
+  if (!data?.count()) return;
+
+  const points = [];
+  data.each((index) => {
+    const position = data.getItemLayout(index);
+    if (position?.every(Number.isFinite)) points.push(series.coordinateSystem.dataToPoint(position));
+  });
+  if (!points.length) return;
+
+  const width = chart.getWidth();
+  const height = chart.getHeight();
+  const [minX, maxX] = [Math.min(...points.map(([x]) => x)), Math.max(...points.map(([x]) => x))];
+  const [minY, maxY] = [Math.min(...points.map(([, y]) => y)), Math.max(...points.map(([, y]) => y))];
+  // Keep labels clear of the edges, the status row and the camera controls.
+  const sidePadding = Math.min(90, width / 4);
+  const topPadding = 60;
+  const bottomPadding = 76;
+  const currentZoom = series.option.zoom || 1;
+  const scale = Math.min(
+    Math.max(1, width - 2 * sidePadding) / Math.max(1, maxX - minX),
+    Math.max(1, height - topPadding - bottomPadding) / Math.max(1, maxY - minY),
+  );
+  const targetZoom = Math.min(1.35, currentZoom * scale);
+  const centerX = (minX + maxX) / 2;
+  const centerY = (minY + maxY) / 2;
+  zoomBy(targetZoom / currentZoom, centerX, centerY);
+  chart.dispatchAction({
+    type: 'graphRoam',
+    dx: width / 2 - centerX,
+    dy: (height + topPadding - bottomPadding) / 2 - centerY,
+  });
+}
+
+function retainForcePositions(series) {
+  const retained = new Set();
+  if (!series?.forceLayout) return retained;
+  const data = series.getData();
+  data.each((index) => {
+    const position = data.getItemLayout(index);
+    if (!position?.every(Number.isFinite)) return;
+    const id = data.getId(index);
+    // ECharts seeds the next force layout from its preserved points.
+    series.preservedPoints[id] = [...position];
+    retained.add(id);
+  });
+  return retained;
+}
+
+function setForceDragging(draggingNode) {
+  const series = chart?.getModel().getSeriesByIndex(0);
+  if (!series?.forceLayout) return;
+  const data = series.getData();
+  const linked = new Set();
+  if (draggingNode) {
+    data.each((index) => {
+      // ZRender reports the draggable symbol path rather than its graph-node group.
+      if (data.getItemGraphicEl(index)?.getSymbolPath() !== draggingNode) return;
+      const neighbours = series.getGraph().getNodeByIndex(index).getAdjacentDataIndices().node;
+      for (const neighbour of neighbours) {
+        if (neighbour !== index) linked.add(neighbour);
+      }
+    });
+  }
+  data.each((index) => {
+    if (linked.has(index)) series.forceLayout.setUnfixed(index);
+    else series.forceLayout.setFixed(index);
+  });
 }
 
 function onGraphWheel(event) {
@@ -599,7 +665,7 @@ function buildOption(fresh = false) {
     };
   });
 
-  const existingSeries = !fresh && chart ? chart.getOption()?.series?.[0] : null;
+  const existingSeries = !fresh ? chart?.getModel()?.getSeriesByIndex(0)?.option : null;
   const defaultZoom = nodes.length > 24 ? 0.9 : 1.05;
 
   return {
@@ -638,7 +704,12 @@ function buildOption(fresh = false) {
         roam: 'move',
         roamTrigger: 'global',
         draggable: true,
-        scaleLimit: { min: 0.35, max: 3.5 },
+        labelLayout: ({ dataType, dataIndex }) => ({
+          hideOverlap: dataType === 'node'
+            && seriesNodes[dataIndex]?.id !== selected.value?.id
+            && !pathNodeIds.value.has(seriesNodes[dataIndex]?.id),
+        }),
+        scaleLimit: { min: minZoom, max: maxZoom },
         zoom: fresh ? defaultZoom : (existingSeries?.zoom || defaultZoom),
         center: fresh ? undefined : existingSeries?.center,
         // LightRAG sorts endpoints for undirected relationships.
@@ -647,8 +718,8 @@ function buildOption(fresh = false) {
           initLayout: 'circular',
           repulsion: nodes.length > 25 ? 760 : 880,
           edgeLength: nodes.length > 25 ? [115, 195] : [125, 200],
-          gravity: 0.1,
-          friction: 0.6,
+          gravity: 0.23,
+          friction: 0.36,
           layoutAnimation: true,
         },
         circular: {
@@ -686,10 +757,12 @@ function renderChart(fresh = false) {
       if (params.dataType === 'node' && rec) toggleNeighbors(rec);
     });
     chart.on('graphroam', () => {
-      const z = chart?.getOption()?.series?.[0]?.zoom || 1;
+      const z = chart?.getModel().getSeriesByIndex(0)?.option.zoom || 1;
       zoomPercent.value = Math.round(z * 100);
     });
     const zr = chart.getZr();
+    zr.on('dragstart', (event) => setForceDragging(event.target));
+    zr.on('dragend', () => setForceDragging());
     zr.on('mousedown', (event) => {
       pointerDownPos = { x: event.offsetX, y: event.offsetY };
     });
@@ -705,9 +778,27 @@ function renderChart(fresh = false) {
       }
     });
   }
-  chart.setOption(buildOption(fresh), fresh);
-  const z = chart.getOption()?.series?.[0]?.zoom || 1;
-  zoomPercent.value = Math.round(z * 100);
+  const previous = chart.getModel()?.getSeriesByIndex(0);
+  const option = buildOption(fresh);
+  const next = option.series[0];
+  const force = next.layout === 'force';
+  const retained = force && !fresh ? retainForcePositions(previous) : new Set();
+  const hasNewNodes = force && next.data.some(({ id }) => !retained.has(id));
+  if (force) {
+    for (const node of next.data) node.fixed = retained.has(node.id);
+    // Settle newly introduced nodes before paint so the fitted view stays in frame.
+    next.force.layoutAnimation = !hasNewNodes;
+  }
+  const fit = fresh || !previous?.getData().count();
+  chart.setOption(option, fresh);
+  if (hasNewNodes) {
+    // A later node drag re-enables the springs for its neighbours.
+    chart.setOption({
+      series: [{ id: next.id, force: { layoutAnimation: true }, data: next.data.map((node) => ({ ...node, fixed: true })) }],
+    });
+  }
+  if (fit) fitViewport();
+  zoomPercent.value = Math.round((chart.getModel().getSeriesByIndex(0).option.zoom || 1) * 100);
 }
 
 onMounted(async () => {
@@ -715,12 +806,22 @@ onMounted(async () => {
   renderChart(true);
   if (canvasEl.value && typeof ResizeObserver !== 'undefined') {
     resizeObserver = new ResizeObserver(() => {
-      if (!canvasEl.value?.clientWidth || !canvasEl.value?.clientHeight) return;
-      if (!chart) {
-        renderChart(true);
-      } else {
-        chart.resize();
+      const syncSize = () => {
+        resizeFrame = 0;
+        if (!canvasEl.value?.clientWidth || !canvasEl.value?.clientHeight) return;
+        if (!chart) {
+          renderChart(true);
+        } else {
+          retainForcePositions(chart.getModel().getSeriesByIndex(0));
+          chart.resize();
+        }
+      };
+      if (typeof requestAnimationFrame !== 'function') {
+        syncSize();
+        return;
       }
+      if (resizeFrame) cancelAnimationFrame(resizeFrame);
+      resizeFrame = requestAnimationFrame(syncSize);
     });
     resizeObserver.observe(canvasEl.value);
   }
@@ -729,7 +830,9 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   searchSequence += 1;
   pendingBranches.value = new Map();
-  if (wheelFrame !== null) cancelAnimationFrame(wheelFrame);
+  if (wheelFrame !== null && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(wheelFrame);
+  if (resizeFrame && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(resizeFrame);
+  resizeFrame = 0;
   resizeObserver?.disconnect();
   chart?.dispose();
   chart = null;
@@ -761,13 +864,12 @@ watch(normalized, (graph) => {
     (pathTo.value && !nodesById.value.has(pathTo.value))) clearPath();
 });
 
-watch([() => props.value, layoutMode], () => {
-  nextTick(() => renderChart(true));
-});
-
-watch([normalized, selected, showAllEdgeLabels, pathFrom, pathTo, hopDepth, activeType, pathOnly, activeThemeKey], () => {
-  nextTick(() => renderChart(false));
-});
+watch(
+  [() => props.value, layoutMode, normalized, selected, showAllEdgeLabels, pathFrom, pathTo, hopDepth, activeType, pathOnly, activeThemeKey],
+  ([value, layout], [previousValue, previousLayout]) => {
+    nextTick(() => renderChart(value !== previousValue || layout !== previousLayout));
+  },
+);
 </script>
 
 <template>
@@ -920,7 +1022,7 @@ watch([normalized, selected, showAllEdgeLabels, pathFrom, pathTo, hopDepth, acti
         <!-- 悬浮左上提示：当前画布统计 -->
         <div class="ikg-float-stat">
           <span>当前展示 <strong>{{ displayedGraph.nodes.length }}</strong> 实体 · <strong>{{ displayedGraph.edges.length }}</strong> 关系</span>
-          <span class="ikg-float-tip">拖动节点弹性联动 · 拖空白处平移画布 · Ctrl / ⌘ + 滚轮缩放 · 双击展开关联</span>
+          <span class="ikg-float-tip">拖动节点带动直接关联 · 拖空白处平移画布 · Ctrl / ⌘ + 滚轮缩放 · 双击展开关联</span>
         </div>
 
         <!-- 悬浮右下缩放控件 -->

@@ -17,6 +17,7 @@ import {
   validateKnowledgeFile,
 } from '@/utils/private-knowledge';
 import { queueBusinessDraft, queueKnowledgeHandoff } from '@/utils/business-handoff';
+import { matchesPreview, previewPayload } from '@/utils/source-preview';
 import { authRevision, getCurrentUser, getToken, isFrameworkPreview } from '@/utils/auth';
 
 const route = useRoute();
@@ -26,9 +27,7 @@ const initialToken = getToken();
 const currentUser = computed(() => getCurrentUser() || {});
 
 const activeTab = ref(
-  ['mine', 'system', 'notes', 'settings'].includes(String(route.query.tab || ''))
-    ? String(route.query.tab)
-    : 'mine',
+  ['mine', 'system', 'notes', 'settings'].includes(String(route.query.tab || '')) ? String(route.query.tab) : 'mine',
 );
 const search = ref('');
 const documents = ref([]);
@@ -76,7 +75,9 @@ function privateAction(action, payload = {}, options = {}) {
 }
 
 watch(authRevision, () => {
-  if (getToken() !== initialToken) window.location.reload();
+  if (getToken() !== initialToken) {
+    window.location.reload();
+  }
 });
 
 watch(
@@ -89,30 +90,42 @@ watch(
 );
 
 watch(activeTab, (tab) => {
-  if (tab === 'notes') notesOpened.value = true;
-  if (sourcePanel.value && tab !== (sourcePanel.value.library === 'system' ? 'system' : 'mine')) closeSource();
+  if (tab === 'notes') {
+    notesOpened.value = true;
+  }
+  if (sourcePanel.value && tab !== (sourcePanel.value.library === 'system' ? 'system' : 'mine')) {
+    closeSource();
+  }
 });
 
 watch(
   () => prefs.modelConsent,
   (allowed) => {
-    if (!allowed) prefs.graphEnabled = false;
+    if (!allowed) {
+      prefs.graphEnabled = false;
+    }
   },
 );
 
 watch(
   prefs,
   () => {
-    if (!syncPrefs) prefsDirty.value = knowledgePreferencesChanged(prefs, service.value);
+    if (!syncPrefs) {
+      prefsDirty.value = knowledgePreferencesChanged(prefs, service.value);
+    }
   },
   { deep: true, flush: 'sync' },
 );
 
 const pendingJobs = computed(() => jobs.value.some((j) => ['queued', 'running'].includes(j.state)));
-const pendingGraph = computed(() =>
-  service.value?.graph_enabled && service.value.model_consent && jobs.value.some((job) =>
-    job.revision === service.value.revision && job.graph_requested && ['queued', 'running'].includes(job.state),
-  ),
+const pendingGraph = computed(
+  () =>
+    service.value?.graph_enabled &&
+    service.value.model_consent &&
+    jobs.value.some(
+      (job) =>
+        job.revision === service.value.revision && job.graph_requested && ['queued', 'running'].includes(job.state),
+    ),
 );
 const relevantJobs = computed(() => jobs.value.filter((j) => j.state !== 'superseded').slice(0, 4));
 const readyCount = computed(() => documents.value.filter((d) => d.vector_version > 0 && d.active_hash).length);
@@ -120,7 +133,9 @@ const generation = computed(() => knowledgeGenerationState(service.value, budget
 
 const visiblePrivateDocs = computed(() => {
   const needle = search.value.trim().toLocaleLowerCase();
-  if (!needle) return documents.value;
+  if (!needle) {
+    return documents.value;
+  }
   return documents.value.filter((doc) =>
     [doc.name, doc.active_name].some((part) => part?.toLocaleLowerCase().includes(needle)),
   );
@@ -128,7 +143,9 @@ const visiblePrivateDocs = computed(() => {
 
 const visibleSystemDocs = computed(() => {
   const needle = search.value.trim().toLocaleLowerCase();
-  if (!needle) return systemDocuments.value;
+  if (!needle) {
+    return systemDocuments.value;
+  }
   return systemDocuments.value.filter((doc) =>
     [doc.name, doc.filename, doc.category].some((part) => part?.toLocaleLowerCase().includes(needle)),
   );
@@ -154,17 +171,43 @@ function documentGraphState(doc) {
   return pendingGraph.value && ['not_requested', 'outdated'].includes(state) ? 'queued' : state;
 }
 
+function jobLabel(job) {
+  const matched = documents.value.find(
+    (doc) =>
+      (job.document_id != null && doc.id === job.document_id) ||
+      (job.doc_id != null && doc.id === job.doc_id) ||
+      (job.doc_hash && doc.active_hash === job.doc_hash),
+  );
+  const name = matched?.name || job.document_name || job.filename || job.name;
+  if (name) {
+    return name;
+  }
+  const shortId = String(job.id ?? '').slice(-4);
+  return shortId ? `任务 #${shortId}` : '索引任务';
+}
+
+function openGraphCenter() {
+  router.push('/ai/graph');
+}
+
 async function refresh(quiet = false) {
-  if (preview || !mounted) return;
+  if (preview || !mounted) {
+    return;
+  }
   const seq = ++metadataSeq;
+  const current = () => mounted && seq === metadataSeq && getToken() === initialToken;
   metadataPending = true;
-  if (!quiet) loading.value = true;
+  if (!quiet) {
+    loading.value = true;
+  }
   try {
     const [listing, status] = await Promise.all([
       privateAction('documents.list', { includeSystem: true }),
       privateAction('status'),
     ]);
-    if (!mounted || seq !== metadataSeq || getToken() !== initialToken) return;
+    if (!current()) {
+      return;
+    }
     documents.value = listing.documents || [];
     systemDocuments.value = listing.systemDocuments || [];
     jobs.value = listing.jobs || [];
@@ -174,7 +217,9 @@ async function refresh(quiet = false) {
     const source = sourcePanel.value;
     if (source) {
       const currentLibrary = source.library === 'system' ? systemDocuments.value : documents.value;
-      if (!currentLibrary.some(({ id }) => id === source.documentId)) closeSource();
+      if (!currentLibrary.some(({ id }) => id === source.documentId)) {
+        closeSource();
+      }
     }
     if (!prefsDirty.value) {
       syncPrefs = true;
@@ -182,9 +227,11 @@ async function refresh(quiet = false) {
       syncPrefs = false;
     }
   } catch (failure) {
-    if (mounted && seq === metadataSeq) error.value = failure?.displayMessage || '暂时无法连接私有知识服务。';
+    if (current()) {
+      error.value = failure?.displayMessage || '暂时无法连接私有知识服务。';
+    }
   } finally {
-    if (mounted && seq === metadataSeq) {
+    if (current()) {
       metadataPending = false;
       loading.value = false;
     }
@@ -192,7 +239,9 @@ async function refresh(quiet = false) {
 }
 
 async function uploadChosenFiles(files, replacing = false) {
-  if (preview || uploading.value || !files.length) return;
+  if (preview || uploading.value || !files.length) {
+    return;
+  }
   const target = replacing ? replaceTarget.value : null;
   replaceTarget.value = null;
   const valid = [];
@@ -204,7 +253,9 @@ async function uploadChosenFiles(files, replacing = false) {
     }
     valid.push(file);
   }
-  if (!valid.length) return;
+  if (!valid.length) {
+    return;
+  }
   uploading.value = true;
   let uploaded = 0;
   try {
@@ -216,7 +267,9 @@ async function uploadChosenFiles(files, replacing = false) {
       }
     }
     if (uploaded) {
-      ElMessage.success(replacing ? '新版本已上传，正在实时向量化与更新图谱' : `已上传 ${uploaded} 份资料，正在实时切片与向量化`);
+      ElMessage.success(
+        replacing ? '新版本已上传，正在实时向量化与更新图谱' : `已上传 ${uploaded} 份资料，正在实时切片与向量化`,
+      );
       await refresh(true);
     }
   } catch (failure) {
@@ -240,7 +293,9 @@ function chooseReplacement(doc) {
 function onDrop(event) {
   event.preventDefault();
   dragDepth.value = 0;
-  if (preview || uploading.value) return;
+  if (preview || uploading.value) {
+    return;
+  }
   const files = [...(event.dataTransfer?.files || [])];
   if (files.length) {
     activeTab.value = 'mine';
@@ -260,7 +315,9 @@ async function deleteDoc(doc) {
   }
   try {
     await privateAction('documents.delete', { documentId: doc.id });
-    if (sourcePanel.value?.documentId === doc.id) closeSource();
+    if (sourcePanel.value?.documentId === doc.id) {
+      closeSource();
+    }
     ElMessage.success('资料已删除，向量与图谱状态已同步更新');
     await refresh(true);
   } catch (failure) {
@@ -280,10 +337,13 @@ async function downloadDoc(doc) {
 
 async function openPreview(doc, usePublished = false) {
   const documentId = doc.documentId || doc.id;
-  const version = usePublished ? doc.vector_version : doc.version ?? doc.vector_version;
+  const version = usePublished ? doc.vector_version : (doc.version ?? doc.vector_version);
   const expectedHash = usePublished ? doc.active_hash : doc.hash;
-  if (!documentId || version == null) return;
+  if (!documentId || version == null) {
+    return;
+  }
   const seq = ++sourceSeq;
+  const current = () => mounted && seq === sourceSeq && getToken() === initialToken;
   sourceSelection.value = doc.locator ? doc : null;
   sourceLoading.value = true;
   sourceError.value = '';
@@ -295,19 +355,24 @@ async function openPreview(doc, usePublished = false) {
     pieces: [],
   };
   try {
-    const payload = { documentId, version };
-    if (doc.locator) payload.locator = doc.locator;
+    const payload = previewPayload(documentId, version, doc.locator);
     const result = await privateAction('documents.preview', payload);
-    if (!mounted || seq !== sourceSeq || getToken() !== initialToken) return;
-    if (result?.id !== documentId || result.version !== version || (expectedHash && result.hash !== expectedHash)) {
+    if (!current()) {
+      return;
+    }
+    if (!matchesPreview(result, documentId, version, expectedHash)) {
       sourceError.value = '原文版本校验未通过，请刷新资料库后重试。';
       return;
     }
     sourcePanel.value = { ...sourcePanel.value, ...result };
   } catch (failure) {
-    if (mounted && seq === sourceSeq) sourceError.value = failure?.displayMessage || '无法预览该文档原文。';
+    if (current()) {
+      sourceError.value = failure?.displayMessage || '无法预览该文档原文。';
+    }
   } finally {
-    if (mounted && seq === sourceSeq) sourceLoading.value = false;
+    if (current()) {
+      sourceLoading.value = false;
+    }
   }
 }
 
@@ -329,7 +394,9 @@ function openNotebookSource(doc) {
 }
 
 function askSingleDoc(doc) {
-  if (preview || getToken() !== initialToken) return;
+  if (preview || getToken() !== initialToken) {
+    return undefined;
+  }
   const cancel = queueKnowledgeHandoff(
     {
       source: 'file',
@@ -347,7 +414,9 @@ function askSingleDoc(doc) {
 }
 
 function askFromNotebookToBusiness(text) {
-  if (preview || getToken() !== initialToken) return;
+  if (preview || getToken() !== initialToken) {
+    return undefined;
+  }
   return openWorkbenchWithDraft(queueBusinessDraft(text, initialToken));
 }
 
@@ -425,7 +494,9 @@ function resetPreferences() {
 }
 
 function refreshVisibleMetadata() {
-  if (!document.hidden && !metadataPending) refresh(true);
+  if (!document.hidden && !metadataPending) {
+    refresh(true);
+  }
 }
 
 onMounted(() => {
@@ -433,7 +504,9 @@ onMounted(() => {
   document.addEventListener('visibilitychange', refreshVisibleMetadata);
   pollTimer = setInterval(() => {
     pollTicks += 1;
-    if (pendingJobs.value || pollTicks % 5 === 0) refreshVisibleMetadata();
+    if (pendingJobs.value || pollTicks % 5 === 0) {
+      refreshVisibleMetadata();
+    }
   }, 3000);
 });
 
@@ -459,8 +532,21 @@ onBeforeUnmount(() => {
       <span>支持 PDF / DOCX / XLSX / TXT / MD · 自动切片并实时写入 512 维 pgvector 向量库</span>
     </div>
 
-    <input ref="filesInput" type="file" hidden multiple accept=".pdf,.docx,.xlsx,.txt,.md" @change="pickedFiles($event, false)" />
-    <input ref="replaceInput" type="file" hidden accept=".pdf,.docx,.xlsx,.txt,.md" @change="pickedFiles($event, true)" />
+    <input
+      ref="filesInput"
+      type="file"
+      hidden
+      multiple
+      accept=".pdf,.docx,.xlsx,.txt,.md"
+      @change="pickedFiles($event, false)"
+    />
+    <input
+      ref="replaceInput"
+      type="file"
+      hidden
+      accept=".pdf,.docx,.xlsx,.txt,.md"
+      @change="pickedFiles($event, true)"
+    />
 
     <header class="kc-hero">
       <div class="kc-hero-main">
@@ -468,27 +554,30 @@ onBeforeUnmount(() => {
           <h1><AppIcon name="database" :size="20" />私有知识库中心</h1>
           <span class="kc-isolation-pill">
             <AppIcon name="lock" :size="13" />
-            账号 {{ currentUser.username || '当前用户' }} 专属物理库：{{ service?.database || '加载中…' }}
+            {{ currentUser.username || '当前用户' }} ·
+            {{ service?.database || (loading ? '正在读取专属库' : '专属库待连接') }}
           </span>
         </div>
         <div class="kc-stats-bar">
           <div class="kc-stat">
             <span>嵌入模型与维度</span>
-            <strong>BGE-small-zh · {{ service?.embeddingDim || 512 }} 维 (pgvector)</strong>
+            <strong>{{ service?.embeddingDim ? `BGE-small-zh · ${service.embeddingDim} 维` : '—' }}</strong>
           </div>
           <div class="kc-stat">
             <span>私有有效文档 / 向量切片</span>
-            <strong>{{ readyCount }} 份 · {{ service?.totalChunks ?? 0 }} 条向量</strong>
+            <strong>{{ service ? readyCount : '—' }} 份 · {{ service?.totalChunks ?? '—' }} 条向量</strong>
           </div>
           <div class="kc-stat">
             <span>图谱状态 (Apache AGE)</span>
             <strong :class="service?.graphReady ? 'is-ok' : 'is-warn'">
-              {{ service?.graphReady ? '已发布就绪' : pendingJobs ? '后台构建中' : '待构建' }}
+              {{ service ? (service.graphReady ? '已发布就绪' : pendingJobs ? '后台构建中' : '待构建') : '尚未读取' }}
             </strong>
           </div>
           <div class="kc-stat">
             <span>大模型生成状态</span>
-            <strong :class="generation.available ? 'is-ok' : 'is-warn'">{{ generation.label }}</strong>
+            <strong :class="generation.available ? 'is-ok' : 'is-warn'">{{
+              service ? generation.label : '尚未读取'
+            }}</strong>
           </div>
         </div>
       </div>
@@ -500,12 +589,8 @@ onBeforeUnmount(() => {
         <el-button :disabled="preview || !service || uploading" @click="openScan()">
           <AppIcon name="scan" :size="15" />扫描件 OCR
         </el-button>
-        <el-button @click="router.push('/ai/graph')">
-          <AppIcon name="workflow" :size="15" />查看知识图谱
-        </el-button>
-        <el-button @click="router.push('/ai/workbench')">
-          <AppIcon name="bot" :size="15" />去 RAG 问答
-        </el-button>
+        <el-button @click="openGraphCenter"> <AppIcon name="workflow" :size="15" />查看知识图谱 </el-button>
+        <el-button @click="router.push('/ai/workbench')"> <AppIcon name="bot" :size="15" />去 RAG 问答 </el-button>
         <el-button :loading="loading" :disabled="preview" @click="refresh()">
           <AppIcon name="refresh" :size="15" />刷新
         </el-button>
@@ -513,7 +598,7 @@ onBeforeUnmount(() => {
     </header>
 
     <div v-if="error" class="kc-alert" role="alert">
-      <span>{{ error }}</span>
+      <span>{{ error }}<template v-if="service"> · 显示上次读取的资料状态</template></span>
       <el-button size="small" @click="refresh()">重新连接</el-button>
     </div>
 
@@ -524,15 +609,17 @@ onBeforeUnmount(() => {
       <button type="button" :aria-pressed="activeTab === 'system'" @click="activeTab = 'system'">
         系统只读资料 <em>{{ systemDocuments.length }}</em>
       </button>
-      <button type="button" :aria-pressed="activeTab === 'notes'" @click="activeTab = 'notes'">
-        研判工作单
-      </button>
+      <button type="button" :aria-pressed="activeTab === 'notes'" @click="activeTab = 'notes'">研判工作单</button>
       <button type="button" :aria-pressed="activeTab === 'settings'" @click="activeTab = 'settings'">
         模型授权与偏好设置
       </button>
     </nav>
 
-    <div v-if="activeTab === 'mine' || activeTab === 'system'" class="kc-split" :class="{ 'with-reader': Boolean(sourcePanel) }">
+    <div
+      v-if="activeTab === 'mine' || activeTab === 'system'"
+      class="kc-split"
+      :class="{ 'with-reader': Boolean(sourcePanel) }"
+    >
       <main class="kc-list-col">
         <div class="kc-filter-row">
           <el-input v-model="search" clearable placeholder="搜索文件名、格式或分类…" class="kc-search">
@@ -548,10 +635,15 @@ onBeforeUnmount(() => {
           </div>
           <div class="kc-jobs-items">
             <div v-for="job in relevantJobs" :key="job.id" class="kc-job-chip">
-              <span>任务 {{ knowledgeState(job.state) }}</span>
+              <strong>{{ jobLabel(job) }}</strong>
+              <span>{{ knowledgeState(job.state) }}</span>
               <small>向量：{{ knowledgeState(job.vector_state) }} · 图谱：{{ knowledgeState(job.graph_state) }}</small>
               <button
-                v-if="['failed', 'partial', 'cancelled'].includes(job.state) && job.attempts < 3 && job.revision === service?.revision"
+                v-if="
+                  ['failed', 'partial', 'cancelled'].includes(job.state) &&
+                  job.attempts < 3 &&
+                  job.revision === service?.revision
+                "
                 type="button"
                 @click="retryJob(job)"
               >
@@ -629,7 +721,10 @@ onBeforeUnmount(() => {
               >
                 3. pgvector 向量：{{
                   doc.active_hash && doc.vector_version > 0
-                    ? `问答用 v${doc.vector_version}` + (doc.vector_version !== doc.version ? `（v${doc.version} ${knowledgeState(doc.vector_state)}）` : '')
+                    ? `问答用 v${doc.vector_version}` +
+                      (doc.vector_version !== doc.version
+                        ? `（v${doc.version} ${knowledgeState(doc.vector_state)}）`
+                        : '')
                     : knowledgeState(doc.vector_state)
                 }}
               </span>
@@ -676,7 +771,10 @@ onBeforeUnmount(() => {
         <header class="kc-reader-head">
           <div>
             <h3>{{ sourcePanel.name }}</h3>
-            <small>版本 v{{ sourcePanel.version }} · {{ sourcePanel.library === 'system' ? '系统只读资料' : '本人私有资料' }}</small>
+            <small
+              >版本 v{{ sourcePanel.version }} ·
+              {{ sourcePanel.library === 'system' ? '系统只读资料' : '本人私有资料' }}</small
+            >
           </div>
           <button type="button" class="kc-close-btn" aria-label="关闭原文预览" @click="closeSource">
             <AppIcon name="close" :size="16" />
@@ -687,7 +785,10 @@ onBeforeUnmount(() => {
         <div v-else class="kc-reader-pieces">
           <section v-for="(piece, idx) in sourcePieces" :key="piece.locator + '-' + idx">
             <h4>{{ piece.locator }}</h4>
-            <p v-if="piece.excerpt">{{ piece.excerpt.before }}<mark>{{ piece.excerpt.match }}</mark>{{ piece.excerpt.after }}</p>
+            <p v-if="piece.excerpt">
+              {{ piece.excerpt.before }}<mark>{{ piece.excerpt.match }}</mark
+              >{{ piece.excerpt.after }}
+            </p>
             <p v-else>{{ piece.text }}</p>
           </section>
         </div>
@@ -736,7 +837,12 @@ onBeforeUnmount(() => {
           <div class="kc-pref-grid">
             <el-form-item label="岗位表达偏好">
               <el-select v-model="prefs.role" filterable allow-create>
-                <el-option v-for="r in ['通用岗位', '操作工', '质检员', '仓管员', '班组长', '系统管理员']" :key="r" :label="r" :value="r" />
+                <el-option
+                  v-for="r in ['通用岗位', '操作工', '质检员', '仓管员', '班组长', '系统管理员']"
+                  :key="r"
+                  :label="r"
+                  :value="r"
+                />
               </el-select>
             </el-form-item>
             <el-form-item label="熟悉程度">
@@ -755,7 +861,9 @@ onBeforeUnmount(() => {
           </div>
 
           <p v-if="budget" class="kc-budget-note">
-            当前服务累计云模型请求 {{ budget.used }} 次<span v-if="budget.limit > 0"> · 本地上限 {{ budget.limit }} 次</span>。
+            当前服务累计云模型请求 {{ budget.used }} 次<span v-if="budget.limit > 0">
+              · 本地上限 {{ budget.limit }} 次</span
+            >。
           </p>
 
           <div v-if="prefsDirty || prefsBusy" class="kc-save-bar">
@@ -856,11 +964,12 @@ onBeforeUnmount(() => {
 
 .kc-stats-bar {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 10px;
 }
 
 .kc-stat {
+  min-width: 0;
   padding: 9px 12px;
   border: 1px solid var(--mes-border);
   border-radius: var(--mes-radius-sm);
@@ -870,7 +979,7 @@ onBeforeUnmount(() => {
 .kc-stat span {
   display: block;
   color: var(--mes-text-secondary);
-  font-size: 11px;
+  font-size: var(--mes-font-small);
 }
 
 .kc-stat strong {
@@ -879,6 +988,7 @@ onBeforeUnmount(() => {
   font-size: 13px;
   font-weight: 650;
   font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
 }
 
 .kc-stat strong.is-ok {
@@ -890,6 +1000,8 @@ onBeforeUnmount(() => {
 }
 
 .kc-hero-actions {
+  position: relative;
+  z-index: 2;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -912,8 +1024,9 @@ onBeforeUnmount(() => {
   justify-content: space-between;
   padding: 10px 14px;
   border-radius: var(--mes-radius-sm);
-  background: var(--mes-danger-soft);
-  color: var(--mes-danger);
+  background: var(--mes-surface-muted);
+  border: 1px solid var(--mes-border);
+  color: var(--mes-text-secondary);
   font-size: 13px;
 }
 
@@ -952,7 +1065,7 @@ onBeforeUnmount(() => {
   border-radius: 999px;
   background: var(--mes-surface-muted);
   font-style: normal;
-  font-size: 11px;
+  font-size: var(--mes-font-small);
   font-variant-numeric: tabular-nums;
 }
 
@@ -1029,6 +1142,15 @@ onBeforeUnmount(() => {
   font-size: 12px;
 }
 
+.kc-job-chip strong {
+  max-width: 220px;
+  overflow: hidden;
+  color: var(--mes-text);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .kc-job-chip small {
   color: var(--mes-text-secondary);
 }
@@ -1089,7 +1211,7 @@ onBeforeUnmount(() => {
   border-radius: 4px;
   background: var(--mes-primary-soft);
   color: var(--mes-primary);
-  font-size: 11px;
+  font-size: var(--mes-font-small);
   font-weight: 700;
 }
 
@@ -1115,7 +1237,7 @@ onBeforeUnmount(() => {
   border-radius: 999px;
   background: var(--mes-surface-muted);
   color: var(--mes-text-secondary);
-  font-size: 11px;
+  font-size: var(--mes-font-small);
 }
 
 .kc-time {
@@ -1337,6 +1459,12 @@ onBeforeUnmount(() => {
   margin-top: 12px;
 }
 
+@media (max-width: 1120px) {
+  .kc-stats-bar {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
 @media (max-width: 960px) {
   .kc-split.with-reader {
     grid-template-columns: minmax(0, 1fr);
@@ -1344,6 +1472,12 @@ onBeforeUnmount(() => {
   .kc-reader-col {
     position: static;
     max-height: 440px;
+  }
+}
+
+@media (max-width: 560px) {
+  .kc-stats-bar {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 </style>

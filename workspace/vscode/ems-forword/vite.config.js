@@ -11,6 +11,7 @@ import vue from '@vitejs/plugin-vue';
 export default defineConfig(({ mode }) => {
   // 读取环境变量，例如 VITE_API_PROXY_TARGET；不把后端地址写死在多个业务文件里。
   const env = loadEnv(mode, process.cwd(), '');
+  const apiTarget = env.VITE_API_PROXY_TARGET || 'http://localhost:8088';
 
   return {
     // 让 Vite 能识别并编译 .vue 单文件组件。
@@ -32,10 +33,16 @@ export default defineConfig(({ mode }) => {
         ignored: ['**/.*.tmpdir/**', '**/*.tmp'],
       },
       proxy: {
+        // 只为实时生产通道升级 WebSocket，保留浏览器 Host 以供后端校验同源。
+        '^/api/dashboard/course-live(?:\\?|$)': {
+          target: apiTarget,
+          ws: true,
+          changeOrigin: false,
+        },
         // 浏览器请求 /api/** 时，由 Vite 开发服务器转发到 Spring Boot 后端。
         // 例如 /api/auth/login 会转发为 http://localhost:8088/api/auth/login。
         '/api': {
-          target: env.VITE_API_PROXY_TARGET || 'http://localhost:8088',
+          target: apiTarget,
           // 修改代理请求中的 Host，避免后端因为来源主机不同而拒绝请求。
           changeOrigin: true,
         },

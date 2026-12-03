@@ -18,6 +18,10 @@ export function getQualityStatistics(params, options = {}) {
   return request.get('/api/dashboard/quality-statistics', { params, ...options });
 }
 
+export function getQualityClosure(params) {
+  return request.get('/api/qms/nonconforming-order/closure-statistics', { params });
+}
+
 // 查询运行、停机、故障和保养中的设备数量。
 export function getEquipmentStatus(options = {}) {
   return request.get('/api/dashboard/equipment-status', options);

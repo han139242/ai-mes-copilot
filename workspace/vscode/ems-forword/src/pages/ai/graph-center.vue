@@ -8,6 +8,7 @@ import ManufacturingInspector from '@/components/ai/ManufacturingInspector.vue';
 import InteractiveKnowledgeGraph from '@/components/ai/InteractiveKnowledgeGraph.vue';
 import { privateAction as dispatchPrivate } from '@/api/ai/private';
 import { buildManufacturingView } from '@/utils/manufacturing-graph';
+import { matchesPreview, previewPayload } from '@/utils/source-preview';
 import { graphBranch, graphExpansion, resolveGraphBranches } from '@/utils/knowledge-graph-layout';
 import { locateCitationExcerpt, normalizeKnowledgeGraph, savePrivateDownload } from '@/utils/private-knowledge';
 import { queueKnowledgeHandoff } from '@/utils/business-handoff';
@@ -31,8 +32,9 @@ const searchLoading = ref(false);
 const error = ref('');
 const publishedGraphError = ref('');
 const searchGraphError = ref('');
-const graph = computed(() => mode.value === 'explore' && searchGraph.value
-  ? searchGraph.value : publishedGraph.value);
+const graph = computed(() =>
+  mode.value === 'explore' && searchGraph.value ? searchGraph.value : publishedGraph.value,
+);
 const graphLoading = computed(() => publishedLoading.value || (mode.value === 'explore' && searchLoading.value));
 const graphError = computed(() => publishedGraphError.value || (mode.value === 'explore' && searchGraphError.value));
 
@@ -65,13 +67,17 @@ function privateAction(action, payload = {}, options = {}) {
 }
 
 watch(authRevision, () => {
-  if (getToken() !== initialToken) window.location.reload();
+  if (getToken() !== initialToken) {
+    window.location.reload();
+  }
 });
 
 const pendingJobs = computed(() => jobs.value.some((j) => ['queued', 'running'].includes(j.state)));
 const publishedDocCount = computed(() => documents.value.filter((d) => d.active_hash && d.vector_version > 0).length);
 const graphPlaceholder = computed(() => {
-  if (graph.value.ready) return null;
+  if (graph.value.ready) {
+    return null;
+  }
   if (loading.value || graphLoading.value) {
     return { title: '正在读取知识图谱…', detail: '已有发布版本会自动显示。' };
   }
@@ -88,9 +94,14 @@ const graphPlaceholder = computed(() => {
   };
 });
 const normalizedPublishedGraph = computed(() => normalizeKnowledgeGraph(publishedGraph.value, documents.value));
-const normalizedGraph = computed(() => graph.value === publishedGraph.value
-  ? normalizedPublishedGraph.value : normalizeKnowledgeGraph(graph.value, documents.value));
-const manufacturingView = computed(() => buildManufacturingView(normalizedPublishedGraph.value, mode.value === 'eco' ? 'eco' : 'product'));
+const normalizedGraph = computed(() =>
+  graph.value === publishedGraph.value
+    ? normalizedPublishedGraph.value
+    : normalizeKnowledgeGraph(graph.value, documents.value),
+);
+const manufacturingView = computed(() =>
+  buildManufacturingView(normalizedPublishedGraph.value, mode.value === 'eco' ? 'eco' : 'product'),
+);
 const canReviewEco = computed(() => Boolean(buildManufacturingView(normalizedPublishedGraph.value, 'eco').review));
 const resolved = computed(() => resolveGraphBranches(manufacturingView.value.graph, branches.value));
 const expandedIds = computed(() => resolved.value.steps.flatMap(({ nodes }) => nodes.map(({ id }) => id)));
@@ -122,7 +133,9 @@ function resetBranches() {
 }
 
 function switchMode(next) {
-  if (mode.value === next) return;
+  if (mode.value === next) {
+    return;
+  }
   mode.value = next;
   resetBranches();
   closeSource();
@@ -130,19 +143,27 @@ function switchMode(next) {
 }
 
 async function refreshMetadata(quiet = false) {
-  if (preview || !mounted) return;
+  if (preview || !mounted) {
+    return;
+  }
   const seq = ++metadataSeq;
   metadataPending = true;
-  if (!quiet) loading.value = true;
+  if (!quiet) {
+    loading.value = true;
+  }
   try {
     const listing = await privateAction('documents.list', { includeSystem: false });
-    if (!mounted || seq !== metadataSeq || getToken() !== initialToken) return;
+    if (!mounted || seq !== metadataSeq || getToken() !== initialToken) {
+      return;
+    }
     documents.value = listing.documents || [];
     jobs.value = listing.jobs || [];
     service.value = listing;
     error.value = '';
   } catch (failure) {
-    if (mounted && seq === metadataSeq) error.value = failure?.displayMessage || '暂时无法连接私有知识服务。';
+    if (mounted && seq === metadataSeq) {
+      error.value = failure?.displayMessage || '暂时无法连接私有知识服务。';
+    }
   } finally {
     if (mounted && seq === metadataSeq) {
       metadataPending = false;
@@ -153,12 +174,21 @@ async function refreshMetadata(quiet = false) {
 
 function requestGraph(search, ownsRequest) {
   const { revision, generation } = service.value || {};
-  const current = () => mounted && getToken() === initialToken && ownsRequest() &&
-    service.value?.graphReady && service.value.revision === revision && service.value.generation === generation;
+  const current = () =>
+    mounted &&
+    getToken() === initialToken &&
+    ownsRequest() &&
+    service.value?.graphReady &&
+    service.value.revision === revision &&
+    service.value.generation === generation;
   const request = graphChain.then(async () => {
-    if (!current()) return null;
+    if (!current()) {
+      return null;
+    }
     const result = await privateAction('graph', search ? { search } : {});
-    if (!current()) return null;
+    if (!current()) {
+      return null;
+    }
     if (!result?.ready || result.revision !== revision || result.generation !== generation) {
       // The server may publish a different revision while a tab was open.
       // Reconcile metadata and never expose the mismatched snapshot.
@@ -166,8 +196,12 @@ function requestGraph(search, ownsRequest) {
       searchGraph.value = null;
       resetBranches();
       closeSource();
-      if (!metadataPending) refreshMetadata(true);
-      if (!result?.ready) return result || unavailableGraph;
+      if (!metadataPending) {
+        refreshMetadata(true);
+      }
+      if (!result?.ready) {
+        return result || unavailableGraph;
+      }
       throw new Error('图谱版本已变化，请刷新后查看。');
     }
     return result;
@@ -178,19 +212,32 @@ function requestGraph(search, ownsRequest) {
 }
 
 function loadPublishedGraph() {
-  if (!service.value?.graphReady) return publishedGraph.value;
-  if (publishedLoading.value) return publishedRequest;
+  if (!service.value?.graphReady) {
+    return publishedGraph.value;
+  }
+  if (publishedLoading.value) {
+    return publishedRequest;
+  }
   const seq = ++publishedSeq;
   const current = () => mounted && seq === publishedSeq;
   publishedLoading.value = true;
   publishedGraphError.value = '';
-  publishedRequest = requestGraph('', current).then((value) => {
-    if (current() && value) publishedGraph.value = value;
-  }).catch((failure) => {
-    if (current()) publishedGraphError.value = failure?.displayMessage || failure?.message || '暂时无法读取已发布知识图谱。';
-  }).finally(() => {
-    if (current()) publishedLoading.value = false;
-  });
+  publishedRequest = requestGraph('', current)
+    .then((value) => {
+      if (current() && value) {
+        publishedGraph.value = value;
+      }
+    })
+    .catch((failure) => {
+      if (current()) {
+        publishedGraphError.value = failure?.displayMessage || failure?.message || '暂时无法读取已发布知识图谱。';
+      }
+    })
+    .finally(() => {
+      if (current()) {
+        publishedLoading.value = false;
+      }
+    });
   return publishedRequest;
 }
 
@@ -204,23 +251,36 @@ function resetSearch() {
 
 function searchPublishedGraph(query) {
   const term = String(query || '').trim();
-  if (term && term === graphSearchTerm.value && searchLoading.value) return searchRequest;
+  if (term && term === graphSearchTerm.value && searchLoading.value) {
+    return searchRequest;
+  }
   resetSearch();
-  if (mode.value !== 'explore' || !term) return publishedGraph.value;
+  if (mode.value !== 'explore' || !term) {
+    return publishedGraph.value;
+  }
   graphSearchTerm.value = term;
   const seq = searchSeq;
   const current = () => mounted && mode.value === 'explore' && seq === searchSeq;
   searchLoading.value = true;
-  searchRequest = requestGraph(term, current).then((value) => {
-    if (!current() || !value) return null;
-    searchGraph.value = value;
-    return value;
-  }).catch((failure) => {
-    if (current()) searchGraphError.value = failure?.displayMessage || failure?.message || '暂时无法搜索知识图谱。';
-    return null;
-  }).finally(() => {
-    if (current()) searchLoading.value = false;
-  });
+  searchRequest = requestGraph(term, current)
+    .then((value) => {
+      if (!current() || !value) {
+        return null;
+      }
+      searchGraph.value = value;
+      return value;
+    })
+    .catch((failure) => {
+      if (current()) {
+        searchGraphError.value = failure?.displayMessage || failure?.message || '暂时无法搜索知识图谱。';
+      }
+      return null;
+    })
+    .finally(() => {
+      if (current()) {
+        searchLoading.value = false;
+      }
+    });
   return searchRequest;
 }
 
@@ -235,11 +295,15 @@ async function refreshAll() {
   closeSource();
   await refreshMetadata();
   await loadPublishedGraph();
-  if (mode.value === 'explore' && graphSearchTerm.value) await searchPublishedGraph(graphSearchTerm.value);
+  if (mode.value === 'explore' && graphSearchTerm.value) {
+    await searchPublishedGraph(graphSearchTerm.value);
+  }
 }
 
 async function triggerBuildGraph() {
-  if (preview || !documents.value.length || pendingJobs.value) return;
+  if (preview || !documents.value.length || pendingJobs.value) {
+    return;
+  }
   try {
     await privateAction('graph.build');
     ElMessage.success('已加入图谱构建队列，完成后将自动刷新图谱');
@@ -250,7 +314,9 @@ async function triggerBuildGraph() {
 }
 
 async function expandNode(record) {
-  if (!record?.id || !record.label || graphLoading.value) return;
+  if (!record?.id || !record.label || graphLoading.value) {
+    return;
+  }
   notice.value = '';
   const id = String(record.id);
   if (branches.value.some(({ anchorId }) => anchorId === id)) {
@@ -274,7 +340,9 @@ async function expandNode(record) {
     let neighborhood = normalizedPublishedGraph.value;
     if (neighborhood.truncated) {
       const response = await loadNeighbors(record.label);
-      if (!mounted || pendingNodes.value.get(id) !== token) return;
+      if (!mounted || pendingNodes.value.get(id) !== token) {
+        return;
+      }
       if (!response?.ready) {
         notice.value = `暂时无法展开 ${record.label} 的关联，可以重试`;
         return;
@@ -299,7 +367,9 @@ async function expandNode(record) {
 }
 
 function undoBranch() {
-  if (!branches.value.length) return;
+  if (!branches.value.length) {
+    return;
+  }
   const last = branches.value.at(-1);
   branches.value = resolveGraphBranches(manufacturingView.value.graph, branches.value.slice(0, -1)).branches;
   notice.value = `已收起 ${last.label} 的关联`;
@@ -308,9 +378,13 @@ function undoBranch() {
 async function openSource(source, around = false) {
   const documentId = source?.documentId || source?.id;
   const version = source?.version ?? source?.vector_version;
-  if (!documentId || version == null) return;
+  if (!documentId || version == null) {
+    return;
+  }
   const seq = ++sourceSeq;
-  if (!sourcePanel.value) sourceTrigger = document.activeElement;
+  if (!sourcePanel.value) {
+    sourceTrigger = document.activeElement;
+  }
   sourceSelection.value = source;
   sourceLoading.value = true;
   sourceError.value = '';
@@ -322,18 +396,17 @@ async function openSource(source, around = false) {
     context: around,
     pieces: [],
   };
+  const current = () => mounted && seq === sourceSeq && getToken() === initialToken;
   nextTick(() => {
-    if (mounted && seq === sourceSeq) sourceHeading.value?.focus();
+    if (current()) { sourceHeading.value?.focus(); }
   });
   try {
-    const payload = { documentId, version };
-    if (source.locator) {
-      if (around) payload.aroundLocator = source.locator;
-      else payload.locator = source.locator;
-    }
+    const payload = previewPayload(documentId, version, source.locator, around);
     const result = await privateAction('documents.preview', payload);
-    if (!mounted || seq !== sourceSeq || getToken() !== initialToken) return;
-    if (result?.id !== documentId || result.version !== version || (source.hash && result.hash !== source.hash)) {
+    if (!current()) {
+      return;
+    }
+    if (!matchesPreview(result, documentId, version, source.hash)) {
       sourceError.value = '原文版本校验未通过，请刷新图谱后重新打开引用。';
       return;
     }
@@ -343,19 +416,27 @@ async function openSource(source, around = false) {
       context: around,
     };
   } catch (failure) {
-    if (mounted && seq === sourceSeq) sourceError.value = failure?.displayMessage || '无法读取该版本原文。';
+    if (current()) {
+      sourceError.value = failure?.displayMessage || '无法读取该版本原文。';
+    }
   } finally {
-    if (mounted && seq === sourceSeq) sourceLoading.value = false;
+    if (current()) {
+      sourceLoading.value = false;
+    }
   }
 }
 
 function toggleSourceContext() {
-  if (!sourceSelection.value || sourceLoading.value) return;
+  if (!sourceSelection.value || sourceLoading.value) {
+    return;
+  }
   openSource(sourceSelection.value, !sourcePanel.value?.context);
 }
 
 async function downloadSource() {
-  if (!sourcePanel.value?.documentId || sourceLoading.value || sourceError.value) return;
+  if (!sourcePanel.value?.documentId || sourceLoading.value || sourceError.value) {
+    return;
+  }
   try {
     const file = await privateAction('documents.download', {
       documentId: sourcePanel.value.documentId,
@@ -375,14 +456,22 @@ function closeSource(restoreFocus = false) {
   sourcePanel.value = null;
   sourceSelection.value = null;
   sourceError.value = '';
-  if (restoreFocus) nextTick(() => {
-    if (trigger?.isConnected) trigger.focus();
-  });
+  if (restoreFocus) {
+    nextTick(() => {
+      if (trigger?.isConnected) {
+        trigger.focus();
+      }
+    });
+  }
 }
 
 async function askFusionFromGraph(text = '') {
-  if (getToken() !== initialToken) return;
-  const cancel = preview ? () => {} : queueKnowledgeHandoff({ text, source: 'mine', retrievalMode: 'fusion' }, initialToken);
+  if (getToken() !== initialToken) {
+    return;
+  }
+  const cancel = preview
+    ? () => {}
+    : queueKnowledgeHandoff({ text, source: 'mine', retrievalMode: 'fusion' }, initialToken);
   try {
     await router.push('/ai/workbench');
   } catch {
@@ -403,13 +492,17 @@ watch(
     resetSearch();
     resetBranches();
     closeSource();
-    if (!ready) return;
+    if (!ready) {
+      return;
+    }
     loadPublishedGraph();
   },
 );
 
 function refreshVisibleMetadata() {
-  if (!document.hidden && !metadataPending) refreshMetadata(true);
+  if (!document.hidden && !metadataPending) {
+    refreshMetadata(true);
+  }
 }
 
 onMounted(() => {
@@ -417,7 +510,9 @@ onMounted(() => {
   document.addEventListener('visibilitychange', refreshVisibleMetadata);
   pollTimer = setInterval(() => {
     pollTicks += 1;
-    if (pendingJobs.value || pollTicks % 4 === 0) refreshVisibleMetadata();
+    if (pendingJobs.value || pollTicks % 4 === 0) {
+      refreshVisibleMetadata();
+    }
   }, 4000);
 });
 
@@ -444,7 +539,9 @@ onBeforeUnmount(() => {
           <span v-if="service?.database" class="gc-badge">
             <AppIcon name="lock" :size="13" />独立私库 <span class="mes-mono">{{ service.database }}</span>
           </span>
-          <span v-if="service" class="gc-badge">已发布文档 <span class="mes-num">{{ publishedDocCount }}</span> 份</span>
+          <span v-if="service" class="gc-badge"
+            >已发布文档 <span class="mes-num">{{ publishedDocCount }}</span> 份</span
+          >
           <span v-if="!graphPlaceholder" class="gc-badge is-strong">
             {{ mode === 'explore' && searchGraph ? '当前搜索' : normalizedGraph.truncated ? '已读取' : '已发布' }}
             <span class="mes-num">{{ normalizedGraph.nodes.length }}</span> 实体 ·
@@ -463,15 +560,8 @@ onBeforeUnmount(() => {
 
       <div class="gc-toolbar-right">
         <nav class="gc-mode-switch" aria-label="图谱视角切换">
-          <button type="button" :aria-pressed="mode === 'product'" @click="switchMode('product')">
-            产品全景
-          </button>
-          <button
-            type="button"
-            :aria-pressed="mode === 'eco'"
-            :disabled="!canReviewEco"
-            @click="switchMode('eco')"
-          >
+          <button type="button" :aria-pressed="mode === 'product'" @click="switchMode('product')">产品全景</button>
+          <button type="button" :aria-pressed="mode === 'eco'" :disabled="!canReviewEco" @click="switchMode('eco')">
             变更研判 (ECO)
           </button>
           <button type="button" :aria-pressed="mode === 'explore'" @click="switchMode('explore')">
@@ -502,15 +592,17 @@ onBeforeUnmount(() => {
       </div>
     </header>
 
-    <div v-if="preview" class="gc-banner">
-      当前为框架预览模式，登录后可查看本人独立私有库的 Apache AGE 知识图谱。
-    </div>
+    <div v-if="preview" class="gc-banner">当前为框架预览模式，登录后可查看本人独立私有库的 Apache AGE 知识图谱。</div>
     <div v-else-if="error || graphError" class="gc-banner is-error" role="alert">
-      <span>{{ error || graphError }}</span>
+      <span>{{ error || graphError }}<template v-if="graph.ready"> · 保留上次读取的图谱</template></span>
       <el-button size="small" @click="refreshAll">重试读取</el-button>
     </div>
 
-    <div v-if="!preview" class="gc-body" :class="{ 'is-explore': mode === 'explore', 'with-source': Boolean(sourcePanel) }">
+    <div
+      v-if="!preview"
+      class="gc-body"
+      :class="{ 'is-explore': mode === 'explore', 'with-source': Boolean(sourcePanel) }"
+    >
       <template v-if="mode !== 'explore'">
         <div class="gc-canvas-col">
           <div v-if="graphPlaceholder" class="gc-empty" role="status">
@@ -534,7 +626,12 @@ onBeforeUnmount(() => {
               :expanded-parents="expandedParents"
               :loading="graphLoading"
               :can-undo="Boolean(branches.length)"
-              @select="(item) => { selection = item; closeSource(); }"
+              @select="
+                (item) => {
+                  selection = item;
+                  closeSource();
+                }
+              "
               @source="(src) => openSource(src, false)"
               @expand="expandNode"
               @undo="undoBranch"
@@ -548,24 +645,47 @@ onBeforeUnmount(() => {
             <header class="gc-source-head">
               <div>
                 <h3 ref="sourceHeading" tabindex="-1">{{ sourcePanel.name }}</h3>
-                <small>v{{ sourcePanel.version }}<template v-if="sourceSelection?.locator"> · {{ sourceSelection.locator }}</template></small>
+                <small
+                  >v{{ sourcePanel.version
+                  }}<template v-if="sourceSelection?.locator"> · {{ sourceSelection.locator }}</template></small
+                >
               </div>
               <button type="button" class="gc-text-btn" @click="closeSource(true)">
                 <AppIcon name="left" :size="14" />返回摘要
               </button>
             </header>
             <div class="gc-source-tools">
-              <button v-if="sourceSelection?.locator" type="button" class="gc-text-btn" :disabled="sourceLoading" @click="toggleSourceContext">
+              <button
+                v-if="sourceSelection?.locator"
+                type="button"
+                class="gc-text-btn"
+                :disabled="sourceLoading"
+                @click="toggleSourceContext"
+              >
                 {{ sourcePanel.context ? '仅看引用位置' : '查看附近原文' }}
               </button>
-              <button type="button" class="gc-text-btn" :disabled="sourceLoading || !!sourceError" @click="downloadSource">下载原件</button>
+              <button
+                type="button"
+                class="gc-text-btn"
+                :disabled="sourceLoading || !!sourceError"
+                @click="downloadSource"
+              >
+                下载原件
+              </button>
             </div>
             <p v-if="sourceLoading" class="gc-source-status">正在读取对应版本原文…</p>
             <p v-else-if="sourceError" class="gc-source-error">{{ sourceError }}</p>
             <div v-else class="gc-source-pieces">
-              <article v-for="(piece, idx) in sourcePieces" :key="piece.locator + '-' + idx" :class="{ 'is-hit': piece.locator === sourceSelection?.locator }">
+              <article
+                v-for="(piece, idx) in sourcePieces"
+                :key="piece.locator + '-' + idx"
+                :class="{ 'is-hit': piece.locator === sourceSelection?.locator }"
+              >
                 <h4>{{ piece.locator }}<span v-if="piece.excerpt">引用命中</span></h4>
-                <p v-if="piece.excerpt">{{ piece.excerpt.before }}<mark>{{ piece.excerpt.match }}</mark>{{ piece.excerpt.after }}</p>
+                <p v-if="piece.excerpt">
+                  {{ piece.excerpt.before }}<mark>{{ piece.excerpt.match }}</mark
+                  >{{ piece.excerpt.after }}
+                </p>
                 <p v-else>{{ piece.text }}</p>
               </article>
             </div>
@@ -580,7 +700,11 @@ onBeforeUnmount(() => {
             :selection="selection"
             :can-review="canReviewEco"
             @open-source="(src) => openSource(src, false)"
-            @select="(item) => { selection = item; }"
+            @select="
+              (item) => {
+                selection = item;
+              }
+            "
             @summary="selection = null"
             @review="switchMode('eco')"
             @question="askFusionFromGraph"
@@ -607,24 +731,47 @@ onBeforeUnmount(() => {
             <header class="gc-source-head">
               <div>
                 <h3 ref="sourceHeading" tabindex="-1">{{ sourcePanel.name }}</h3>
-                <small>v{{ sourcePanel.version }}<template v-if="sourceSelection?.locator"> · {{ sourceSelection.locator }}</template></small>
+                <small
+                  >v{{ sourcePanel.version
+                  }}<template v-if="sourceSelection?.locator"> · {{ sourceSelection.locator }}</template></small
+                >
               </div>
               <button type="button" class="gc-text-btn" @click="closeSource(true)">
                 <AppIcon name="close" :size="14" />关闭原文
               </button>
             </header>
             <div class="gc-source-tools">
-              <button v-if="sourceSelection?.locator" type="button" class="gc-text-btn" :disabled="sourceLoading" @click="toggleSourceContext">
+              <button
+                v-if="sourceSelection?.locator"
+                type="button"
+                class="gc-text-btn"
+                :disabled="sourceLoading"
+                @click="toggleSourceContext"
+              >
                 {{ sourcePanel.context ? '仅看引用位置' : '查看附近原文' }}
               </button>
-              <button type="button" class="gc-text-btn" :disabled="sourceLoading || !!sourceError" @click="downloadSource">下载原件</button>
+              <button
+                type="button"
+                class="gc-text-btn"
+                :disabled="sourceLoading || !!sourceError"
+                @click="downloadSource"
+              >
+                下载原件
+              </button>
             </div>
             <p v-if="sourceLoading" class="gc-source-status">正在读取对应版本原文…</p>
             <p v-else-if="sourceError" class="gc-source-error">{{ sourceError }}</p>
             <div v-else class="gc-source-pieces">
-              <article v-for="(piece, idx) in sourcePieces" :key="piece.locator + '-' + idx" :class="{ 'is-hit': piece.locator === sourceSelection?.locator }">
+              <article
+                v-for="(piece, idx) in sourcePieces"
+                :key="piece.locator + '-' + idx"
+                :class="{ 'is-hit': piece.locator === sourceSelection?.locator }"
+              >
                 <h4>{{ piece.locator }}<span v-if="piece.excerpt">引用命中</span></h4>
-                <p v-if="piece.excerpt">{{ piece.excerpt.before }}<mark>{{ piece.excerpt.match }}</mark>{{ piece.excerpt.after }}</p>
+                <p v-if="piece.excerpt">
+                  {{ piece.excerpt.before }}<mark>{{ piece.excerpt.match }}</mark
+                  >{{ piece.excerpt.after }}
+                </p>
                 <p v-else>{{ piece.text }}</p>
               </article>
             </div>
@@ -639,6 +786,8 @@ onBeforeUnmount(() => {
 .graph-center {
   display: flex;
   flex-direction: column;
+  width: 100%;
+  max-width: 100%;
   height: max(540px, calc(100dvh - var(--mes-header-height) - var(--mes-tabs-height) - var(--mes-content-inset)));
   min-width: 0;
   border: 1px solid var(--mes-border);
@@ -799,8 +948,9 @@ onBeforeUnmount(() => {
 }
 
 .gc-banner.is-error {
-  background: var(--mes-danger-soft);
-  color: var(--mes-danger);
+  background: var(--mes-surface-muted);
+  border-block: 1px solid var(--mes-border);
+  color: var(--mes-text-secondary);
 }
 
 .gc-body {
@@ -1060,6 +1210,15 @@ onBeforeUnmount(() => {
 
 .gc-source-error {
   color: var(--mes-danger);
+}
+
+@media (max-width: 1520px) {
+  .gc-body {
+    grid-template-columns: minmax(0, 1fr) minmax(272px, 310px);
+  }
+  .gc-body.is-explore.with-source {
+    grid-template-columns: minmax(0, 1fr) minmax(290px, 330px);
+  }
 }
 
 @media (max-width: 960px) {

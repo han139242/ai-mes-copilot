@@ -411,13 +411,26 @@ watch(
   (input, previous, onCleanup) => {
     if (!input?.$el || typeof ResizeObserver === 'undefined') return;
     let previousWidth = -1;
+    let resizeFrame = 0;
     const observer = new ResizeObserver(([entry]) => {
-      if (entry.contentRect.width === previousWidth) return;
-      previousWidth = entry.contentRect.width;
-      input.resizeTextarea();
+      const width = entry.contentRect.width;
+      if (width === previousWidth) return;
+      previousWidth = width;
+      if (typeof requestAnimationFrame !== 'function') {
+        input.resizeTextarea();
+        return;
+      }
+      if (resizeFrame) cancelAnimationFrame(resizeFrame);
+      resizeFrame = requestAnimationFrame(() => {
+        resizeFrame = 0;
+        input.resizeTextarea();
+      });
     });
     observer.observe(input.$el);
-    onCleanup(() => observer.disconnect());
+    onCleanup(() => {
+      if (resizeFrame && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(resizeFrame);
+      observer.disconnect();
+    });
   },
   { flush: 'post' },
 );
@@ -2330,7 +2343,7 @@ onBeforeUnmount(() => {
         <details v-if="showWelcome && !previewMode && activeCapability.id === 'general'" class="welcome-queries wb-classroom-cases">
           <summary class="wb-classroom-summary">
             <span>
-              <strong>课堂演示示例</strong>
+              <strong>业务提问示例</strong>
             </span>
             <AppIcon name="chevron" :size="14" class="wb-classroom-chevron" />
           </summary>

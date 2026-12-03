@@ -360,6 +360,30 @@ test('failed queries preserve the last result, mark edited conditions and block 
     h.dispose();
   }
 });
+test('replica-backed lists request the primary after a save and preserve consistency on retry', async () => {
+  for (const key of ['mfg-work-order', 'wms-inbound-order', 'trace-product-lot']) {
+    const h = harness();
+    try {
+      h.config.key = key;
+      await h.c.loadData();
+      assert.equal(h.requests.at(-1).params.consistentRead, undefined);
+      await h.c.openCreate();
+      h.c.changeFormField({ prop: 'name' }, '教学单据');
+      h.c.formRef.value = { validate: async () => true };
+      h.fixture.query = async () => { throw new Error('first refresh unavailable'); };
+      await h.c.submitForm();
+      assert.equal(h.writes.length, 1);
+      assert.equal(h.requests.at(-1).params.consistentRead, true);
+      h.fixture.query = async () => response('saved');
+      await h.c.retryQuery();
+      assert.equal(h.requests.at(-1).params.consistentRead, true);
+      await h.c.handlePageChange(2);
+      assert.equal(h.requests.at(-1).params.consistentRead, undefined);
+    } finally {
+      h.dispose();
+    }
+  }
+});
 test('paging, refresh and retries use the selected query without submitting unsaved edits', async () => {
   const h = harness();
   try {

@@ -440,6 +440,7 @@ function retryQuery() {
     queryFilters: failedQuery.filters,
     queryPagination: failedQuery.pagination,
     useRouteFocus: failedQuery.useRouteFocus,
+    consistentRead: failedQuery.consistentRead,
   });
 }
 // preview和mock都属于本地数据模式，不应调用真实增删改接口。
@@ -1149,6 +1150,7 @@ async function loadData({
   queryFilters = cleanParams({ ...filters }),
   queryPagination = { ...pagination },
   useRouteFocus = followRouteFocus,
+  consistentRead = false,
 } = {}) {
   followRouteFocus = useRouteFocus;
   const requestId = ++masterRequestId;
@@ -1163,7 +1165,9 @@ async function loadData({
       applyLocalRows('preview', queryFilters);
       Object.assign(pagination, queryPagination);
     } else {
-      const result = await requestMasterRows({ ...queryPagination, ...queryFilters });
+      const params = { ...queryPagination, ...queryFilters };
+      if (consistentRead) params.consistentRead = true;
+      const result = await requestMasterRows(params);
       if (!isCurrentMaster(requestId)) return false;
       applyMasterRows(result, queryPagination);
       dataMode.value = 'live';
@@ -1190,7 +1194,7 @@ async function loadData({
       await restoreMasterSelection(selectedId, requestId, useRouteFocus);
       return isCurrentMaster(requestId);
     }
-    failedQuery = { filters: queryFilters, pagination: queryPagination, useRouteFocus };
+    failedQuery = { filters: queryFilters, pagination: queryPagination, useRouteFocus, consistentRead };
     if (hasLoaded.value) Object.assign(pagination, appliedPagination.value);
     loadError.value = error?.displayMessage || error?.message || '数据加载失败';
     return false;
@@ -1224,7 +1228,7 @@ function applyMasterRows(result, requestedPage) {
 }
 
 // 根据资源alerts配置查询各类风险数量，供页面顶部提醒条使用。
-async function loadAlerts() {
+async function loadAlerts(consistentRead = false) {
   const requestId = ++alertRequestId;
   Object.keys(alertCounts).forEach((key) => delete alertCounts[key]);
   if (!alertRules.value.length) {
@@ -1244,7 +1248,7 @@ async function loadAlerts() {
     alertRules.value.map(async (rule) => {
       const result = await getResourcePage(
         config.value.baseUrl,
-        { current: 1, size: 1, ...(rule.filters || {}) },
+        { current: 1, size: 1, ...(rule.filters || {}), ...(consistentRead && { consistentRead }) },
         { suppressErrorMessage: true },
       );
       return [rule.key, Number(result?.data?.total || 0)];
@@ -1260,11 +1264,17 @@ async function loadAlerts() {
 }
 
 // 完整刷新由主表查询和风险统计两步组成。
-async function refreshData({ applyDraft = !hasLoaded.value, useRouteFocus = followRouteFocus } = {}) {
+async function refreshData({ applyDraft = !hasLoaded.value, useRouteFocus = followRouteFocus, consistentRead = false } = {}) {
   const loaded = applyDraft
-    ? await loadData({ useRouteFocus })
-    : await loadData({ queryFilters: appliedFilters.value, queryPagination: appliedPagination.value, useRouteFocus });
-  if (loaded) await loadAlerts();
+    ? await loadData({ useRouteFocus, consistentRead })
+    : await loadData({ queryFilters: appliedFilters.value, queryPagination: appliedPagination.value, useRouteFocus, consistentRead });
+  if (loaded) await loadAlerts(consistentRead);
+}
+
+// 写入或状态冲突后的第一次刷新应看到刚提交的版本。普通翻页由后台选择只读库。
+function refreshCommittedRows() {
+  const consistentRead = ['mfg-work-order', 'wms-inbound-order', 'trace-product-lot'].includes(config.value.key);
+  return refreshData({ consistentRead });
 }
 
 // 点击某条风险提醒时，将它的固定条件写入筛选表单并重新查询第一页。
@@ -1717,7 +1727,7 @@ async function submitFormAttempt() {
     ElMessage.success(`${formMode.value === 'create' ? '新增' : '保存'}成功`);
     formOpen.value = false;
     if (!localDataMode.value) {
-      await refreshData();
+      await refreshCommittedRows();
     }
   } catch (error) {
     if (pageActive && ownsCurrentSession())
@@ -1748,7 +1758,7 @@ async function handleDelete(row) {
     clearReferenceOptions(config.value.key);
     ElMessage.success('删除成功');
     if (!localDataMode.value) {
-      await refreshData();
+      await refreshCommittedRows();
     }
   } catch {
     // 请求层已经给出具体错误提示。
@@ -1796,7 +1806,7 @@ async function handleBatchDelete() {
       selectedBatchRows.value = [];
       mainTableRef.value?.clearSelection();
       if (!localDataMode.value) {
-        await refreshData();
+        await refreshCommittedRows();
       }
     }
   } catch {
@@ -1944,7 +1954,7 @@ async function ensureActionState(action, row) {
           ? action.staleMessage(latest)
           : '单据状态已更新，页面已刷新，请按最新状态操作',
       );
-      await refreshData();
+      await refreshCommittedRows();
       return false;
     }
     return true;
@@ -2107,7 +2117,7 @@ function actionReturnResource(action) {
 
 async function refreshStaleActionFailure(error) {
   if (currentAction.value?.revalidateBeforeAction && !localDataMode.value && error?.response?.status === 409) {
-    await refreshData();
+    await refreshCommittedRows();
   }
 }
 
@@ -2169,7 +2179,7 @@ async function submitActionAttempt() {
           action.successNavigate.query?.(actionResult?.data, actionRow.value, actionModel.value, route.query) || {},
       });
     } else if (!localDataMode.value) {
-      await refreshData();
+      await refreshCommittedRows();
     }
   } catch (error) {
     if (pageActive && ownsCurrentSession()) {
@@ -2219,7 +2229,7 @@ async function submitUpload() {
     }
     ElMessage.success('文件上传成功');
     uploadOpen.value = false;
-    await refreshData();
+    await refreshCommittedRows();
   } catch {
     // 请求层已经给出具体错误提示。
   } finally {

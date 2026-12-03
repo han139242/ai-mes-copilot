@@ -6,6 +6,7 @@ import * as vue from 'vue';
 import * as graphLayout from '../src/utils/knowledge-graph-layout.js';
 import * as handoff from '../src/utils/business-handoff.js';
 import * as knowledge from '../src/utils/private-knowledge.js';
+import * as sourcePreview from '../src/utils/source-preview.js';
 import { buildManufacturingView, nameManufacturingNodes } from '../src/utils/manufacturing-graph.js';
 import { getChartThemeTokens } from '../src/utils/chart-theme.js';
 
@@ -32,6 +33,7 @@ function page(name, dispatchPrivate, push = async () => {}) {
       const {computed,nextTick,reactive,ref,watch}=vue;
       const {graphBranch,graphExpansion,resolveGraphBranches}=graphLayout;
       const {queueBusinessDraft,queueKnowledgeHandoff}=handoff;
+      const {matchesPreview,previewPayload}=knowledge;
       const {knowledgeGenerationState,knowledgePreferencesChanged,knowledgePreferencesSnapshot,
         knowledgeState,locateCitationExcerpt,normalizeKnowledgeGraph,savePrivateDownload,validateKnowledgeFile}=knowledge;
       const document={removeEventListener(){}};
@@ -44,7 +46,7 @@ function page(name, dispatchPrivate, push = async () => {}) {
       return {${result}};
     `);
   return {
-    c: scope.run(() => instantiate(vue, knowledge, graphLayout, handoff, buildManufacturingView,
+    c: scope.run(() => instantiate(vue, { ...knowledge, ...sourcePreview }, graphLayout, handoff, buildManufacturingView,
       token, dispatchPrivate, push, cleanup)),
     dispose() {
       cleanup.forEach((fn) => fn());
@@ -53,27 +55,33 @@ function page(name, dispatchPrivate, push = async () => {}) {
   };
 }
 
-function interactiveGraph(props) {
+function interactiveGraph(props, init) {
   const source = readFileSync(new URL('../src/components/ai/InteractiveKnowledgeGraph.vue', import.meta.url), 'utf8');
   const script = source.match(/<script setup>([\s\S]*?)<\/script>/)[1].replace(/^import[\s\S]*?;\r?$/gm, '');
   const scope = vue.effectScope();
-  const mount = new Function('vue', 'knowledge', 'graphLayout', 'nameManufacturingNodes', 'getChartThemeTokens', 'injectedProps', `
+  const cleanup = [];
+  const mount = new Function('vue', 'knowledge', 'graphLayout', 'nameManufacturingNodes', 'getChartThemeTokens',
+    'injectedProps', 'init', 'cleanup', `
     const { computed, nextTick, ref, watch } = vue;
     const activeThemeKey = ref('blue');
     const document = { documentElement: {} };
     const getComputedStyle = () => ({ getPropertyValue: () => '6px' });
     const { normalizeKnowledgeGraph, findKnowledgePath } = knowledge;
     const { graphBranch, graphExpansion, resolveGraphBranches } = graphLayout;
-    const use = () => {}, GraphChart = 0, TooltipComponent = 0, CanvasRenderer = 0;
+    const use = () => {}, GraphChart = 0, TooltipComponent = 0, LabelLayout = 0, CanvasRenderer = 0;
     const defineProps = () => injectedProps, defineEmits = () => () => {};
-    const onMounted = () => {}, onBeforeUnmount = () => {};
+    const onMounted = () => {}, onBeforeUnmount = fn => cleanup.push(fn);
     ${script}
     return { searchText, searchNotice, searchOptionsOpen, selected, branchNotice, displayedGraph,
-      onSearchInput, onSearchSubmit, clearSearch, toggleNeighbors, buildOption };
+      onSearchInput, onSearchSubmit, clearSearch, toggleNeighbors, buildOption, canvasEl,
+      renderChart, fitViewport, showAllEdgeLabels, getChart: () => chart };
   `);
   return {
-    c: scope.run(() => mount(vue, knowledge, graphLayout, nameManufacturingNodes, () => getChartThemeTokens('dark'), props)),
-    dispose: () => scope.stop(),
+    c: scope.run(() => mount(vue, knowledge, graphLayout, nameManufacturingNodes, () => getChartThemeTokens('dark'), props, init, cleanup)),
+    dispose() {
+      scope.stop();
+      cleanup.forEach(fn => fn());
+    },
   };
 }
 
@@ -347,4 +355,68 @@ test('interactive graph keeps live force layout without switching layout mode on
   const afterSelect = c.buildOption(false);
   assert.equal(afterSelect.series[0].layout, 'force');
   assert.equal(afterSelect.series[0].id, initial.series[0].id);
+});
+
+test('interactive graph fits real node bounds, retains positions and only drags linked nodes', async (t) => {
+  const { init, use } = await import('echarts/core');
+  const { GraphChart } = await import('echarts/charts');
+  const { TooltipComponent } = await import('echarts/components');
+  const { LabelLayout } = await import('echarts/features');
+  const { SVGRenderer } = await import('echarts/renderers');
+  use([GraphChart, TooltipComponent, LabelLayout, SVGRenderer]);
+  const width = 420;
+  const height = 500;
+  const nodes = Array.from({ length: 30 }, (_, i) => ({
+    id: `n${i}`,
+    properties: { entity_id: `N-${i}`, entity_type: '物料' },
+  }));
+  const edges = Array.from({ length: 22 }, (_, i) => ({
+    id: `e${i}`, source: `n${i}`, target: `n${i + 1}`, properties: { keywords: '关联' },
+  }));
+  const graph = { ...published, nodes, edges };
+  const { c, dispose } = interactiveGraph(vue.reactive({ value: graph, publishedValue: graph, documents: [] }),
+    () => init(null, null, { renderer: 'svg', ssr: true, width, height }));
+  t.after(dispose);
+  c.canvasEl.value = { clientWidth: width, clientHeight: height };
+  c.renderChart(true);
+  const chart = c.getChart();
+  const series = () => chart.getModel().getSeriesByIndex(0);
+  const onScreen = () => {
+    const points = [];
+    const data = series().getData();
+    data.each((i) => points.push(series().coordinateSystem.dataToPoint(data.getItemLayout(i))));
+    return points;
+  };
+  const allFit = () => onScreen().every(([x, y]) => x > 0 && x < width && y > 0 && y < height);
+  assert.equal(onScreen().length, nodes.length);
+  assert.ok(allFit(), 'initial view contains every node');
+  chart.dispatchAction({ type: 'graphRoam', dx: 700, dy: -600 });
+  assert.equal(allFit(), false, 'panning can move the nodes outside the viewport');
+  c.fitViewport();
+  assert.ok(allFit(), 'fit brings every node back into view');
+
+  const data = series().getData();
+  const [x, y] = data.getItemLayout(0);
+  data.setItemLayout(0, [x + 40, y - 30]);
+  const dragged = onScreen();
+  c.selected.value = { kind: 'node', id: 'n0', record: c.displayedGraph.value.nodes[0] };
+  await settle();
+  assert.deepEqual(onScreen(), dragged);
+  c.showAllEdgeLabels.value = true;
+  await settle();
+  assert.deepEqual(onScreen(), dragged);
+  assert.equal(series().option.layout, 'force');
+  assert.equal(series().option.force.layoutAnimation, true);
+
+  const target = series().getData().getItemGraphicEl(0).getSymbolPath();
+  chart.getZr().trigger('dragstart', { target });
+  series().forceLayout.warmUp();
+  series().forceLayout.step();
+  const linkedMove = onScreen();
+  assert.deepEqual(linkedMove[0], dragged[0]);
+  assert.notDeepEqual(linkedMove[1], dragged[1], 'the direct neighbour moves');
+  assert.deepEqual(linkedMove.slice(2), dragged.slice(2), 'unrelated nodes remain fixed');
+  chart.getZr().trigger('dragend', {});
+  series().forceLayout.step();
+  assert.deepEqual(onScreen(), linkedMove, 'releasing a node settles the diagram');
 });

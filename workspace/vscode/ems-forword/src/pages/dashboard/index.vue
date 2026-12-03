@@ -194,7 +194,7 @@ const qualityOption = computed(() => ({
 
 const equipmentStates = [
   ['running', '运行'], ['idle', '空闲'], ['stopped', '停机'],
-  ['maintenance', '保养'], ['fault', '故障'], ['repaired', '待复用'],
+  ['maintenance', '保养'], ['fault', '故障'], ['repaired', '已修复'],
 ];
 
 const equipmentOption = computed(() => ({
@@ -521,10 +521,11 @@ onBeforeUnmount(() => {
 .dashboard-context {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px 16px;
+  gap: 2px 12px;
+  font-size: var(--mes-font-small);
 }
 .dashboard-date-range.el-date-editor {
-  width: 240px;
+  width: 224px;
   max-width: 100%;
 }
 
@@ -563,6 +564,11 @@ onBeforeUnmount(() => {
   gap: 6px;
   padding: 15px clamp(10px, 1.4vw, 20px) 16px;
   border-left: 1px solid var(--mes-border);
+  transition: background-color var(--mes-duration-fast) var(--mes-ease-standard);
+}
+
+.metric-cell:hover {
+  background: var(--mes-surface-muted);
 }
 
 .metric-cell:first-child {
@@ -680,9 +686,15 @@ onBeforeUnmount(() => {
   display: grid;
   min-width: 0;
   grid-template-columns: minmax(0, 1.85fr) minmax(300px, 1fr);
-  align-items: start;
+  align-items: stretch;
   gap: 12px;
   margin-top: 12px;
+}
+
+.chain-panel,
+.attention-panel {
+  display: flex;
+  flex-direction: column;
 }
 
 .chart-grid {
@@ -728,6 +740,7 @@ onBeforeUnmount(() => {
 /* ---------- 业务链路 ---------- */
 .process-flow {
   display: flex;
+  flex: 1;
   min-height: 84px;
   align-items: center;
   gap: 4px;

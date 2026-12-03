@@ -60,6 +60,7 @@ const edgeLabelsVisible = computed(() =>
   edgeLabelOverride.value === null ? props.mode === 'eco' : edgeLabelOverride.value,
 );
 let observer;
+let measureFrame = 0;
 let pan;
 let placementCache;
 
@@ -520,11 +521,25 @@ onMounted(async () => {
   };
   measure();
   if (viewport.value && typeof ResizeObserver !== 'undefined') {
-    observer = new ResizeObserver(measure);
+    observer = new ResizeObserver(() => {
+      if (typeof requestAnimationFrame !== 'function') {
+        measure();
+        return;
+      }
+      if (measureFrame) cancelAnimationFrame(measureFrame);
+      measureFrame = requestAnimationFrame(() => {
+        measureFrame = 0;
+        measure();
+      });
+    });
     observer.observe(viewport.value);
   }
 });
-onBeforeUnmount(() => observer?.disconnect());
+onBeforeUnmount(() => {
+  if (measureFrame && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(measureFrame);
+  measureFrame = 0;
+  observer?.disconnect();
+});
 watch([() => props.mode, () => props.focusId], () => {
   search.value = '';
   status.value = '';

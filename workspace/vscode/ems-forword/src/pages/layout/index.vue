@@ -134,6 +134,7 @@ onBeforeUnmount(() => {
 /* 后台骨架样式：控制侧栏占位、折叠宽度、移动抽屉遮罩和内容区间距。 */
 .layout-shell {
   min-height: 100dvh;
+  overflow-x: clip;
   padding-left: var(--mes-sidebar-width);
   background: var(--mes-bg);
   transition: padding-left var(--mes-duration-base) var(--mes-ease-standard);
@@ -173,15 +174,18 @@ onBeforeUnmount(() => {
 .layout-main {
   min-width: 0;
   min-height: 100dvh;
+  overflow-x: clip;
 }
 
 .content-region {
+  min-width: 0;
+  max-width: 100%;
   min-height: calc(100dvh - var(--mes-header-height) - var(--mes-tabs-height));
   padding: var(--mes-page-padding);
 }
 
 .content-region.reserve-assistant-space {
-  padding-bottom: 68px;
+  padding-bottom: 78px;
 }
 
 .mobile-mask {

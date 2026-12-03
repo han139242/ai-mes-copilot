@@ -5,6 +5,7 @@ import { ElMessage } from 'element-plus';
 import AppIcon from '@/components/common/AppIcon.vue';
 import FaceCaptureDialog from '@/components/auth/FaceCaptureDialog.vue';
 import { appLogo, appName } from '@/config/branding';
+import { operationsEnabled } from '@/config/operations';
 import workbenchTitle from './assets/workbench-title.webp';
 import { getCurrentUserInfo, login } from '@/api/auth';
 import { firstAccessiblePath, isNavigationPathAccessible } from '@/config/navigation';
@@ -15,11 +16,14 @@ const router = useRouter();
 // ref 保存单个响应式值；reactive 适合把整个登录表单作为一个响应式对象管理。
 const formRef = ref();
 const usernameInput = ref();
+const passwordInput = ref();
 const loading = ref(false);
 const faceOpen = ref(false);
 const fullscreenActive = ref(false);
 const fullscreenPending = ref(false);
-const showPreview = import.meta.env.DEV;
+const courseLogin = import.meta.env.VITE_COURSE_DEMO === 'true';
+const showPreview = import.meta.env.DEV && !courseLogin;
+const rolePicker = courseLogin || (operationsEnabled && !import.meta.env.DEV);
 const brandName = appName.replace(/ MES$/, '');
 // 大写锁定提示：密码框输入时容易踩坑，检测到就给出可见提示。
 const capsLock = ref(false);
@@ -36,15 +40,15 @@ const rules = {
   password: [{ required: true, message: '请输入密码', trigger: 'blur' }],
 };
 
-// 演示环境提供一键填充账号，答辩现场切换岗位时不必手打密码。
+// 快捷入口使用已分配的岗位账号，所有登录均经过原表单认证。
 const demoAccounts = [
-  { username: 'admin', label: '系统管理员', role: '全功能' },
-  { username: 'lamp_operator', label: '操作工', role: '现场作业' },
-  { username: 'lamp_quality', label: '质检员', role: '质量与知识库' },
-  { username: 'lamp_warehouse', label: '刘洋', role: '仓管员' },
-  { username: 'lamp_leader', label: '赵磊', role: '班组长' },
+  { username: 'admin', label: '超级管理员', role: '系统管理' },
+  { username: 'lamp_leader', label: '生产班组长', role: '报工审核' },
+  { username: 'lamp_operator', label: '生产操作员', role: '生产报工' },
+  { username: 'lamp_quality', label: '质量工程师', role: '质量检验' },
+  { username: 'lamp_warehouse', label: '仓库主管', role: '物料收发' },
 ];
-const demoPassword = 'Admin@12345';
+const demoPassword = import.meta.env.DEV && !courseLogin ? (import.meta.env.VITE_LOCAL_DEMO_PASSWORD || '') : '';
 
 // 登录按钮文案随状态变化，避免用户重复点击。
 const submitText = computed(() => (loading.value ? '正在验证身份…' : '登录'));
@@ -68,15 +72,34 @@ function handleCapsLock(event) {
   }
 }
 
-// 一键填充演示账号，密码统一使用演示口令。
-function fillDemoAccount(account) {
+async function fillDemoAccount(account) {
+  if (loading.value) {
+    return;
+  }
+  const previousUsername = usernameInput.value?.input?.value ?? form.username;
   form.username = account.username;
-  form.password = demoPassword;
+  if (showPreview) {
+    form.password = demoPassword;
+  } else if (previousUsername !== account.username) {
+    form.password = '';
+    // 密码管理器可能只更新了原生输入框，换账号时一并清除。
+    if (passwordInput.value?.input) {
+      passwordInput.value.input.value = '';
+    }
+  }
   capsLock.value = false;
+  await nextTick();
+  formRef.value?.clearValidate();
+  if (rolePicker) {
+    passwordInput.value?.focus();
+  }
 }
 
 // 执行表单校验、调用登录接口、保存Token和用户权限，最后进入原目标页面。
 async function handleLogin() {
+  // 部分密码管理器填充原生表单后不会触发 input 事件。
+  form.username = usernameInput.value?.input?.value ?? form.username;
+  form.password = passwordInput.value?.input?.value ?? form.password;
   // 第一步先执行前端表单验证，验证不通过或正在登录时不重复发送请求。
   const valid = await formRef.value?.validate().catch(() => false);
   if (!valid || loading.value) {
@@ -139,7 +162,9 @@ function syncFullscreen() {
 }
 
 async function toggleFullscreen() {
-  if (fullscreenPending.value) return;
+  if (fullscreenPending.value) {
+    return;
+  }
 
   const exiting = Boolean(document.fullscreenElement);
   const target = exiting ? document : document.documentElement;
@@ -209,15 +234,24 @@ onBeforeUnmount(() => {
           :model="form"
           :rules="rules"
           :aria-busy="loading"
+          autocomplete="on"
           label-position="top"
           @submit.prevent="handleLogin"
         >
           <el-form-item label="用户名" prop="username">
-            <el-input ref="usernameInput" v-model="form.username" autocomplete="username" size="large" />
+            <el-input
+              ref="usernameInput"
+              v-model="form.username"
+              name="username"
+              autocomplete="username"
+              size="large"
+            />
           </el-form-item>
           <el-form-item class="login-password" label="密码" prop="password">
             <el-input
+              ref="passwordInput"
               v-model="form.password"
+              name="password"
               type="password"
               autocomplete="current-password"
               show-password
@@ -235,16 +269,20 @@ onBeforeUnmount(() => {
 
         <button class="login-face-button" type="button" :disabled="loading" @click="openFaceLogin">刷脸登录</button>
 
-        <div v-if="showPreview" class="development-tools">
-          <details class="demo-accounts">
-            <summary>演示账号</summary>
+        <div v-if="rolePicker || showPreview" class="development-tools">
+          <details class="demo-accounts" :open="rolePicker">
+            <summary>{{ rolePicker ? '快捷选择岗位' : '演示账号' }}</summary>
             <div class="demo-content">
-              <p class="demo-hint">选择岗位，自动填入账号</p>
+              <p class="demo-hint">
+                {{ rolePicker ? '选好岗位后，可使用浏览器保存的密码，或输入密码后登录。' : '选择岗位，自动填入账号' }}
+              </p>
               <div class="demo-list">
                 <button
                   v-for="account in demoAccounts"
                   :key="account.username"
                   type="button"
+                  :disabled="loading"
+                  :aria-pressed="form.username === account.username"
                   :class="{ active: form.username === account.username }"
                   @click="fillDemoAccount(account)"
                 >
@@ -252,12 +290,12 @@ onBeforeUnmount(() => {
                   <span>{{ account.role }}</span>
                 </button>
               </div>
-              <p class="demo-password">
+              <p v-if="showPreview" class="demo-password">
                 演示口令 <code>{{ demoPassword }}</code>
               </p>
             </div>
           </details>
-          <button class="preview-button" type="button" @click="enterPreview">查看基础框架</button>
+          <button v-if="showPreview" class="preview-button" type="button" @click="enterPreview">查看基础框架</button>
         </div>
       </section>
     </div>

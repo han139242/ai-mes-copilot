@@ -1,39 +1,54 @@
 <script setup>
-import { computed, onBeforeUnmount, reactive, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 import AppIcon from '@/components/common/AppIcon.vue';
 import { resolveDifyDemoUrl } from '@/utils/workbench-unified';
 import { isFrameworkPreview } from '@/utils/auth';
+import { operationsEnabled } from '@/config/operations';
+import publishedRuns from './dify-verified.json';
+import { readDifyEvents } from '@/utils/dify-stream';
 
 const preview = isFrameworkPreview();
 const difyWebAppUrl = resolveDifyDemoUrl(import.meta.env.VITE_DIFY_DEMO_URL, window.location);
 const difySiteCode = difyWebAppUrl
-  ? new URL(difyWebAppUrl).pathname.match(/^\/workflow\/([A-Za-z0-9_-]+)\/?$/)?.[1] : '';
-const canRun = !preview && import.meta.env.DEV && window.location.port === '5181'
-  && ['127.0.0.1', 'localhost'].includes(window.location.hostname) && Boolean(difySiteCode);
+  ? new URL(difyWebAppUrl).pathname.match(/^\/workflow\/(?<site>[A-Za-z0-9_-]+)\/?$/)?.groups?.site
+  : '';
+const configured = !preview && Boolean(difySiteCode) && (operationsEnabled || import.meta.env.DEV);
+const health = ref(configured ? 'checking' : 'unconfigured');
+const healthPending = ref(false);
+const canRun = computed(() => configured && health.value === 'online');
+const healthLabel = computed(
+  () =>
+    ({
+      online: '引擎在线',
+      offline: '引擎离线',
+      checking: '正在检查连接',
+      unconfigured: '当前环境未开放演练',
+    })[health.value],
+);
 const offlineSample = '依据齐全 · 本地规则（0 Token）';
 const missingSample = '待补资料 · 拦截缺项';
 
 const PRESETS = [
   {
-    id: '依据齐全 · AI 深度研判',
-    label: '依据齐全 · AI 深度研判',
-    badge: 'DeepSeek 实时调用',
+    id: offlineSample,
+    label: '依据齐全 · 本地规则',
+    badge: '0 Token',
     tone: 'primary',
-    desc: '仅发送内置合成样例，由 DeepSeek 提供排查与三档复测建议',
+    desc: '核对规程与原文引用，生成质检复核清单。',
   },
   {
     id: missingSample,
     label: '待补资料 · 拦截缺项',
-    badge: 'IF/ELSE 条件拦截',
+    badge: '0 Token',
     tone: 'warning',
-    desc: '模拟缺少物料批次与排查原文引用，走拦截分支强制保留异常',
+    desc: '缺少物料批次和排查引用，保留异常并列出待补项目。',
   },
   {
-    id: offlineSample,
-    label: '依据齐全 · 本地规则',
-    badge: '0 Token 确定性',
+    id: '依据齐全 · AI 深度研判',
+    label: '依据齐全 · AI 深度研判',
+    badge: '调用 DeepSeek',
     tone: 'neutral',
-    desc: '按规程与原文引用输出复核清单，适合作为答辩的第一步',
+    desc: '发送内置合成样例，生成排查与三档复测建议。',
   },
 ];
 
@@ -88,7 +103,78 @@ const selectedNodeId = ref(GRAPH_NODES[0].id);
 const runSummary = ref(null); // { status, outStatus, elapsed, report, missingEvidence, steps: [] }
 let cachedPassport = '';
 let activeRequest;
-onBeforeUnmount(() => activeRequest?.abort());
+let healthRequest;
+let healthTimer;
+let disposed = false;
+const savedRuns = ref([]);
+const receiptsKey = `mes-dify-public-runs:${difySiteCode}`;
+const visibleReceipts = computed(() => {
+  const sorted = [...savedRuns.value, ...publishedRuns]
+    .filter(
+      (r) => r.siteCode === difySiteCode && r.runId && ['READY_FOR_REVIEW', 'NEEDS_EVIDENCE'].includes(r.outStatus),
+    )
+    .sort((a, b) => String(b.finishedAt).localeCompare(String(a.finishedAt)));
+  return sorted.filter((r, i) => sorted.findIndex((entry) => entry.outStatus === r.outStatus) === i);
+});
+function storeReceipt(receipt) {
+  savedRuns.value = [receipt, ...savedRuns.value.filter((r) => r.outStatus !== receipt.outStatus)].slice(0, 2);
+  try {
+    localStorage.setItem(receiptsKey, JSON.stringify(savedRuns.value));
+  } catch {
+    /* 当前页面仍保留实测结果 */
+  }
+}
+async function checkHealth() {
+  if (!configured || disposed || healthPending.value) {
+    return;
+  }
+  healthPending.value = true;
+  const request = new AbortController();
+  healthRequest = request;
+  const timer = window.setTimeout(() => request.abort(), 4500);
+  try {
+    const response = await fetch('/dify-api/health', {
+      credentials: 'omit',
+      cache: 'no-store',
+      redirect: 'error',
+      signal: request.signal,
+    });
+    const data = response.ok && (await response.json());
+    if (!disposed) {
+      health.value = data?.status === 'ok' ? 'online' : 'offline';
+    }
+  } catch {
+    if (!disposed) {
+      health.value = 'offline';
+    }
+  } finally {
+    window.clearTimeout(timer);
+    healthPending.value = false;
+    if (health.value !== 'online') {
+      cachedPassport = '';
+    }
+  }
+}
+onMounted(() => {
+  try {
+    const records = JSON.parse(localStorage.getItem(receiptsKey) || '[]');
+    if (Array.isArray(records)) {
+      savedRuns.value = records.filter((r) => r && typeof r === 'object').slice(0, 2);
+    }
+  } catch {
+    /* 无浏览器留档时，可查看随部署提供的实测回执 */
+  }
+  void checkHealth();
+  if (configured) {
+    healthTimer = window.setInterval(checkHealth, 30_000);
+  }
+});
+onBeforeUnmount(() => {
+  disposed = true;
+  window.clearInterval(healthTimer);
+  healthRequest?.abort();
+  activeRequest?.abort();
+});
 
 const hasRun = computed(() => Object.keys(nodeStates.value).length > 0);
 const selectedNode = computed(() => NODE_BY_ID[selectedNodeId.value] || GRAPH_NODES[0]);
@@ -99,16 +185,16 @@ const edgePaths = computed(() =>
     const a = NODE_BY_ID[edge.from];
     const b = NODE_BY_ID[edge.to];
     const x1 = a.x + a.w;
-    const y1 = a.y + a.h / 2;
+    const y1 = a.y + (a.h / 2);
     const x2 = b.x;
-    const y2 = b.y + b.h / 2;
+    const y2 = b.y + (b.h / 2);
     const dx = Math.max(24, (x2 - x1) * 0.5);
     const d = `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
     const fromState = nodeStates.value[edge.from]?.status;
     const toState = nodeStates.value[edge.to]?.status;
     const active = Boolean(fromState && toState);
     const midX = (x1 + x2) / 2;
-    const midY = (y1 + y2) / 2 - 6;
+    const midY = ((y1 + y2) / 2) - 6;
     return { ...edge, d, active, midX, midY };
   }),
 );
@@ -121,7 +207,9 @@ function parseReportLines(text) {
 }
 
 async function getPassport(signal) {
-  if (cachedPassport) return cachedPassport;
+  if (cachedPassport) {
+    return cachedPassport;
+  }
   const resp = await fetch('/dify-api/passport', {
     signal,
     credentials: 'omit',
@@ -130,17 +218,78 @@ async function getPassport(signal) {
     headers: { 'X-App-Code': difySiteCode },
   });
   if (!resp.ok) {
-    if (resp.status === 401 || resp.status === 403) throw new Error('该工作流尚未开放匿名试用，请检查发布设置。');
+    if (resp.status === 401 || resp.status === 403) {
+      throw new Error('该工作流尚未开放匿名试用，请检查发布设置。');
+    }
     throw new Error(`无法连接本机 Dify 引擎（HTTP ${resp.status}），请确认 Dify 容器已启动`);
   }
   const data = await resp.json();
-  if (!data?.access_token) throw new Error('Dify 匿名通行证获取失败');
+  if (!data?.access_token) {
+    throw new Error('Dify 匿名通行证获取失败');
+  }
   cachedPassport = data.access_token;
   return cachedPassport;
 }
 
+function finishWorkflow(data, runId, steps, presetId) {
+  const outputs = data.outputs || {};
+  const success = ['succeeded', 'partial-succeeded', 'partial_succeeded'].includes(data.status);
+  const businessStatus = ['READY_FOR_REVIEW', 'NEEDS_EVIDENCE'].includes(outputs.status);
+  if (!success || !businessStatus || !outputs.report) {
+    throw new Error('Dify 未返回可核对的质检报告，请检查本轮执行状态。');
+  }
+  const result = {
+    engineStatus: data.status,
+    outStatus: outputs.status,
+    elapsed: Number(data.elapsed_time || 0),
+    report: outputs.report,
+    missingEvidence: outputs.missing_evidence || '',
+    steps,
+    tokens: typeof data.total_tokens === 'number' ? data.total_tokens : null,
+    runId,
+  };
+  runSummary.value = result;
+  if ([offlineSample, missingSample].includes(presetId) && runId) {
+    storeReceipt({
+      siteCode: difySiteCode,
+      runId,
+      outStatus: outputs.status,
+      finishedAt: new Date().toISOString(),
+      elapsed: result.elapsed,
+      steps: steps.length,
+      tokens: result.tokens,
+    });
+  }
+}
+
+function applyEvent(ev, steps, presetId) {
+  const data = ev?.data || {};
+  if (ev.event === 'error') {
+    throw new Error(ev.message || 'Dify 执行异常');
+  }
+  if (ev.event === 'workflow_finished') {
+    finishWorkflow(data, ev.workflow_run_id || data.id || '', steps, presetId);
+    return true;
+  }
+  if (data.node_id && ['node_started', 'node_finished'].includes(ev.event)) {
+    const id = data.node_id;
+    const title = data.title || NODE_BY_ID[id]?.title || id;
+    const step = { id, title, status: 'running', elapsedMs: null };
+    if (ev.event === 'node_finished') {
+      step.status = data.status === 'succeeded' ? 'succeeded' : 'exception';
+      step.elapsedMs = Math.round(Number(data.elapsed_time || 0) * 1000);
+      steps.push(step);
+      selectedNodeId.value = id;
+    }
+    nodeStates.value = { ...nodeStates.value, [id]: step };
+  }
+  return false;
+}
+
 async function runWorkflow(presetId = null) {
-  if (running.value || !canRun) return;
+  if (running.value || !canRun.value) {
+    return;
+  }
   if (presetId) {
     form.sample = presetId;
     form.product = '';
@@ -158,7 +307,9 @@ async function runWorkflow(presetId = null) {
 
   const inputs = { sample: presetId || (form.sample === missingSample ? missingSample : offlineSample) };
   for (const key of ['product', 'defect', 'work_order', 'material_lot', 'observed_level', 'observation', 'evidence']) {
-    if (String(form[key] || '').trim()) inputs[key] = String(form[key]).trim();
+    if (String(form[key] || '').trim()) {
+      inputs[key] = String(form[key]).trim();
+    }
   }
 
   const steps = [];
@@ -183,74 +334,18 @@ async function runWorkflow(presetId = null) {
       cachedPassport = '';
       throw new Error(`Dify 工作流调用失败（HTTP ${resp.status}）`);
     }
-    const reader = resp.body.getReader();
-    const decoder = new TextDecoder('utf-8');
-    let buffer = '';
-    while (true) {
-      const { value, done } = await reader.read();
-      buffer += done ? decoder.decode() + '\n' : decoder.decode(value, { stream: true });
-      const parts = buffer.split('\n');
-      buffer = parts.pop() || '';
-      for (const rawLine of parts) {
-        const line = rawLine.trim();
-        if (!line.startsWith('data:')) continue;
-        let ev;
-        try {
-          ev = JSON.parse(line.slice(5).trim());
-        } catch {
-          continue;
-        }
-        const data = ev?.data || {};
-        if (ev.event === 'node_started' && data.node_id) {
-          nodeStates.value = {
-            ...nodeStates.value,
-            [data.node_id]: { status: 'running', title: data.title || '', elapsedMs: null },
-          };
-        } else if (ev.event === 'node_finished' && data.node_id) {
-          const ms = Math.round(Number(data.elapsed_time || 0) * 1000);
-          const st = data.status === 'succeeded' ? 'succeeded' : 'exception';
-          nodeStates.value = {
-            ...nodeStates.value,
-            [data.node_id]: {
-              status: st,
-              title: data.title || NODE_BY_ID[data.node_id]?.title || data.node_id,
-              elapsedMs: ms,
-              error: data.error || '',
-            },
-          };
-          steps.push({
-            id: data.node_id,
-            title: data.title || NODE_BY_ID[data.node_id]?.title || data.node_id,
-            status: st,
-            elapsedMs: ms,
-          });
-          selectedNodeId.value = data.node_id;
-        } else if (ev.event === 'workflow_finished') {
-          const outputs = data.outputs || {};
-          if (!['succeeded', 'partial-succeeded', 'partial_succeeded'].includes(data.status)
-            || !['READY_FOR_REVIEW', 'NEEDS_EVIDENCE'].includes(outputs.status) || !outputs.report) {
-            throw new Error('Dify 未返回可核对的质检报告，请检查本轮执行状态。');
-          }
-          runSummary.value = {
-            engineStatus: data.status || 'succeeded',
-            outStatus: outputs.status || '',
-            elapsed: Number(data.elapsed_time || 0),
-            report: outputs.report || '',
-            missingEvidence: outputs.missing_evidence || '',
-            steps,
-          };
-          void reader.cancel().catch(() => {});
-          return;
-        } else if (ev.event === 'error') {
-          throw new Error(ev.message || 'Dify 执行异常');
-        }
-      }
-      if (done) break;
-    }
-    if (!runSummary.value) throw new Error('Dify 连接已结束。本轮报告未收到，可重新运行。');
+    await readDifyEvents(resp.body, (ev) => applyEvent(ev, steps, presetId));
   } catch (err) {
-    error.value = request.signal.aborted ? '本轮等待已结束，可以重新运行演练。'
-      : err?.message || '运行 Dify 工作流失败，请检查本机 Dify 服务。';
+    if (!disposed) {
+      await checkHealth();
+      if (health.value === 'offline') {
+        error.value = '与工作流引擎的连接已中断，恢复连接后可重新运行。';
+      } else if (request.signal.aborted) {
+        error.value = '本轮等待已结束，可以重新运行演练。';
+      } else {
+        error.value = err?.message || '本轮未收到完整的工作流报告，可以重新运行。';
+      }
+    }
   } finally {
     window.clearTimeout(timeout);
     activeRequest = undefined;
@@ -268,14 +363,15 @@ async function runWorkflow(presetId = null) {
           <span>Dify 质检异常编排工作流</span>
         </h1>
         <div class="dc-badges">
-          <span class="dc-badge is-live"><i />Dify 1.20.0 实机引擎</span>
+          <span class="dc-badge dc-health" :data-state="health" role="status"><i />{{ healthLabel }}</span>
           <span class="dc-badge">{{ GRAPH_NODES.length }} 个流程节点</span>
-          <span class="dc-badge">DeepSeek + fail-branch 容错</span>
-          <span v-if="canRun" class="dc-badge is-ok">无需 Dify 账号</span>
         </div>
       </div>
       <div class="dc-header-actions">
-        <a v-if="difySiteCode" :href="difyWebAppUrl" target="_blank" rel="noopener noreferrer" class="dc-ext-link">
+        <button v-if="configured" type="button" class="dc-ext-link" :disabled="healthPending" @click="checkHealth">
+          {{ healthPending ? '检测中…' : '重新检测' }}
+        </button>
+        <a v-if="canRun" :href="difyWebAppUrl" target="_blank" rel="noopener noreferrer" class="dc-ext-link">
           Dify 公开试用页 ↗
         </a>
       </div>
@@ -286,7 +382,7 @@ async function runWorkflow(presetId = null) {
       <div class="dc-canvas-bar">
         <span class="dc-canvas-caption">
           <strong>工作流编排画布</strong>
-          <small>点击下方任意预设运行，画布节点将按本机 Dify 引擎真实 SSE 轨迹逐个实时点亮</small>
+          <small>选择节点查看详情，运行后可核对节点耗时。</small>
         </span>
         <div class="dc-legend">
           <span><i class="dot is-run" />运行中</span>
@@ -296,14 +392,21 @@ async function runWorkflow(presetId = null) {
       </div>
       <div class="dc-canvas-scroll">
         <div class="dc-canvas-stage">
-          <svg class="dc-edges-svg" viewBox="0 0 1438 336" aria-hidden="true">
+          <svg class="dc-edges-svg" viewBox="0 0 1438 336" preserveAspectRatio="none" aria-hidden="true">
             <g v-for="edge in edgePaths" :key="`${edge.from}-${edge.to}`">
               <path
                 :d="edge.d"
                 class="dc-edge-path"
                 :class="{ 'is-active': edge.active, 'is-dim': hasRun && !edge.active, 'is-dashed': edge.dashed }"
               />
-              <text v-if="edge.label" :x="edge.midX" :y="edge.midY" text-anchor="middle" class="dc-edge-label" :class="{ 'is-active': edge.active }">
+              <text
+                v-if="edge.label"
+                :x="edge.midX"
+                :y="edge.midY"
+                text-anchor="middle"
+                class="dc-edge-label"
+                :class="{ 'is-active': edge.active }"
+              >
                 {{ edge.label }}
               </text>
             </g>
@@ -315,16 +418,24 @@ async function runWorkflow(presetId = null) {
             class="dc-node"
             :class="[
               `is-kind-${node.kind.toLowerCase()}`,
-              nodeStates[node.id]?.status ? `is-${nodeStates[node.id].status}` : (hasRun ? 'is-untouched' : ''),
+              nodeStates[node.id]?.status ? `is-${nodeStates[node.id].status}` : hasRun ? 'is-untouched' : '',
               { 'is-selected': selectedNodeId === node.id },
             ]"
-            :style="{ left: `${node.x}px`, top: `${node.y}px`, width: `${node.w}px`, height: `${node.h}px` }"
+            :style="{
+              left: `${(node.x / 1438) * 100}%`,
+              top: `${(node.y / 336) * 100}%`,
+              width: `${(node.w / 1438) * 100}%`,
+              height: `${(node.h / 336) * 100}%`,
+            }"
+            :aria-pressed="selectedNodeId === node.id"
             @click="selectedNodeId = node.id"
           >
             <div class="dc-node-top">
               <span class="dc-node-tag">{{ node.tag }}</span>
               <span v-if="nodeStates[node.id]?.status === 'running'" class="dc-node-pill is-running">执行中</span>
-              <span v-else-if="nodeStates[node.id]?.status === 'succeeded'" class="dc-node-pill is-ok">✓ {{ nodeStates[node.id].elapsedMs }}ms</span>
+              <span v-else-if="nodeStates[node.id]?.status === 'succeeded'" class="dc-node-pill is-ok"
+                >✓ {{ nodeStates[node.id].elapsedMs }}ms</span
+              >
               <span v-else-if="nodeStates[node.id]?.status === 'exception'" class="dc-node-pill is-err">降级</span>
             </div>
             <strong class="dc-node-title">{{ node.title }}</strong>
@@ -332,9 +443,18 @@ async function runWorkflow(presetId = null) {
         </div>
       </div>
       <div class="dc-node-inspector">
-        <span>当前选中节点：<strong>{{ selectedNode.title }}</strong>（{{ selectedNode.tag }} · ID {{ selectedNode.id }}）</span>
+        <span
+          >当前选中节点：<strong>{{ selectedNode.title }}</strong
+          >（{{ selectedNode.tag }} · ID {{ selectedNode.id }}）</span
+        >
         <span v-if="selectedNodeState">
-          状态：<strong>{{ selectedNodeState.status === 'succeeded' ? '执行成功' : selectedNodeState.status === 'running' ? '正在执行' : '触发容错分支' }}</strong>
+          状态：<strong>{{
+            selectedNodeState.status === 'succeeded'
+              ? '执行成功'
+              : selectedNodeState.status === 'running'
+                ? '正在执行'
+                : '触发容错分支'
+          }}</strong>
           <template v-if="selectedNodeState.elapsedMs != null"> · 耗时 {{ selectedNodeState.elapsedMs }} ms</template>
         </span>
         <span v-else class="dc-muted">点击下方任意场景按钮运行后查看真实节点耗时</span>
@@ -344,9 +464,15 @@ async function runWorkflow(presetId = null) {
     <!-- 下半区：左侧一键场景与自定义表单，右侧 DeepSeek 报告与执行轨迹 -->
     <div class="dc-bottom-grid">
       <section class="dc-panel dc-control-panel">
-        <h2>课堂一键演练场景</h2>
-        <p v-if="!canRun" class="dc-muted">
-          {{ difySiteCode ? '此部署可通过上方公开试用页运行工作流。' : '当前环境未配置有效的 Dify 公开试用地址。' }}
+        <h2>质检场景示例</h2>
+        <p v-if="!canRun" class="dc-notice" role="status">
+          {{
+            health === 'offline'
+              ? '引擎连接中断。服务恢复后点击「重新检测」即可运行。'
+              : health === 'checking'
+                ? '正在连接本机工作流引擎…'
+                : '当前部署仅提供流程浏览。'
+          }}
         </p>
         <div class="dc-preset-list">
           <button
@@ -398,7 +524,11 @@ async function runWorkflow(presetId = null) {
             </label>
             <label class="dc-span-2">
               <span>现场异常观察</span>
-              <textarea v-model="form.observation" rows="2" placeholder="例如：调至中档后持续闪烁并伴随轻微异响，已记录发生时间" />
+              <textarea
+                v-model="form.observation"
+                rows="2"
+                placeholder="例如：调至中档后持续闪烁并伴随轻微异响，已记录发生时间"
+              />
             </label>
             <label>
               <span>异常编号</span>
@@ -417,12 +547,22 @@ async function runWorkflow(presetId = null) {
 
       <section class="dc-panel dc-result-panel">
         <div class="dc-result-head">
-          <h2>实时执行报告</h2>
+          <h2>本轮执行报告</h2>
           <div v-if="runSummary" class="dc-result-meta">
             <span class="dc-status-tag" :class="runSummary.outStatus === 'READY_FOR_REVIEW' ? 'is-ok' : 'is-warn'">
-              {{ runSummary.outStatus === 'READY_FOR_REVIEW' ? 'READY_FOR_REVIEW · 可交复核' : 'NEEDS_EVIDENCE · 缺项拦截' }}
+              {{
+                runSummary.outStatus === 'READY_FOR_REVIEW'
+                  ? 'READY_FOR_REVIEW · 可交复核'
+                  : 'NEEDS_EVIDENCE · 缺项拦截'
+              }}
             </span>
-            <span class="dc-elapsed">总耗时 {{ runSummary.elapsed.toFixed(2) }} s · 经过 {{ runSummary.steps.length }} 个节点</span>
+            <span class="dc-elapsed"
+              >{{ runSummary.elapsed.toFixed(2) }} s · {{ runSummary.steps.length }} 个节点<template
+                v-if="runSummary.tokens !== null"
+              >
+                · {{ runSummary.tokens }} Token</template
+              ></span
+            >
           </div>
         </div>
 
@@ -458,9 +598,23 @@ async function runWorkflow(presetId = null) {
 
         <div v-else class="dc-empty-result">
           <AppIcon name="activity" :size="28" />
-          <strong>点击左侧任一演练场景即可启动</strong>
-          <p>先运行「依据齐全 · 本地规则」，再用「待补资料」展示缺项怎样被拦截。</p>
+          <strong>{{ canRun ? '选择质检场景开始核对' : '等待工作流引擎连接' }}</strong>
+          <p>本地规则生成复核清单，缺项拦截列出待补依据。两条分支均不调用大模型。</p>
         </div>
+        <details v-if="visibleReceipts.length" class="dc-verified" :open="health === 'offline'">
+          <summary>最近实测回执 · 公开样例</summary>
+          <div v-for="r in visibleReceipts" :key="r.runId">
+            <strong>{{ r.outStatus === 'READY_FOR_REVIEW' ? '可交复核' : '缺项拦截' }}</strong>
+            <span
+              >{{ new Date(r.finishedAt).toLocaleString('zh-CN', { hour12: false }) }} · {{ r.steps }} 节点<template
+                v-if="r.tokens != null"
+              >
+                · {{ r.tokens }} Token</template
+              ></span
+            >
+            <code>{{ r.runId }}</code>
+          </div>
+        </details>
       </section>
     </div>
   </section>
@@ -522,11 +676,51 @@ async function runWorkflow(presetId = null) {
   font-weight: 600;
 }
 
-.dc-badge.is-live i {
+.dc-health i {
   width: 7px;
   height: 7px;
   border-radius: 50%;
+  background: var(--mes-text-muted);
+}
+.dc-health[data-state='online'] i {
   background: var(--mes-success);
+}
+.dc-health[data-state='offline'] i {
+  background: var(--mes-warning);
+}
+.dc-notice,
+.dc-error {
+  padding: 9px 12px;
+  border: 1px solid var(--mes-border);
+  border-radius: var(--mes-radius);
+  color: var(--mes-text-secondary);
+  background: var(--mes-surface-muted);
+}
+.dc-verified {
+  margin-top: 14px;
+  border-top: 1px solid var(--mes-border);
+  padding-top: 12px;
+  font-size: 13px;
+}
+.dc-verified summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.dc-verified > div {
+  display: flex;
+  gap: 3px 14px;
+  align-items: baseline;
+  flex-wrap: wrap;
+  margin-top: 12px;
+}
+.dc-verified span,
+.dc-verified code {
+  color: var(--mes-text-secondary);
+}
+.dc-verified code {
+  width: 100%;
+  overflow-wrap: anywhere;
+  font-size: 11px;
 }
 
 .dc-badge.is-ok {
@@ -550,6 +744,10 @@ async function runWorkflow(presetId = null) {
   color: var(--mes-text-secondary);
   font-size: var(--mes-font-small);
   text-decoration: none;
+  background: var(--mes-surface);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
   transition: all 0.14s ease;
 }
 
@@ -605,12 +803,18 @@ async function runWorkflow(presetId = null) {
   margin-right: 4px;
 }
 
-.dc-legend .dot.is-run { background: var(--mes-primary); }
-.dc-legend .dot.is-ok { background: var(--mes-success); }
-.dc-legend .dot.is-err { background: var(--mes-warning); }
+.dc-legend .dot.is-run {
+  background: var(--mes-primary);
+}
+.dc-legend .dot.is-ok {
+  background: var(--mes-success);
+}
+.dc-legend .dot.is-err {
+  background: var(--mes-warning);
+}
 
 .dc-canvas-scroll {
-  overflow-x: auto;
+  container: workflow / inline-size;
   background:
     radial-gradient(color-mix(in srgb, var(--mes-border-strong) 45%, transparent) 1px, transparent 1px) 0 0 / 18px 18px,
     color-mix(in srgb, var(--mes-surface-muted) 45%, var(--mes-surface));
@@ -618,8 +822,9 @@ async function runWorkflow(presetId = null) {
 
 .dc-canvas-stage {
   position: relative;
-  width: 1438px;
-  height: 336px;
+  width: min(100%, 1650px);
+  aspect-ratio: 1438 / 336;
+  min-height: 248px;
   margin: 0 auto;
 }
 
@@ -635,7 +840,9 @@ async function runWorkflow(presetId = null) {
   fill: none;
   stroke: color-mix(in srgb, var(--mes-border-strong) 85%, transparent);
   stroke-width: 2;
-  transition: stroke 0.2s ease, opacity 0.2s ease;
+  transition:
+    stroke 0.2s ease,
+    opacity 0.2s ease;
 }
 
 .dc-edge-path.is-dashed {
@@ -666,7 +873,7 @@ async function runWorkflow(presetId = null) {
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  padding: 8px 10px;
+  padding: clamp(3px, 0.65cqw, 8px) clamp(3px, 0.65cqw, 10px);
   border: 1.5px solid var(--mes-border-strong);
   border-radius: var(--mes-radius);
   background: var(--mes-surface);
@@ -755,7 +962,7 @@ async function runWorkflow(presetId = null) {
 }
 
 .dc-node-title {
-  font-size: 12.5px;
+  font-size: clamp(11px, 1cqw, 14px);
   font-weight: 650;
   color: var(--mes-text);
   white-space: nowrap;
@@ -984,7 +1191,9 @@ async function runWorkflow(presetId = null) {
 }
 
 @keyframes dc-spin {
-  to { transform: rotate(360deg); }
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .dc-markdown h3 {
@@ -1092,5 +1301,59 @@ async function runWorkflow(presetId = null) {
   max-width: 44ch;
   font-size: 12.5px;
   line-height: 1.6;
+}
+@container workflow (min-width: 780px) and (max-width: 1180px) {
+  .dc-node-tag,
+  .dc-node-pill {
+    font-size: 9px;
+  }
+  .dc-node-pill {
+    padding: 0;
+  }
+}
+@container workflow (max-width: 779px) {
+  .dc-canvas-stage {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(126px, 1fr));
+    gap: 6px;
+    padding: 10px;
+    box-sizing: border-box;
+    height: auto;
+    min-height: 0;
+    aspect-ratio: auto;
+  }
+  .dc-edges-svg {
+    display: none;
+  }
+  .dc-node {
+    position: static;
+    width: 100% !important;
+    min-height: 49px;
+    height: auto !important;
+    padding: 6px 8px;
+  }
+  .dc-node-title {
+    font-size: 12px;
+  }
+}
+@media (max-width: 640px) {
+  .dc-header,
+  .dc-panel {
+    padding: 12px;
+  }
+  .dc-node-inspector,
+  .dc-canvas-bar {
+    padding: 8px 10px;
+  }
+  .dc-canvas-caption small {
+    display: none;
+  }
+  .dc-node-inspector {
+    overflow-wrap: anywhere;
+  }
+}
+.dc-error {
+  color: var(--mes-text-secondary);
+  background: var(--mes-surface-muted);
 }
 </style>

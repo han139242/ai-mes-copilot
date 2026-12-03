@@ -4,6 +4,8 @@
   min-width: 0;
 }
 .resource-workspace {
+  min-width: 0;
+  max-width: 100%;
   overflow: hidden;
   border: 1px solid var(--mes-border);
   border-radius: var(--mes-radius);
@@ -828,20 +830,30 @@
     align-self: flex-end;
   }
   .resource-pagination {
-    align-items: flex-start;
+    align-items: stretch;
     flex-direction: column;
+    gap: 10px;
+    padding: 12px;
   }
   .resource-pagination :deep(.el-pagination) {
     width: 100%;
+    max-width: 100%;
     flex-wrap: wrap;
     justify-content: center;
-    gap: 10px 8px;
+    gap: 8px 6px;
   }
   .resource-pagination :deep(.el-pagination__sizes),
   .resource-pagination :deep(.el-pagination__jump) {
     min-width: 0;
-    flex: 0 0 calc(50% - 4px);
+    max-width: 100%;
+    flex: 0 1 auto;
     margin: 0;
+  }
+  .resource-pagination :deep(.el-pagination__sizes .el-select) {
+    width: 104px;
+  }
+  .resource-pagination :deep(.el-pagination__jump .el-input) {
+    width: 48px;
   }
   .resource-pagination :deep(.el-pagination__sizes) {
     order: 0;

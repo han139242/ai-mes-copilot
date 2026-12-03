@@ -552,7 +552,16 @@ export default [
         detailCount: 'zero',
         path: (row) => `/api/mfg/work-order/generate/${row.planId}`,
         visible: (row) => row.status === 'RELEASED',
-        fields: [field('remark', { type: 'textarea' })],
+        description: '已有组件从指定半成品仓供给时，请选择库存足以覆盖本级组件需求的仓库。留空则按原计划备料。',
+        fields: [
+          field('componentStockWarehouseId', {
+            label: '组件供给半成品仓（选填）',
+            type: 'reference',
+            reference: 'wms-warehouse',
+            optionFilter: ({ row }) => row?.status === 'ENABLE' && ['SEMI', 'SEMI_FINISHED'].includes(row.warehouseType),
+          }),
+          field('remark', { type: 'textarea' }),
+        ],
       },
       {
         key: 'view-work-orders',
@@ -582,7 +591,7 @@ export default [
     batchDelete: true,
     compactFixedColumns: true,
     selectionOnlyHighlight: true,
-    actionColumnWidth: 132,
+    actionColumnWidth: 176,
     domain: 'mfg',
     route: 'mfg/work-orders',
     title: '生产工单',

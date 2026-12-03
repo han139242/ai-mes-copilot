@@ -412,31 +412,40 @@ onBeforeUnmount(() => {
 .dock-trigger {
   position: fixed;
   z-index: var(--mes-z-dock);
-  right: var(--mes-space-5);
-  bottom: max(var(--mes-space-4), env(safe-area-inset-bottom));
+  right: 14px;
+  bottom: max(12px, env(safe-area-inset-bottom));
   display: inline-flex;
-  min-height: 40px;
+  min-height: 36px;
   align-items: center;
   justify-content: center;
-  gap: var(--mes-space-2);
-  padding: 0 14px;
+  gap: 6px;
+  padding: 0 12px;
   color: var(--mes-primary);
   font: inherit;
   font-size: var(--mes-font-label);
   font-weight: 600;
   border: 1px solid var(--mes-primary-border);
   border-radius: var(--mes-radius-pill);
-  background: var(--mes-surface-elevated);
-  box-shadow: var(--mes-shadow-xs);
+  background: color-mix(in srgb, var(--mes-surface-elevated) 92%, transparent);
+  backdrop-filter: blur(8px);
+  box-shadow: var(--mes-shadow-sm);
   cursor: pointer;
-  transition: background-color var(--mes-duration-fast) var(--mes-ease-standard);
+  transition:
+    background-color var(--mes-duration-fast) var(--mes-ease-standard),
+    border-color var(--mes-duration-fast) var(--mes-ease-standard),
+    transform var(--mes-duration-fast) var(--mes-ease-standard),
+    box-shadow var(--mes-duration-fast) var(--mes-ease-standard);
 }
 
 .dock-trigger:hover {
+  border-color: var(--mes-primary);
   background: var(--mes-primary-soft);
+  box-shadow: var(--mes-shadow-md);
+  transform: translateY(-1px);
 }
 .dock-trigger:active {
   background: var(--mes-primary-soft-hover);
+  transform: translateY(0);
 }
 .dock-key {
   padding-inline: var(--mes-space-1);
@@ -861,6 +870,12 @@ onBeforeUnmount(() => {
     pointer-events: auto;
   }
   .is-side-docked .dock-pin {
+    display: none;
+  }
+}
+
+@media (max-width: 1279px) {
+  .dock-key {
     display: none;
   }
 }

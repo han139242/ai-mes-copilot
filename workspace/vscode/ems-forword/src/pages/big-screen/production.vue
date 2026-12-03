@@ -4,11 +4,20 @@ import dayjs from 'dayjs';
 import { useRouter } from 'vue-router';
 import AppIcon from '@/components/common/AppIcon.vue';
 import MesChart from '@/components/chart/MesChart.vue';
-import { getDashboardSummary, getEquipmentStatus, getProductionTrend, getQualityStatistics } from '@/api/dashboard';
+import {
+  getDashboardSummary,
+  getEquipmentStatus,
+  getProductionTrend,
+  getQualityClosure,
+  getQualityStatistics,
+} from '@/api/dashboard';
 import { getResourcePage } from '@/api/resource';
+import { operationsEnabled } from '@/config/operations';
+import { useCourseLive } from '@/utils/course-live';
 import { createDashboardPreview } from '@/config/dashboard-preview';
 import { appShortName } from '@/config/branding';
 import { isFrameworkPreview } from '@/utils/auth';
+import { firstAccessiblePath } from '@/config/navigation';
 import { hasPermission } from '@/utils/permission';
 import { productionScreenLayout } from '@/utils/production-screen-layout';
 import { getChartThemeTokens } from '@/utils/chart-theme';
@@ -48,6 +57,27 @@ const loading = ref(false);
 const fullscreenActive = ref(false);
 const loadError = ref('');
 const failedDataCount = ref(0);
+const sourceLabels = {
+  summary: '生产汇总',
+  trend: '生产趋势',
+  quality: '质量统计',
+  equipment: '设备状态',
+  schedule: '生产排期',
+  closure: '质量闭环',
+};
+const lastReadAt = ref({});
+const failedSources = ref([]);
+function hasRead(source) {
+  if (previewMode) {
+    return true;
+  }
+  const read = lastReadAt.value[source];
+  if (!read) {
+    return false;
+  }
+  return source === 'equipment' || source === 'schedule' || read.day === currentFactoryDay.value;
+}
+const missingText = computed(() => (loading.value ? '正在读取' : '数据未取得'));
 const summary = ref({});
 const trend = ref([]);
 const quality = ref({});
@@ -56,6 +86,7 @@ const equipment = ref({});
 const schedulePlans = ref([]);
 const productionLines = ref([]);
 const pendingProductionOrderCount = ref(0);
+const pendingOrders = ref([]);
 const scheduleError = ref('');
 const scheduleExpanded = ref(false);
 const scheduleDialog = ref(null);
@@ -66,6 +97,156 @@ const SCHEDULE_BAR_GAP_PERCENT = 0.45;
 // 时钟每秒更新，业务数据每60秒更新；离开页面时必须清理。
 let clockTimer;
 let refreshTimer;
+let liveRefreshTimer;
+let liveRefreshPending = false;
+let screenDisposed = false;
+const appliedEventId = ref('');
+const reportReceipt = ref(null);
+const pendingReports = new Map();
+const seenReportIds = new Set();
+let lastQuantitySnapshot = null;
+let beforeReports = null;
+let connectionEpoch = 0;
+const factoryDay = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Asia/Shanghai',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
+const factoryTime = new Intl.DateTimeFormat('zh-CN', {
+  timeZone: 'Asia/Shanghai',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hour12: false,
+});
+const currentFactoryDay = computed(() => factoryDay.format(now.value.toDate()));
+const visibleReceipt = computed(() =>
+  reportReceipt.value?.day === currentFactoryDay.value ? reportReceipt.value : null,
+);
+const reconciledEvent = computed(() =>
+  courseLiveEvent.value?.eventId === appliedEventId.value ? courseLiveEvent.value : null,
+);
+const reconciledLabels = {
+  'quality-changed': '质检已同步',
+  'equipment-changed': '设备状态已同步',
+  'report-approved': '报工已同步',
+};
+function metricEvent(kpi) {
+  if (kpi.production) {
+    return visibleReceipt.value?.eventId || '';
+  }
+  return kpi.source === 'equipment' && reconciledEvent.value?.type === 'equipment-changed' ? appliedEventId.value : '';
+}
+
+const {
+  state: courseLiveState,
+  instance: courseLiveInstance,
+  event: courseLiveEvent,
+  start: startCourseLive,
+  stop: stopCourseLive,
+} = useCourseLive({
+  onEvent: queueCourseRefresh,
+  onReconnect: () => {
+    connectionEpoch++;
+    lastQuantitySnapshot = null;
+    beforeReports = null;
+    pendingReports.clear();
+    reportReceipt.value = null;
+    queueCourseRefresh();
+  },
+});
+
+function queueCourseRefresh(message) {
+  if (screenDisposed) {
+    return;
+  }
+  if (message?.type === 'report-approved') {
+    if (!message.eventId || seenReportIds.has(message.eventId)) {
+      return;
+    }
+    seenReportIds.add(message.eventId);
+    if (seenReportIds.size > 256) {
+      seenReportIds.delete(seenReportIds.values().next().value);
+    }
+    if (pendingReports.size === 0) {
+      beforeReports = lastQuantitySnapshot;
+    }
+    pendingReports.set(message.eventId, message);
+  }
+  liveRefreshPending = true;
+  if (loading.value) {
+    return;
+  }
+  window.clearTimeout(liveRefreshTimer);
+  liveRefreshTimer = window.setTimeout(() => {
+    if (!screenDisposed && liveRefreshPending) {
+      loadData();
+    }
+  }, 250);
+}
+
+// A push only requests a refresh. The two successful production summaries supply the quantities.
+function applyQuantitySnapshot(result, dayAtRequest, epoch, reportIds) {
+  if (screenDisposed || epoch !== connectionEpoch) {
+    return;
+  }
+  const raw = result.value?.data?.todayQualifiedQuantity;
+  if (result.status !== 'fulfilled' || raw == null || raw === '' || !Number.isFinite(Number(raw))) {
+    // A later successful poll cannot explain an increase across an unreadable interval.
+    lastQuantitySnapshot = beforeReports = null;
+    pendingReports.clear();
+    reportReceipt.value = null;
+    return;
+  }
+  const readAt = new Date();
+  const day = factoryDay.format(readAt);
+  if (day !== dayAtRequest) {
+    lastQuantitySnapshot = null;
+    beforeReports = null;
+    pendingReports.clear();
+    reportReceipt.value = null;
+    return;
+  }
+  const current = { day, quantity: Number(raw), readAt: readAt.valueOf() };
+  lastQuantitySnapshot = current;
+  if (reportReceipt.value && (reportReceipt.value.day !== day || reportReceipt.value.after !== current.quantity)) {
+    reportReceipt.value = null;
+  }
+  // A new arrival while requests were in flight gets a fresh read covering the entire burst.
+  if (!reportIds.length || reportIds.length !== pendingReports.size) {
+    return;
+  }
+  const reports = [...pendingReports.values()];
+  const before = beforeReports;
+  pendingReports.clear();
+  beforeReports = null;
+  reportReceipt.value = null;
+  if (
+    !before ||
+    before.day !== day ||
+    reports.some((event) => {
+      const timestamp = Date.parse(event.recordedAt);
+      return !Number.isFinite(timestamp) || factoryDay.format(timestamp) !== day || timestamp < before.readAt;
+    })
+  ) {
+    return;
+  }
+  const delta = Math.round((current.quantity - before.quantity) * 10000) / 10000;
+  if (!delta) {
+    return;
+  }
+  reportReceipt.value = {
+    day,
+    before: before.quantity,
+    after: current.quantity,
+    signedDelta: delta > 0 ? `+${formatNumber(delta)}` : formatNumber(delta),
+    delta,
+    count: reports.length,
+    eventId: reports[reports.length - 1].eventId,
+    checkedAt: factoryTime.format(readAt),
+  };
+}
 
 // 后端状态编码在大屏中转换为中文标签和CSS色调。
 const scheduleStatusMeta = {
@@ -106,10 +287,10 @@ const syncText = computed(() => {
   if (previewMode) {
     return '界面预览';
   }
-  if (loading.value && !lastUpdated.value) {
-    return '正在连接数据';
+  if (loading.value) {
+    return lastUpdated.value ? '正在刷新' : '正在连接数据';
   }
-  if (failedDataCount.value === 4) {
+  if (failedDataCount.value === 6) {
     return '数据连接失败';
   }
   if (failedDataCount.value > 0) {
@@ -117,6 +298,9 @@ const syncText = computed(() => {
   }
   if (scheduleError.value) {
     return '排期数据未更新';
+  }
+  if (operationsEnabled && !previewMode && lastUpdated.value) {
+    return courseLiveState.value === 'connected' ? '实时更新' : '每 60 秒刷新';
   }
   return lastUpdated.value ? '数据已同步' : '等待同步数据';
 });
@@ -179,6 +363,7 @@ const trendRows = computed(() =>
 );
 // 判断七日趋势中是否至少有一天存在产量数据。
 const hasTrendData = computed(() => trendRows.value.some((item) => item.output > 0));
+const trendPeak = computed(() => Math.max(1, ...trendRows.value.map((item) => item.output)));
 // 汇总七日总报工产量。
 const sevenDayOutput = computed(() => trendRows.value.reduce((total, item) => total + item.output, 0));
 const sevenDayQualified = computed(() =>
@@ -231,11 +416,15 @@ const scheduledLineCount = computed(() => new Set(scheduleRows.value.map((item) 
 const scheduledQuantity = computed(() =>
   scheduleRows.value.reduce((total, item) => total + Number(item.plannedQuantity || 0), 0),
 );
-const scheduleSummaryText = computed(() =>
-  scheduleRows.value.length
-    ? `${scheduledLineCount.value} 条产线 · ${scheduleRows.value.length} 项计划 · ${formatNumber(scheduledQuantity.value)} 件`
-    : '当前窗口暂无生产计划',
-);
+const scheduleSummaryText = computed(() => {
+  if (!hasRead('schedule')) {
+    return missingText.value;
+  }
+  if (!scheduleRows.value.length) {
+    return '当前窗口暂无生产计划';
+  }
+  return `${scheduledLineCount.value} 条产线 · ${scheduleRows.value.length} 项计划 · ${formatNumber(scheduledQuantity.value)} 件`;
+});
 function layoutLinePlans(plans) {
   const layoutPlans = [...plans]
     .sort((left, right) => dayjs(left.plannedStartTime).valueOf() - dayjs(right.plannedStartTime).valueOf())
@@ -432,56 +621,77 @@ const scheduleRangeLabel = computed(() => {
 });
 
 // 将原始统计组织成模板可循环渲染的KPI、生产状态、设备状态和风险项结构。
-const kpis = computed(() => [
-  {
-    label: '在制生产订单',
-    value: formatNumber(summary.value.activeProductionOrderCount ?? summary.value.productionOrderCount),
-    unit: '单',
-    description: '已下达或正在生产',
-    icon: 'clipboard',
-    tone: 'blue',
-  },
-  {
-    label: '在制生产工单',
-    value: formatNumber(summary.value.activeWorkOrderCount ?? summary.value.workOrderCount),
-    unit: '单',
-    description: '待开工或正在执行',
-    icon: 'package',
-    tone: 'amber',
-  },
-  {
-    label: '今日报工产量',
-    value: formatNumber(todayOutput.value),
-    unit: '件',
-    description: `合格 ${formatNumber(todayQualified.value)} / 不良 ${formatNumber(todayDefect.value)}`,
-    icon: 'factory',
-    tone: 'cyan',
-  },
-  {
-    label: '今日报工合格率',
-    value: formatPercent(reportPassRate.value),
-    unit: reportPassRate.value === null ? '' : '%',
-    description: '按今日报工数量计算',
-    icon: 'shield-check',
-    tone: 'green',
-  },
-  {
-    label: '运行设备',
-    value: formatNumber(equipment.value.running),
-    unit: '台',
-    description: `设备总计 ${formatNumber(equipmentTotal.value)} 台`,
-    icon: 'wrench',
-    tone: 'steel',
-  },
-  {
-    label: '待排生产订单',
-    value: formatNumber(pendingProductionOrderCount.value),
-    unit: '单',
-    description: '等待生成正式生产计划',
-    icon: 'calendar',
-    tone: 'amber',
-  },
-]);
+const kpis = computed(() =>
+  [
+    {
+      label: '在制生产订单',
+      source: 'summary',
+      value: formatNumber(summary.value.activeProductionOrderCount ?? summary.value.productionOrderCount),
+      unit: '单',
+      description: '已下达或正在生产',
+      icon: 'clipboard',
+      tone: 'blue',
+    },
+    {
+      label: '在制生产工单',
+      source: 'summary',
+      value: formatNumber(summary.value.activeWorkOrderCount ?? summary.value.workOrderCount),
+      unit: '单',
+      description: '待开工或正在执行',
+      icon: 'package',
+      tone: 'amber',
+    },
+    {
+      label: '今日报工产量',
+      source: 'summary',
+      production: true,
+      value: formatNumber(todayOutput.value),
+      unit: '件',
+      description: `合格 ${formatNumber(todayQualified.value)} / 不良 ${formatNumber(todayDefect.value)}`,
+      icon: 'factory',
+      tone: 'cyan',
+    },
+    {
+      label: '今日报工合格率',
+      source: 'summary',
+      value: reportPassRate.value === null ? '暂无报工' : formatPercent(reportPassRate.value),
+      textValue: reportPassRate.value === null,
+      unit: reportPassRate.value === null ? '' : '%',
+      description: reportPassRate.value === null ? '有报工产量后计算' : '合格数量 ÷ 报工总量',
+      icon: 'shield-check',
+      tone: 'green',
+    },
+    {
+      label: '运行设备',
+      source: 'equipment',
+      value: formatNumber(equipment.value.running),
+      unit: '台',
+      description: `设备总计 ${formatNumber(equipmentTotal.value)} 台`,
+      icon: 'wrench',
+      tone: 'steel',
+    },
+    {
+      label: '待排生产订单',
+      source: 'schedule',
+      value: formatNumber(pendingProductionOrderCount.value),
+      unit: '单',
+      description: '等待生成正式生产计划',
+      icon: 'calendar',
+      tone: 'amber',
+    },
+  ].map((metric) => {
+    if (!hasRead(metric.source)) {
+      return { ...metric, value: '—', unit: '', description: missingText.value, pending: true };
+    }
+    if (metric.source === 'schedule' && pendingProductionOrderCount.value == null) {
+      return { ...metric, value: '—', unit: '', description: '生产订单未取得', pending: true };
+    }
+    if (failedSources.value.includes(metric.source)) {
+      return { ...metric, description: `上次读取 ${lastReadAt.value[metric.source].time}`, stale: true };
+    }
+    return metric;
+  }),
+);
 
 // 把设备状态对象转换为模板可循环的五类状态数组。
 const equipmentItems = computed(() => [
@@ -493,48 +703,59 @@ const equipmentItems = computed(() => [
 ]);
 
 // 将计划、设备、库存和不良数据整理为可点击的风险关注事项。
-const attentionItems = computed(() => [
-  {
-    label: '待排生产订单',
-    value: pendingProductionOrderCount.value,
-    note: pendingProductionOrderCount.value > 0 ? '新建订单尚未生成正式生产计划' : '当前没有待排生产订单',
-    icon: 'clipboard',
-    tone: pendingProductionOrderCount.value > 0 ? 'warning' : 'normal',
-    path: '/mfg/production-orders',
-  },
-  {
-    label: '故障设备',
-    value: faultCount.value,
-    note: faultCount.value > 0 ? '需要设备人员优先处理' : '当前没有故障设备',
-    icon: 'wrench',
-    tone: faultCount.value > 0 ? 'danger' : 'normal',
-    path: '/eam/equipment',
-  },
-  {
-    label: '补货预警',
-    value: warningCount.value,
-    note: warningCount.value > 0 ? '需要仓储人员确认补货' : '当前没有待处理补货建议',
-    icon: 'warehouse',
-    tone: warningCount.value > 0 ? 'warning' : 'normal',
-    path: '/wms/replenishment',
-  },
-  {
-    label: '今日不良报工',
-    value: todayDefect.value,
-    note: todayDefect.value > 0 ? '建议进入报工明细复核原因' : '今日暂无不良报工记录',
-    icon: 'alert',
-    tone: todayDefect.value > 0 ? 'warning' : 'normal',
-    path: '/mfg/work-reports',
-  },
-  {
-    label: '不合格品处理',
-    value: openNonconformingCount.value,
-    note: openNonconformingCount.value > 0 ? '仍有不合格品处理单等待完成处置' : '当前没有待处理不合格品',
-    icon: 'alert',
-    tone: openNonconformingCount.value > 0 ? 'danger' : 'normal',
-    path: '/qms/nonconforming-orders',
-  },
-]);
+const attentionItems = computed(() =>
+  [
+    {
+      label: '待排生产订单',
+      source: 'schedule',
+      value: pendingProductionOrderCount.value,
+      note: pendingProductionOrderCount.value > 0 ? '新建订单尚未生成正式生产计划' : '当前没有待排生产订单',
+      icon: 'clipboard',
+      tone: pendingProductionOrderCount.value > 0 ? 'warning' : 'normal',
+      path: '/mfg/production-orders',
+    },
+    {
+      label: '故障设备',
+      source: 'summary',
+      value: faultCount.value,
+      note: faultCount.value > 0 ? '需要设备人员优先处理' : '当前没有故障设备',
+      icon: 'wrench',
+      tone: faultCount.value > 0 ? 'danger' : 'normal',
+      path: '/eam/equipment',
+    },
+    {
+      label: '补货预警',
+      source: 'summary',
+      value: warningCount.value,
+      note: warningCount.value > 0 ? '需要仓储人员确认补货' : '当前没有待处理补货建议',
+      icon: 'warehouse',
+      tone: warningCount.value > 0 ? 'warning' : 'normal',
+      path: '/wms/replenishment',
+    },
+    {
+      label: '今日不良报工',
+      source: 'summary',
+      value: todayDefect.value,
+      note: todayDefect.value > 0 ? '建议进入报工明细复核原因' : '今日暂无不良报工记录',
+      icon: 'alert',
+      tone: todayDefect.value > 0 ? 'warning' : 'normal',
+      path: '/mfg/work-reports',
+    },
+    {
+      label: '不合格品处理',
+      source: 'closure',
+      value: openNonconformingCount.value,
+      note: openNonconformingCount.value > 0 ? '仍有不合格品处理单等待完成处置' : '当前没有待处理不合格品',
+      icon: 'alert',
+      tone: openNonconformingCount.value > 0 ? 'danger' : 'normal',
+      path: '/qms/nonconforming-orders',
+    },
+  ].map((item) =>
+    hasRead(item.source) && item.value != null
+      ? { ...item, count: formatNumber(item.value) }
+      : { ...item, count: '—', note: missingText.value, tone: 'normal' },
+  ),
+);
 
 // 生产趋势图同时使用柱状图展示产量、折线图展示合格率，并使用双Y轴。
 const screenChartTheme = computed(() => {
@@ -621,9 +842,9 @@ const trendOption = computed(() => {
   };
 });
 
-// 将数量转换为中文千分位格式，并最多保留一位小数。
+const quantityFormat = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 4 });
 function formatNumber(value) {
-  return new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 1 }).format(Number(value || 0));
+  return quantityFormat.format(Number(value || 0));
 }
 
 // 将合格率格式化为一位小数，空值显示占位符。
@@ -758,9 +979,14 @@ async function loadProductionSchedule() {
       .filter((plan) => plan.status !== 'CLOSED' && plan.productionOrderId != null)
       .map((plan) => String(plan.productionOrderId)),
   );
-  const pendingOrderCount = orderRecords.filter(
-    (order) => order.status === 'DRAFT' && !activePlanOrderIds.has(String(order.productionOrderId)),
-  ).length;
+  const unscheduledOrders = orderRecords
+    .filter((order) => order.status === 'DRAFT' && !activePlanOrderIds.has(String(order.productionOrderId)))
+    .sort(
+      (left, right) =>
+        String(left.deliveryDate || '9999').localeCompare(String(right.deliveryDate || '9999')) ||
+        String(left.productionOrderNo).localeCompare(String(right.productionOrderNo)),
+    );
+  const pendingOrderCount = orderResult.status === 'fulfilled' ? unscheduledOrders.length : null;
   const lines = new Map(optionalRecords(lineResult).map((item) => [String(item.lineId), item]));
   const stationCounts = new Map();
   optionalRecords(stationResult).forEach((station) => {
@@ -801,31 +1027,19 @@ async function loadProductionSchedule() {
       ]),
     ).values(),
   ];
-  return { plans: mappedPlans, lines: mappedLines.length ? mappedLines : fallbackLines, pendingOrderCount };
-}
-
-// 读取全部不合格处理单统计待处理数，并保留近7日关闭率供质量卡片展示。
-async function loadQualityClosure() {
-  const result = await getResourcePage('/api/qms/nonconforming-order', { current: 1, size: 200 });
-  const allRecords = pageRecords(result);
-  const start = now.value.subtract(6, 'day').startOf('day');
-  const end = now.value.endOf('day');
-  const records = allRecords.filter((item) => {
-    const createdTime = dayjs(item.createdTime);
-    return createdTime.isValid() && !createdTime.isBefore(start) && !createdTime.isAfter(end);
-  });
-  const closed = records.filter((item) => item.status === 'CLOSED').length;
   return {
-    total: records.length,
-    closed,
-    rate: records.length ? Number(((closed / records.length) * 100).toFixed(2)) : null,
-    openCount: allRecords.filter((item) => item.status !== 'CLOSED').length,
+    plans: mappedPlans,
+    lines: mappedLines.length ? mappedLines : fallbackLines,
+    pendingOrderCount,
+    pendingOrders: unscheduledOrders.slice(0, 4),
   };
 }
 
 // 打开大屏中的生产排期展开弹窗。
 async function openSchedule() {
-  if (scheduleExpanded.value) return;
+  if (scheduleExpanded.value) {
+    return;
+  }
   scheduleReturnFocus = document.activeElement;
   scheduleExpanded.value = true;
   await nextTick();
@@ -836,7 +1050,9 @@ async function openSchedule() {
 async function closeSchedule() {
   scheduleExpanded.value = false;
   await nextTick();
-  if (scheduleReturnFocus?.isConnected) scheduleReturnFocus.focus();
+  if (scheduleReturnFocus?.isConnected) {
+    scheduleReturnFocus.focus();
+  }
 }
 
 // 关闭弹窗后跳转到完整生产计划管理页面。
@@ -892,7 +1108,10 @@ async function toggleFullscreen() {
 
 // 退出大屏并返回普通首页工作台。
 async function exitBigScreen() {
-  await openModule('/dashboard');
+  if (document.fullscreenElement) {
+    await document.exitFullscreen?.().catch(() => {});
+  }
+  await openModule(firstAccessiblePath('/dashboard'));
 }
 
 // 统一封装大屏各业务入口的Vue Router跳转。
@@ -934,6 +1153,13 @@ function derivePreviewLines(schedule) {
   return [...grouped.values()];
 }
 
+function completedReadMessage(labels) {
+  if (labels.length === 6) {
+    return lastUpdated.value ? '看板数据连接失败，当前保留上次成功数据' : '看板数据连接失败，请检查服务后重新加载';
+  }
+  return labels.length ? `${labels.join('、')}未能刷新，其余数据已更新。` : '';
+}
+
 // 并行刷新生产、趋势、质量、设备和排期数据，并保留成功接口的结果。
 async function loadData() {
   // 防止定时刷新和手工刷新重叠发送；预览模式直接使用本地演示数据。
@@ -947,8 +1173,11 @@ async function loadData() {
   }
 
   loading.value = true;
-  loadError.value = '';
-  scheduleError.value = '';
+  const refreshEvent = courseLiveEvent.value;
+  const requestedDay = factoryDay.format(new Date());
+  const epoch = connectionEpoch;
+  const reportIds = [...pendingReports.keys()];
+  liveRefreshPending = false;
   const params = {
     beginDate: dayjs().subtract(6, 'day').format('YYYY-MM-DD'),
     endDate: dayjs().format('YYYY-MM-DD'),
@@ -962,54 +1191,71 @@ async function loadData() {
       getQualityStatistics(params),
       getEquipmentStatus(),
       loadProductionSchedule(),
-      loadQualityClosure(),
+      getQualityClosure(params),
     ]);
+    if (screenDisposed) {
+      return;
+    }
+    if (operationsEnabled) {
+      applyQuantitySnapshot(results[0], requestedDay, epoch, reportIds);
+    }
     const dashboardResults = results.slice(0, 4);
     const [, , , , scheduleResult, qualityClosureResult] = results;
     const targets = [summary, trend, quality, equipment];
-    const labels = ['生产汇总', '生产趋势', '质量统计', '设备状态'];
-    const failedLabels = [];
-    let successCount = 0;
+    const sourceKeys = Object.keys(sourceLabels);
+    const readTime = dayjs();
+    failedSources.value = sourceKeys.filter((key, i) => results[i].status === 'rejected');
+    const readStamp = { day: factoryDay.format(readTime.toDate()), time: readTime.format('HH:mm:ss') };
+    results.forEach((result, i) => {
+      if (result.status === 'fulfilled') {
+        lastReadAt.value[sourceKeys[i]] = readStamp;
+      }
+    });
+    const failedLabels = failedSources.value.map((key) => sourceLabels[key]);
 
     dashboardResults.forEach((result, index) => {
       if (result.status === 'fulfilled') {
         targets[index].value = result.value.data ?? (index === 1 ? [] : {});
-        successCount += 1;
-      } else {
-        failedLabels.push(labels[index]);
       }
     });
 
     if (scheduleResult.status === 'fulfilled') {
+      scheduleError.value = '';
       schedulePlans.value = scheduleResult.value.plans;
       productionLines.value = scheduleResult.value.lines;
       pendingProductionOrderCount.value = scheduleResult.value.pendingOrderCount;
+      pendingOrders.value = scheduleResult.value.pendingOrders;
     } else {
       scheduleError.value =
         scheduleResult.reason?.displayMessage || scheduleResult.reason?.message || '生产排期暂未更新';
     }
 
-    qualityClosure.value =
-      qualityClosureResult.status === 'fulfilled'
-        ? qualityClosureResult.value
-        : { total: 0, closed: 0, rate: null, openCount: 0 };
+    if (qualityClosureResult.status === 'fulfilled') {
+      qualityClosure.value = qualityClosureResult.value.data;
+    }
+    const eventReads = {
+      'equipment-changed': [results[3]],
+      'quality-changed': [results[2], qualityClosureResult],
+      'report-approved': [results[0], results[1]],
+    }[refreshEvent?.type];
+    if (eventReads?.every((result) => result.status === 'fulfilled')) {
+      appliedEventId.value = refreshEvent.eventId;
+    }
 
     failedDataCount.value = failedLabels.length;
-    if (successCount > 0) {
-      lastUpdated.value = dayjs();
+    if (failedLabels.length < results.length) {
+      lastUpdated.value = readTime;
     }
-    if (failedLabels.length === 4) {
-      loadError.value = lastUpdated.value
-        ? '看板数据连接失败，当前保留上次成功数据'
-        : '看板数据连接失败，请检查服务后重新加载';
-    } else if (failedLabels.length > 0) {
-      loadError.value = `${failedLabels.join('、')}暂未更新，其他数据已同步`;
-    }
+    loadError.value = completedReadMessage(failedLabels);
   } catch (error) {
-    failedDataCount.value = 4;
+    failedDataCount.value = 6;
+    failedSources.value = Object.keys(sourceLabels);
     loadError.value = error.displayMessage || error.message || '大屏数据加载失败';
   } finally {
     loading.value = false;
+    if (liveRefreshPending && !screenDisposed) {
+      queueCourseRefresh();
+    }
   }
 }
 
@@ -1022,6 +1268,9 @@ onMounted(() => {
     now.value = dayjs();
   }, 1000);
   refreshTimer = window.setInterval(loadData, 60000);
+  if (operationsEnabled && !previewMode) {
+    startCourseLive();
+  }
   window.addEventListener('resize', updateScale);
   window.addEventListener('keydown', handleScreenKeydown);
   document.addEventListener('fullscreenchange', handleFullscreenChange);
@@ -1030,6 +1279,9 @@ onMounted(() => {
 
 // 卸载时清除定时器和所有事件监听，防止离开大屏后继续运行。
 onBeforeUnmount(() => {
+  screenDisposed = true;
+  stopCourseLive();
+  window.clearTimeout(liveRefreshTimer);
   // 清除全部定时器和事件监听，避免退出大屏后后台继续请求和计算。
   window.clearInterval(clockTimer);
   window.clearInterval(refreshTimer);
@@ -1042,30 +1294,97 @@ onBeforeUnmount(() => {
 
 <template>
   <!-- stage内部始终按1920x1080布局，外层页面只负责缩放；各数据区由computed结构循环渲染。 -->
-  <div class="big-screen-page" :data-screen-mode="screenMode">
+  <div
+    class="big-screen-page"
+    :data-screen-mode="screenMode"
+    :data-live-instance="courseLiveInstance"
+    :data-live-event="appliedEventId"
+    :data-qualified-quantity="todayQualified"
+  >
     <div class="screen-mobile-toolbar" :inert="scheduleExpanded">
       <div>
         <strong>生产概况</strong>
-        <span role="status">{{ syncText }}<template v-if="lastUpdated"> · {{ updateText }}</template></span>
+        <span role="status"
+          >{{ syncText }}<template v-if="lastUpdated"> · {{ updateText }}</template></span
+        >
       </div>
       <div class="screen-mobile-toolbar-actions">
         <button type="button" @click="toggleScreenMode">{{ screenMode === 'dark' ? '浅色' : '深色' }}</button>
+        <button
+          v-if="operationsEnabled && !previewMode && hasPermission('dashboard:summary:view')"
+          type="button"
+          @click="router.push('/mfg/shift-output')"
+        >
+          班次生产看板
+        </button>
         <button type="button" @click="exitBigScreen">返回首页</button>
       </div>
     </div>
     <section class="screen-mobile-metrics" aria-label="生产关键指标" :inert="scheduleExpanded">
+      <p v-if="loadError" class="mobile-data-error" role="alert"><AppIcon name="alert" :size="16" />{{ loadError }}</p>
       <dl>
         <div v-for="kpi in kpis" :key="kpi.label">
           <dt>{{ kpi.label }}</dt>
-          <dd>{{ lastUpdated ? kpi.value : '—' }}<small v-if="lastUpdated">{{ kpi.unit }}</small></dd>
+          <dd :class="{ 'text-metric': kpi.textValue }">
+            {{ kpi.value }}<small v-if="kpi.unit">{{ kpi.unit }}</small>
+          </dd>
+          <span v-if="kpi.pending || kpi.stale" class="mobile-read-state">{{ kpi.description }}</span>
         </div>
       </dl>
+      <p
+        v-if="visibleReceipt"
+        class="mobile-report-receipt"
+        :data-change="Math.sign(visibleReceipt.delta)"
+        role="status"
+      >
+        <strong>合格产量 {{ visibleReceipt.signedDelta }} 件</strong>
+        <span
+          >{{ visibleReceipt.count > 1 ? '合并复核' : '报工后复核' }} {{ formatNumber(visibleReceipt.before) }} →
+          {{ formatNumber(visibleReceipt.after) }} 件</span
+        >
+        <small>{{ visibleReceipt.count }} 条报工推送 · 数据 {{ visibleReceipt.checkedAt }}</small>
+      </p>
+      <section class="mobile-trend" aria-labelledby="mobile-trend-title">
+        <header>
+          <h2 id="mobile-trend-title">近 7 日生产趋势</h2>
+          <span v-if="hasRead('trend')"
+            >合计 <b>{{ formatNumber(sevenDayOutput) }}</b> 件</span
+          >
+        </header>
+        <ol v-if="hasRead('trend') && hasTrendData" aria-label="每日生产件数">
+          <li
+            v-for="day in trendRows"
+            :key="day.dateLabel"
+            :aria-label="`${day.dateLabel}，${formatNumber(day.output)} 件`"
+          >
+            <b>{{ formatNumber(day.output) }}</b>
+            <span class="mobile-bar-track"><i :style="{ height: `${(day.output / trendPeak) * 100}%` }" /></span>
+            <small>{{ day.dateLabel }}</small>
+          </li>
+        </ol>
+        <p v-else>{{ hasRead('trend') ? '近 7 日暂无最终包装报工。' : missingText }}</p>
+      </section>
       <div class="screen-mobile-links">
-        <button type="button" :disabled="loading" @click="loadData">刷新数据</button>
-        <button v-if="hasPermission('mfg:production-plan:view')" type="button" @click="openModule('/mfg/production-plans')">
+        <button type="button" :disabled="loading" @click="loadData">
+          {{ loading ? '刷新中…' : loadError ? '重试刷新' : '刷新数据' }}
+        </button>
+        <button
+          v-if="!previewMode && hasPermission('mfg:work-report:view')"
+          type="button"
+          @click="openModule('/mfg/work-reports')"
+        >
+          生产报工
+        </button>
+        <button v-if="operationsEnabled && !previewMode" type="button" @click="openModule('/mfg/shopfloor')">
+          车间工位
+        </button>
+        <button
+          v-if="hasPermission('mfg:production-plan:view')"
+          type="button"
+          @click="openModule('/mfg/production-plans')"
+        >
           生产计划
         </button>
-        <span>横屏可查看完整图表</span>
       </div>
     </section>
     <div class="big-screen-stage" :class="{ 'is-schedule-expanded': scheduleExpanded }" :style="stageStyle">
@@ -1087,12 +1406,27 @@ onBeforeUnmount(() => {
 
         <div class="header-title">
           <strong>智能车间生产管控大屏</strong>
+          <span v-if="visibleReceipt" class="header-report-event">
+            {{ visibleReceipt.count }} 条报工推送 · 数据 {{ visibleReceipt.checkedAt }}
+          </span>
+          <span
+            v-else-if="reconciledEvent"
+            :key="reconciledEvent.eventId"
+            class="header-report-event live-metric-update"
+            :title="reconciledEvent.eventId"
+            >{{ reconciledLabels[reconciledEvent.type] }}</span
+          >
         </div>
 
         <div class="header-actions">
           <div
             class="update-status"
-            :class="{ 'has-error': loadError, 'is-preview': previewMode }"
+            :class="{
+              'has-error': loadError,
+              'is-preview': previewMode,
+              'is-updating': loading,
+              'is-polling': operationsEnabled && courseLiveState !== 'connected',
+            }"
             role="status"
             aria-live="polite"
           >
@@ -1121,6 +1455,7 @@ onBeforeUnmount(() => {
             type="button"
             title="刷新数据"
             aria-label="刷新数据"
+            :disabled="loading"
             :class="{ rotating: loading }"
             @click="loadData"
           >
@@ -1142,22 +1477,42 @@ onBeforeUnmount(() => {
         </div>
       </header>
 
-      <main class="screen-shell" :inert="scheduleExpanded">
+      <main class="screen-shell" :class="{ 'has-read-error': loadError }" :inert="scheduleExpanded">
         <div v-if="loadError" class="screen-error" role="alert">
           <AppIcon name="alert" :size="18" />
           <span>{{ loadError }}</span>
-          <button type="button" @click="loadData">重新加载</button>
+          <button type="button" :disabled="loading" @click="loadData">{{ loading ? '刷新中…' : '重试刷新' }}</button>
         </div>
 
         <section class="kpi-strip" aria-label="生产关键指标">
-          <article v-for="kpi in kpis" :key="kpi.label" class="kpi-card" :class="`is-${kpi.tone}`">
+          <article
+            v-for="kpi in kpis"
+            :key="kpi.label"
+            class="kpi-card"
+            :class="[`is-${kpi.tone}`, { 'has-report-receipt': kpi.production && visibleReceipt }]"
+          >
             <span class="kpi-icon"><AppIcon :name="kpi.icon" :size="34" :stroke-width="2.1" /></span>
             <div class="kpi-copy">
               <span>{{ kpi.label }}</span>
               <strong
-                >{{ kpi.value }}<small>{{ kpi.unit }}</small></strong
+                :key="metricEvent(kpi)"
+                :class="{ 'text-metric': kpi.textValue, 'live-metric-update': metricEvent(kpi) }"
+                >{{ kpi.value }}<small v-if="kpi.unit">{{ kpi.unit }}</small></strong
               >
-              <p>{{ kpi.description }}</p>
+              <p :class="{ 'stale-read': kpi.stale }">{{ kpi.description }}</p>
+              <div
+                v-if="kpi.production && visibleReceipt"
+                :key="visibleReceipt.eventId"
+                class="report-delta"
+                :data-change="Math.sign(visibleReceipt.delta)"
+                role="status"
+              >
+                <span>{{ visibleReceipt.count > 1 ? '合并复核' : '报工后复核' }}</span>
+                <b>{{ visibleReceipt.signedDelta }} <small>件</small></b>
+                <span
+                  >今日合格 {{ formatNumber(visibleReceipt.before) }} → {{ formatNumber(visibleReceipt.after) }}</span
+                >
+              </div>
             </div>
           </article>
         </section>
@@ -1170,7 +1525,17 @@ onBeforeUnmount(() => {
                 <span>{{ scheduleSummaryText }}</span>
               </div>
               <aside class="panel-tools">
-                <span class="schedule-range">{{ scheduleRangeLabel }}</span>
+                <button
+                  v-if="operationsEnabled && !previewMode"
+                  class="panel-link shopfloor-link"
+                  type="button"
+                  @click="openModule('/mfg/shopfloor')"
+                >
+                  <AppIcon name="layers" :size="18" /><span>车间工位</span>
+                </button>
+                <span v-if="hasRead('schedule') && scheduleRows.length" class="schedule-range">{{
+                  scheduleRangeLabel
+                }}</span>
                 <button
                   class="panel-link"
                   type="button"
@@ -1191,7 +1556,45 @@ onBeforeUnmount(() => {
                 </button>
               </aside>
             </header>
+            <div v-if="!scheduleRows.length && !scheduleError && pendingOrders.length" class="schedule-queue">
+              <h2>待排生产订单</h2>
+              <table>
+                <thead>
+                  <tr>
+                    <th scope="col">订单编号</th>
+                    <th scope="col">交付日期</th>
+                    <th scope="col">需求数量</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="order in pendingOrders" :key="order.productionOrderId">
+                    <td>
+                      <button
+                        v-if="hasPermission('mfg:production-order:view')"
+                        type="button"
+                        :aria-label="`查看生产订单 ${order.productionOrderNo}`"
+                        @click="
+                          openModule({
+                            path: '/mfg/production-orders',
+                            query: { keyword: order.productionOrderNo, focus: order.productionOrderId },
+                          })
+                        "
+                      >
+                        {{ order.productionOrderNo }} <AppIcon name="right" :size="17" />
+                      </button>
+                      <span v-else>{{ order.productionOrderNo }}</span>
+                    </td>
+                    <td>{{ order.deliveryDate ? String(order.deliveryDate).slice(0, 10) : '未填写' }}</td>
+                    <td>{{ order.orderQuantity == null ? '—' : formatNumber(order.orderQuantity) + ' 件' }}</td>
+                  </tr>
+                </tbody>
+              </table>
+              <small v-if="pendingProductionOrderCount > pendingOrders.length"
+                >按交付日期列出前 {{ pendingOrders.length }} 笔</small
+              >
+            </div>
             <div
+              v-else
               class="schedule-board"
               role="button"
               tabindex="0"
@@ -1258,8 +1661,8 @@ onBeforeUnmount(() => {
               </div>
               <div v-else class="schedule-empty">
                 <AppIcon name="calendar" :size="30" />
-                <strong>暂无有效生产排期</strong>
-                <span>请先为生产订单建立包含开始、结束时间和产线的生产计划</span>
+                <strong>{{ hasRead('schedule') ? '暂无有效生产排期' : missingText }}</strong>
+                <span v-if="hasRead('schedule')">可在生产计划中查看已排订单。</span>
               </div>
               <div v-if="scheduleError && visibleScheduleLineRows.length" class="schedule-stale">
                 <AppIcon name="alert" :size="14" />当前保留上次成功排期
@@ -1274,7 +1677,10 @@ onBeforeUnmount(() => {
                 <strong>产线运行状态</strong>
               </div>
               <aside class="panel-tools">
-                <strong class="line-count">{{ lineStatusRows.length }}<small>条</small></strong>
+                <strong class="line-count"
+                  >{{ hasRead('schedule') ? lineStatusRows.length : '—'
+                  }}<small v-if="hasRead('schedule')">条</small></strong
+                >
                 <button
                   class="panel-link"
                   type="button"
@@ -1313,8 +1719,8 @@ onBeforeUnmount(() => {
             </div>
             <div v-else class="line-status-empty">
               <AppIcon name="factory" :size="30" />
-              <strong>暂无产线数据</strong>
-              <span>请先维护工厂产线与运行状态</span>
+              <strong>{{ hasRead('schedule') ? '暂无产线数据' : missingText }}</strong>
+              <span v-if="hasRead('schedule')">可在产线管理中核对产线和运行状态。</span>
             </div>
           </article>
 
@@ -1324,7 +1730,11 @@ onBeforeUnmount(() => {
                 <strong>需关注事项</strong>
               </div>
               <strong class="attention-total" :class="{ 'has-warning': riskCategoryCount > 0 }"
-                >{{ riskCategoryCount }}<small>类关注</small></strong
+                >{{
+                  ['summary', 'schedule', 'closure'].every(hasRead) && pendingProductionOrderCount != null
+                    ? riskCategoryCount
+                    : '—'
+                }}<small>类关注</small></strong
               >
             </header>
             <div class="attention-list">
@@ -1335,7 +1745,7 @@ onBeforeUnmount(() => {
                 :class="`is-${item.tone}`"
                 type="button"
                 :title="`打开${item.label}明细`"
-                :aria-label="`打开${item.label}明细，当前数量 ${formatNumber(item.value)}`"
+                :aria-label="`打开${item.label}明细，${item.count === '—' ? item.note : '当前数量 ' + item.count}`"
                 @click="openModule(item.path)"
               >
                 <span class="attention-icon"><AppIcon :name="item.icon" :size="21" /></span>
@@ -1344,7 +1754,7 @@ onBeforeUnmount(() => {
                   ><small>{{ item.note }}</small></span
                 >
                 <span class="attention-value"
-                  ><strong>{{ formatNumber(item.value) }}</strong
+                  ><strong>{{ item.count }}</strong
                   ><AppIcon name="right" :size="18"
                 /></span>
               </button>
@@ -1356,7 +1766,11 @@ onBeforeUnmount(() => {
           <article class="screen-panel quality-panel">
             <header class="panel-header compact">
               <div>
-                <strong>近 7 日质量情况</strong>
+                <strong
+                  :key="reconciledEvent?.type === 'quality-changed' ? appliedEventId : ''"
+                  :class="{ 'live-metric-update': reconciledEvent?.type === 'quality-changed' }"
+                  >近 7 日质量情况</strong
+                >
               </div>
               <button
                 class="panel-link"
@@ -1368,7 +1782,8 @@ onBeforeUnmount(() => {
                 <AppIcon name="arrow" :size="20" />
               </button>
             </header>
-            <div class="quality-main">
+            <p v-if="!hasRead('quality')" class="panel-data-state">{{ missingText }}</p>
+            <div v-else class="quality-main">
               <div class="quality-dial-stack">
                 <strong class="quality-focus-title">{{ qualityFocusLabel }}</strong>
                 <div
@@ -1405,7 +1820,13 @@ onBeforeUnmount(() => {
                 </div>
                 <div>
                   <span>不合格已处理</span
-                  ><b>{{ qualityClosure.rate === null ? '--' : `${qualityClosure.closed}/${qualityClosure.total}` }}</b>
+                  ><b>{{
+                    !hasRead('closure')
+                      ? '—'
+                      : qualityClosure.total
+                        ? `${qualityClosure.closed}/${qualityClosure.total}`
+                        : '无处理单'
+                  }}</b>
                 </div>
               </div>
             </div>
@@ -1417,7 +1838,10 @@ onBeforeUnmount(() => {
                 <strong>设备关键状态</strong>
               </div>
               <aside class="panel-tools">
-                <strong class="equipment-total">{{ formatNumber(equipmentTotal) }}<small>台</small></strong>
+                <strong class="equipment-total"
+                  >{{ hasRead('equipment') ? formatNumber(equipmentTotal) : '—'
+                  }}<small v-if="hasRead('equipment')">台</small></strong
+                >
                 <button
                   class="panel-link"
                   type="button"
@@ -1430,24 +1854,28 @@ onBeforeUnmount(() => {
               </aside>
             </header>
             <div class="equipment-body">
-              <template v-if="equipmentTotal > 0">
-              <div class="equipment-bar">
-                <i
-                  v-for="item in equipmentItems"
-                  :key="item.key"
-                  :class="`is-${item.tone}`"
-                  :style="{ width: equipmentTotal ? `${(item.value / equipmentTotal) * 100}%` : '0%' }"
-                />
-              </div>
-              <div class="equipment-grid">
-                <div v-for="item in equipmentItems" :key="item.key">
-                  <i :class="`is-${item.tone}`" />
-                  <span>{{ item.label }}</span>
-                  <b>{{ formatNumber(item.value) }}</b>
+              <p v-if="!hasRead('equipment')" class="panel-data-state">{{ missingText }}</p>
+              <template v-else-if="equipmentTotal > 0">
+                <div class="equipment-bar">
+                  <i
+                    v-for="item in equipmentItems"
+                    :key="item.key"
+                    :class="`is-${item.tone}`"
+                    :style="{ width: equipmentTotal ? `${(item.value / equipmentTotal) * 100}%` : '0%' }"
+                  />
                 </div>
-              </div>
+                <div class="equipment-grid">
+                  <div v-for="item in equipmentItems" :key="item.key">
+                    <i :class="`is-${item.tone}`" />
+                    <span>{{ item.label }}</span>
+                    <b>{{ formatNumber(item.value) }}</b>
+                  </div>
+                </div>
               </template>
-              <div v-else class="equipment-empty"><AppIcon name="wrench" :size="24" /><strong>暂无设备台账数据</strong><p>维护设备台账后显示运行与维保状态</p></div>
+              <div v-else class="equipment-empty">
+                <AppIcon name="wrench" :size="24" /><strong>暂无设备台账数据</strong>
+                <p>维护设备台账后显示运行与维保状态</p>
+              </div>
             </div>
           </article>
 
@@ -1457,7 +1885,9 @@ onBeforeUnmount(() => {
                 <strong>近 7 日生产达成</strong>
               </div>
               <aside class="panel-tools">
-                <span class="live-badge"><i />60 秒刷新</span>
+                <span class="live-badge"
+                  ><i />{{ operationsEnabled && courseLiveState === 'connected' ? '实时推送' : '60 秒刷新' }}</span
+                >
                 <button
                   class="panel-link"
                   type="button"
@@ -1469,7 +1899,8 @@ onBeforeUnmount(() => {
                 </button>
               </aside>
             </header>
-            <div class="execution-overview">
+            <p v-if="!hasRead('trend')" class="panel-data-state">{{ missingText }}</p>
+            <div v-else class="execution-overview">
               <div class="output-dial-stack">
                 <span>近 7 日合格率</span>
                 <div
@@ -1511,7 +1942,7 @@ onBeforeUnmount(() => {
               <aside class="panel-tools">
                 <div class="panel-total compact-total">
                   <span>累计</span>
-                  <b>{{ formatNumber(sevenDayOutput) }} 件</b>
+                  <b>{{ hasRead('trend') ? formatNumber(sevenDayOutput) + ' 件' : '—' }}</b>
                 </div>
                 <button
                   class="panel-link"
@@ -1528,7 +1959,7 @@ onBeforeUnmount(() => {
               <MesChart v-if="hasTrendData" :option="trendOption" :theme-mode="screenMode" height="100%" />
               <div v-if="!hasTrendData" class="empty-overlay compact-empty">
                 <AppIcon name="activity" :size="24" />
-                <strong>近 7 日暂无最终包装报工</strong>
+                <strong>{{ hasRead('trend') ? '近 7 日暂无最终包装报工' : missingText }}</strong>
               </div>
             </div>
           </article>
@@ -1547,7 +1978,7 @@ onBeforeUnmount(() => {
           <header class="schedule-modal-header">
             <div>
               <strong id="schedule-modal-title">生产计划排期总览</strong>
-              <p>{{ previewMode ? '演示排期' : '真实生产计划' }} · {{ scheduleRangeLabel }}</p>
+              <p>{{ previewMode ? '排期预览' : '生产计划' }} · {{ scheduleRangeLabel }}</p>
             </div>
             <aside>
               <button class="modal-command" type="button" @click="openProductionPlans">
@@ -1596,7 +2027,9 @@ onBeforeUnmount(() => {
                     {{ formatNumber(line.plans.reduce((total, plan) => total + Number(plan.plannedQuantity || 0), 0)) }}
                     件 · {{ formatNumber(line.dailyCapacity) }}/日
                   </span>
-                  <small :title="line.plans.map(formatScheduleTime).join(' / ')">{{ line.plans.map(formatScheduleTime).join(' / ') }}</small>
+                  <small :title="line.plans.map(formatScheduleTime).join(' / ')">{{
+                    line.plans.map(formatScheduleTime).join(' / ')
+                  }}</small>
                 </div>
                 <div class="schedule-row-track">
                   <span v-if="!line.plans.length" class="schedule-row-empty">{{ lineEmptyScheduleText(line) }}</span>

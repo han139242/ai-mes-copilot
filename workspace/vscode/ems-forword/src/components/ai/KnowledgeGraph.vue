@@ -52,6 +52,7 @@ let chart,
   resetCamera = true;
 let baseCanvasHeight = 0;
 let wheelFrame = null;
+let resizeFrame = 0;
 let wheelInput = null;
 let lastNodeClick = null;
 let nodeClickTimer = null;
@@ -536,11 +537,20 @@ function fitInitialGraph() {
 function ensureResizeObserver() {
   if (observer || !canvas.value || typeof ResizeObserver === 'undefined') return;
   observer = new ResizeObserver(() => {
-    const element = canvas.value;
-    if (element?.clientWidth && element.clientHeight
-      && (!chart || element.clientWidth !== chart.getWidth() || element.clientHeight !== chart.getHeight())) {
-      render();
+    const checkResize = () => {
+      resizeFrame = 0;
+      const element = canvas.value;
+      if (element?.clientWidth && element.clientHeight
+        && (!chart || element.clientWidth !== chart.getWidth() || element.clientHeight !== chart.getHeight())) {
+        render();
+      }
+    };
+    if (typeof requestAnimationFrame !== 'function') {
+      checkResize();
+      return;
     }
+    if (resizeFrame) cancelAnimationFrame(resizeFrame);
+    resizeFrame = requestAnimationFrame(checkResize);
   });
   observer.observe(canvas.value);
 }
@@ -836,6 +846,8 @@ onBeforeUnmount(() => {
   expansionVersion += 1;
   clearWheelInput();
   clearNodeClick();
+  if (resizeFrame && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(resizeFrame);
+  resizeFrame = 0;
   observer?.disconnect();
   chart?.dispose();
   chart = null;

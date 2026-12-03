@@ -1,24 +1,26 @@
 .login-page {
-  --login-ink: #092e62;
-  --login-muted: #355c83;
-  --login-blue: #055cc7;
-  --login-blue-hover: #004eab;
-  --login-control-border: #6282ad;
-  --login-control-fill: #f6f9fe;
+  --login-ink: var(--mes-text);
+  --login-muted: var(--mes-text-secondary);
+  --login-blue: var(--mes-primary);
+  --login-blue-hover: var(--mes-primary-hover);
+  --login-control-border: var(--mes-border-strong);
+  --login-control-fill: var(--mes-surface-muted);
   --login-radius: 10px;
   --login-font: 'Noto Sans SC', 'Microsoft YaHei UI', var(--mes-font);
   --login-frame-width: min(86.25%, 1620px);
-  --login-label-size: clamp(14px, 1.12vw, 18px);
-  --login-field-height: clamp(42px, 3vw, 50px);
-  --login-action-height: clamp(44px, 3.2vw, 54px);
+  --login-label-size: clamp(14px, 1.05vw, 16px);
+  --login-field-height: clamp(42px, 2.9vw, 48px);
+  --login-action-height: clamp(44px, 3vw, 50px);
   --login-lift: 10px;
   --el-color-primary: var(--login-blue);
   --el-font-family: var(--login-font);
   position: relative;
   isolation: isolate;
   min-height: 100dvh;
-  padding-bottom: clamp(30px, 7dvh, 76px);
-  background: radial-gradient(ellipse at 47% 57%, #edf5fe, #d6e5fa 77%, #c9dff8);
+  padding-bottom: clamp(24px, 5dvh, 56px);
+  background:
+    radial-gradient(circle at 82% 18%, rgb(20 86 184 / 8%), transparent 44%),
+    linear-gradient(155deg, #f6f8fc 0%, #edf2fa 55%, #e6eef9 100%);
   color: var(--login-ink);
   font-family: var(--login-font);
 }
@@ -33,7 +35,7 @@
   display: flex;
   align-items: center;
   gap: 14px;
-  padding-block-start: clamp(20px, calc(8.8dvh - var(--login-lift)), 88px);
+  padding-block-start: clamp(18px, 4.5dvh, 52px);
 }
 
 .login-wordmark {
@@ -48,7 +50,6 @@
   width: clamp(34px, 2.65vw, 47px);
   height: auto;
   flex: none;
-  filter: hue-rotate(58deg) saturate(1.7) brightness(0.88);
 }
 
 .login-wordmark-text {
@@ -102,11 +103,11 @@
 
 .login-main {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(290px, 31%);
+  grid-template-columns: minmax(0, 1fr) minmax(320px, 34%);
   align-items: start;
-  column-gap: clamp(34px, 6vw, 112px);
-  margin-block-start: clamp(38px, 10.8dvh, 108px);
-  padding-inline-end: clamp(18px, 2.6vw, 50px);
+  column-gap: clamp(34px, 5vw, 96px);
+  margin-block-start: clamp(24px, 6dvh, 64px);
+  padding-inline-end: clamp(12px, 2vw, 36px);
 }
 
 .login-intro-title {
@@ -133,12 +134,18 @@
   width: 100%;
   min-width: 0;
   max-width: 460px;
+  padding: clamp(22px, 2.1vw, 32px);
+  border: 1px solid var(--mes-border);
+  border-radius: 14px;
+  background: rgb(255 255 255 / 94%);
+  box-shadow: 0 18px 44px rgb(15 23 42 / 8%);
+  backdrop-filter: blur(8px);
 }
 
 .login-heading {
-  margin: 0 0 clamp(16px, 1.5vw, 24px);
+  margin: 0 0 clamp(14px, 1.3vw, 20px);
   color: var(--login-ink);
-  font-size: clamp(28px, 2.35vw, 39px);
+  font-size: clamp(24px, 2vw, 32px);
   font-weight: 650;
   line-height: 1.22;
   letter-spacing: 0.015em;
@@ -305,10 +312,14 @@
 
 .development-tools {
   display: grid;
-  grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
   align-items: start;
-  gap: clamp(10px, 1.45vw, 24px);
-  margin-top: clamp(18px, 1.45vw, 25px);
+  gap: 10px;
+  margin-top: clamp(14px, 1.2vw, 20px);
+}
+
+.demo-accounts {
+  min-width: 0;
 }
 
 .demo-accounts summary,
@@ -317,7 +328,7 @@
   min-height: 31px;
   padding-block: 4px;
   color: var(--login-muted);
-  font-size: clamp(13px, 1.08vw, 16px);
+  font-size: clamp(13px, 1.02vw, 15px);
   line-height: 1.4;
   text-decoration: underline;
   text-decoration-color: var(--login-control-border);
@@ -334,21 +345,15 @@
 }
 
 .preview-button {
-  position: relative;
-  padding-inline: clamp(10px, 1.45vw, 24px) 0;
+  justify-self: start;
+  padding-inline: 0;
   border: 0;
   background: transparent;
   text-align: left;
 }
 
 .preview-button::before {
-  position: absolute;
-  top: 8px;
-  bottom: 8px;
-  left: 0;
-  width: 1px;
-  background-color: var(--login-control-border);
-  content: '';
+  display: none;
 }
 
 .demo-accounts summary:hover,
@@ -357,7 +362,7 @@
 }
 
 .demo-content {
-  width: min(185px, 43vw);
+  width: 100%;
   padding-top: 9px;
   color: var(--login-muted);
   font-size: 12px;
@@ -369,7 +374,8 @@
 
 .demo-list {
   display: grid;
-  gap: 5px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
 }
 
 .demo-list button {

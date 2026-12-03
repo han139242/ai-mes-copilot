@@ -11,12 +11,14 @@ import { getDomainResources, resourceRoutes } from '@/config/resources';
 import { getCurrentUserInfo } from '@/api/auth';
 import { hasPermission, resourcePermission } from '@/utils/permission';
 import { firstAccessiblePath, isNavigationPathAccessible } from '@/config/navigation';
+import { operationsEnabled } from '@/config/operations';
 import { restoreSessionUser } from '@/utils/session-recovery';
 import { appName } from '@/config/branding';
 import { installPopRollbackRecovery } from '@/utils/navigation-rollback';
 
 // routes 是整个系统的“路径 -> 页面组件”映射表。
 const routes = [
+  { path: '/course/studio', redirect: () => ({ path: '/', query: {} }) },
   {
     path: '/service-unavailable',
     name: 'ServiceUnavailable',
@@ -44,11 +46,60 @@ const routes = [
     redirect: () => (hasAuthenticatedSession() ? firstAccessiblePath('/dashboard') : '/dashboard'),
     // children 中的页面都显示在 layout 的内部路由出口中。
     children: [
+      ...(operationsEnabled
+        ? [
+            {
+              path: 'mfg/shift-output',
+              name: 'MfgShiftOutput',
+              component: () => import('@/pages/mfg/shift-output.vue'),
+              meta: {
+                title: '班次生产看板',
+                icon: 'activity',
+                permission: 'dashboard:summary:view',
+                requiresBackend: true,
+              },
+            },
+            {
+              path: 'mfg/shopfloor',
+              name: 'MfgShopfloor',
+              component: () => import('@/pages/mfg/shopfloor.vue'),
+              meta: {
+                title: '车间工位',
+                icon: 'route',
+                permission: 'dashboard:big-screen:view',
+                requiresBackend: true,
+              },
+            },
+            {
+              path: 'course/acceptance',
+              redirect: (to) =>
+                typeof to.query.lotNo === 'string' && to.query.lotNo.trim()
+                  ? { path: '/trace/product-lots', query: { keyword: to.query.lotNo.trim() } }
+                  : { path: '/mfg/shift-output', query: {} },
+            },
+            {
+              path: 'course/shopfloor',
+              redirect: '/mfg/shopfloor',
+            },
+          ]
+        : []),
       {
         path: 'account/security',
         name: 'AccountSecurity',
         component: () => import('@/pages/account/security.vue'),
         meta: { title: '账号安全', icon: 'shield-check' },
+      },
+      {
+        path: 'ai/knowledge-center',
+        redirect: '/ai/knowledge',
+      },
+      {
+        path: 'ai/graph-center',
+        redirect: '/ai/graph',
+      },
+      {
+        path: 'ai/dify-workflow',
+        redirect: '/ai/dify',
       },
       {
         path: 'ai/knowledge',
@@ -184,7 +235,9 @@ const router = createRouter({
 });
 if (typeof window !== 'undefined') {
   const removeRollbackRecovery = installPopRollbackRecovery(router);
-  if (import.meta.hot) import.meta.hot.dispose(removeRollbackRecovery);
+  if (import.meta.hot) {
+    import.meta.hot.dispose(removeRollbackRecovery);
+  }
 }
 
 // beforeEach 是全局前置路由守卫，每一次页面跳转前都会执行。
@@ -207,6 +260,10 @@ router.beforeEach(async (to) => {
       path: '/login',
       query: { redirect: to.fullPath },
     };
+  }
+
+  if (to.meta.requiresBackend && isFrameworkPreview()) {
+    return '/dashboard';
   }
 
   if (!isFrameworkPreview()) {
@@ -237,7 +294,9 @@ router.beforeEach(async (to) => {
 
 // afterEach 是后置守卫：页面跳转完成后更新浏览器标签标题。
 router.afterEach((to, from, failure) => {
-  if (failure) return;
+  if (failure) {
+    return;
+  }
   const appTitle = import.meta.env.VITE_APP_TITLE || appName;
   const title = to.meta.title ? `${to.meta.title} - ${appTitle}` : appTitle;
   document.title = title;

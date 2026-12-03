@@ -1417,10 +1417,14 @@
   flex: 1;
 }
 
+.chat-scroll :deep(.el-scrollbar__wrap) {
+  scroll-padding-top: 20px;
+}
+
 .chat-inner {
   width: min(100%, calc(var(--wb-content-width) + 2 * var(--wb-gutter)));
   margin: 0 auto;
-  padding: 24px var(--wb-gutter) 14px;
+  padding: 28px var(--wb-gutter) 18px;
 }
 
 /* ---------- 消息 ---------- */
@@ -1429,6 +1433,7 @@
   display: flex;
   flex-direction: column;
   gap: 20px;
+  padding-top: 4px;
   padding-bottom: 8px;
 }
 
@@ -1660,10 +1665,10 @@
   align-items: flex-start;
   gap: 8px;
   padding: 10px 12px;
-  color: var(--mes-danger);
-  border: 1px solid var(--mes-danger);
+  color: var(--mes-text-secondary);
+  border: 1px solid var(--mes-border);
   border-radius: var(--wb-radius);
-  background: var(--mes-danger-soft);
+  background: var(--mes-surface-muted);
 }
 
 .msg-error svg {
@@ -1683,7 +1688,7 @@
   gap: 3px;
   margin-top: 5px;
   padding: 0;
-  color: var(--mes-danger);
+  color: var(--mes-primary);
   font-size: var(--mes-font-small);
   border: 0;
   background: none;

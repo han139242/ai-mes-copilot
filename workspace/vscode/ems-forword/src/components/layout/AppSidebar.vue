@@ -204,8 +204,10 @@ function handleSelect(index) {
 }
 
 .sidebar-scroll {
+  height: auto;
   min-height: 0;
-  flex: 1;
+  flex: 1 1 0;
+  overflow: hidden;
 }
 
 :deep(.el-menu) {
@@ -213,6 +215,7 @@ function handleSelect(index) {
   --el-menu-hover-bg-color: var(--mes-sidebar-raised);
   --el-menu-text-color: var(--mes-sidebar-text);
   --el-menu-active-color: var(--mes-sidebar-active-text);
+  padding: var(--mes-space-2) 0 var(--mes-space-4);
   border-right: 0;
 }
 
@@ -315,6 +318,8 @@ function handleSelect(index) {
 }
 
 .sidebar-footer {
+  position: relative;
+  z-index: 1;
   display: flex;
   min-height: 46px;
   flex: none;
@@ -322,6 +327,7 @@ function handleSelect(index) {
   gap: var(--mes-space-2);
   padding: var(--mes-space-1) var(--mes-space-4);
   border-top: 1px solid var(--mes-sidebar-border);
+  background: var(--mes-sidebar);
 }
 
 .sidebar-footer.compact {

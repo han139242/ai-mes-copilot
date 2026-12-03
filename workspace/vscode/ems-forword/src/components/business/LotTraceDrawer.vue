@@ -2,11 +2,14 @@
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import AppIcon from '@/components/common/AppIcon.vue';
+import ProductLotRelations from '@/components/business/ProductLotRelations.vue';
+import { operationsEnabled } from '@/config/operations';
 import { getResourceList } from '@/api/resource';
 import { getResourceConfig } from '@/config/resources';
 import { isNavigationPathAccessible } from '@/config/navigation';
-import { authRevision, getToken } from '@/utils/auth';
+import { authRevision, getToken, isFrameworkPreview } from '@/utils/auth';
 import { hasRequestPermission } from '@/utils/permission';
+import { materialBatchOrigin } from '@/utils/material-batch-origin';
 import { loadReferenceRecords } from '@/utils/resource-options';
 import { isResourceFocusId } from '@/utils/resource-page-state';
 
@@ -16,6 +19,7 @@ const router = useRouter();
 const state = ref('loading');
 const data = ref(null);
 const names = ref({});
+const batchOrigins = ref({});
 const materialUnits = ref({});
 const error = ref('');
 const title = ref();
@@ -27,24 +31,39 @@ let referencesReady = false;
 
 const activeSelection = computed(() => drilldown.value ?? props.selection);
 const isInputs = computed(() => activeSelection.value?.direction === 'inputs');
-const directionLabel = computed(() => isInputs.value ? '按生产批查用料' : '按物料批查去向');
-const lines = computed(() => isInputs.value ? data.value?.materials || [] : data.value || []);
+const directionLabel = computed(() => (isInputs.value ? '按生产批查用料' : '按物料批查去向'));
+const canShowRelations = computed(
+  () => operationsEnabled && !isFrameworkPreview() && isInputs.value && Boolean(data.value?.lotNo),
+);
+const lines = computed(() => (isInputs.value ? data.value?.materials || [] : data.value || []));
 const matchedUsage = computed(() => drilldown.value && lines.value.some(isSourceUsage));
-const statusOptions = computed(() => getResourceConfig('trace-product-lot').fields.find((field) => field.prop === 'status')?.options || []);
+const statusOptions = computed(
+  () => getResourceConfig('trace-product-lot').fields.find((field) => field.prop === 'status')?.options || [],
+);
 const statusLabel = computed(() => {
   const status = data.value?.status;
   return statusOptions.value.find((item) => item.value === status)?.label ?? status;
 });
 const verdict = computed(() => {
   const inspection = data.value?.inspection;
-  if (!inspection) return '暂无终检记录';
+  if (!inspection) {
+    return '暂无终检记录';
+  }
   const fields = getResourceConfig('qms-inspection-order').fields;
   const finalized = inspection.status === 'FINISHED' || !inspection.status;
   const options = fields.find((field) => field.prop === (finalized ? 'inspectionResult' : 'status'))?.options || [];
   const value = finalized ? inspection.inspectionResult : inspection.status;
   return options.find((item) => item.value === value)?.label ?? '未判定';
 });
-const affectedLots = computed(() => new Set(lines.value.map((line) => line.productLotId).filter(isResourceFocusId).map(String)).size);
+const affectedLots = computed(
+  () =>
+    new Set(
+      lines.value
+        .map((line) => line.productLotId)
+        .filter(isResourceFocusId)
+        .map(String),
+    ).size,
+);
 const formatNumber = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 4 });
 
 function numberText(quantity) {
@@ -66,9 +85,13 @@ function canNavigate(key, id) {
 }
 
 async function goTo(key, id, query = { focus: id }) {
-  if (!canNavigate(key, id)) return;
+  if (!canNavigate(key, id)) {
+    return;
+  }
   const failure = await router.push({ path: getResourceConfig(key).routePath, query });
-  if (!failure) open.value = false;
+  if (!failure) {
+    open.value = false;
+  }
 }
 
 function productTraceUrl(productLotId) {
@@ -80,14 +103,21 @@ function isExactTraceId(id) {
 }
 
 function canVerifyOutput(row) {
-  return [row.productLotId, row.usageId, row.batchId].every(isExactTraceId)
-    && hasRequestPermission('get', productTraceUrl(row.productLotId));
+  return (
+    [row.productLotId, row.usageId, row.batchId].every(isExactTraceId) &&
+    hasRequestPermission('get', productTraceUrl(row.productLotId))
+  );
 }
 
 function isSourceUsage(row) {
   const target = drilldown.value;
-  return Boolean(target && isExactTraceId(row.usageId) && isExactTraceId(row.batchId)
-    && String(row.usageId) === String(target.usageId) && String(row.batchId) === String(target.batchId));
+  return Boolean(
+    target &&
+    isExactTraceId(row.usageId) &&
+    isExactTraceId(row.batchId) &&
+    String(row.usageId) === String(target.usageId) &&
+    String(row.batchId) === String(target.batchId),
+  );
 }
 
 function traceRowClass({ row }) {
@@ -95,10 +125,13 @@ function traceRowClass({ row }) {
 }
 
 function verifyOutput(row) {
-  if (closing || state.value !== 'ready' || drilldown.value || !canVerifyOutput(row)) return;
+  if (closing || state.value !== 'ready' || drilldown.value || !canVerifyOutput(row)) {
+    return;
+  }
   sourceView = {
     data: data.value,
     names: names.value,
+    batchOrigins: batchOrigins.value,
     materialUnits: materialUnits.value,
     referencesReady,
     scrollTop: title.value?.closest('.el-drawer__body')?.scrollTop ?? 0,
@@ -116,7 +149,9 @@ function verifyOutput(row) {
 }
 
 async function returnToOutputs() {
-  if (closing || !sourceView || !drilldown.value) return;
+  if (closing || !sourceView || !drilldown.value) {
+    return;
+  }
   const { usageId } = drilldown.value;
   const source = sourceView;
   controller?.abort();
@@ -124,6 +159,7 @@ async function returnToOutputs() {
   drilldown.value = null;
   data.value = source.data;
   names.value = source.names;
+  batchOrigins.value = source.batchOrigins;
   materialUnits.value = source.materialUnits;
   state.value = 'ready';
   error.value = '';
@@ -133,17 +169,23 @@ async function returnToOutputs() {
     void loadReferences(source.data, current);
   }
   await nextTick();
-  if (closing || !open.value || drilldown.value || data.value !== source.data) return;
+  if (closing || !open.value || drilldown.value || data.value !== source.data) {
+    return;
+  }
   const body = title.value?.closest('.el-drawer__body');
   body?.scrollTo(0, source.scrollTop);
   const buttons = Array.from(body?.querySelectorAll('[data-trace-check]') ?? []);
-  const trigger = buttons.find((button) => button.dataset.traceCheck === String(usageId) && button.getClientRects().length);
+  const trigger = buttons.find(
+    (button) => button.dataset.traceCheck === String(usageId) && button.getClientRects().length,
+  );
   (trigger ?? title.value)?.focus({ preventScroll: true });
 }
 
 function scrollToTop() {
   nextTick(() => {
-    if (closing || !open.value) return;
+    if (closing || !open.value) {
+      return;
+    }
     title.value?.closest('.el-drawer__body')?.scrollTo(0, 0);
     title.value?.focus({ preventScroll: true });
   });
@@ -159,25 +201,42 @@ async function hydrate(payload, stillCurrent) {
     'mfg-work-report': rows.map((row) => row.reportId),
     'qms-inspection-order': [payload.inspection?.inspectionId],
   };
-  const toLoad = Object.entries(ids).filter(([key, values]) =>
-    values.some(isResourceFocusId) && isNavigationPathAccessible(getResourceConfig(key).routePath),
+  const toLoad = Object.entries(ids).filter(
+    ([key, values]) => values.some(isResourceFocusId) && isNavigationPathAccessible(getResourceConfig(key).routePath),
   );
-  await Promise.allSettled(toLoad.map(async ([key, values]) => {
-    const options = await loadReferenceRecords(key, values, false, stillCurrent, { loadOptions: false });
-    if (!stillCurrent()) return;
-    const requested = new Set(values.map(String));
-    const matching = options.filter((item) => requested.has(String(item.value)));
-    names.value[key] = Object.fromEntries(
-      matching.map((item) => [String(item.value), item.searchLabel || item.label]),
-    );
-    if (key === 'mdm-material' && isNavigationPathAccessible(getResourceConfig('mdm-unit').routePath)) {
-      materialUnits.value = Object.fromEntries(matching.map((item) => [item.value, item.row?.unitId]));
-      const units = await loadReferenceRecords('mdm-unit', Object.values(materialUnits.value), false, stillCurrent, {
-        loadOptions: false,
-      });
-      if (stillCurrent()) names.value['mdm-unit'] = Object.fromEntries(units.map((item) => [item.value, item.row?.unitName]));
-    }
-  }));
+  await Promise.allSettled(
+    toLoad.map(async ([key, values]) => {
+      const options = await loadReferenceRecords(key, values, false, stillCurrent, { loadOptions: false });
+      if (!stillCurrent()) {
+        return;
+      }
+      const requested = new Set(values.map(String));
+      const matching = options.filter((item) => requested.has(String(item.value)));
+      names.value[key] = Object.fromEntries(
+        matching.map((item) => [String(item.value), item.searchLabel || item.label]),
+      );
+      if (key === 'wms-material-batch') {
+        const origins = {};
+        for (const { row } of matching) {
+          if (!row?.batchNo) {
+            continue;
+          }
+          const origin = materialBatchOrigin(row);
+          if (origin) {origins[row.batchNo] = origin;}
+        }
+        batchOrigins.value = origins;
+      }
+      if (key === 'mdm-material' && isNavigationPathAccessible(getResourceConfig('mdm-unit').routePath)) {
+        materialUnits.value = Object.fromEntries(matching.map((item) => [item.value, item.row?.unitId]));
+        const units = await loadReferenceRecords('mdm-unit', Object.values(materialUnits.value), false, stillCurrent, {
+          loadOptions: false,
+        });
+        if (stillCurrent()) {
+          names.value['mdm-unit'] = Object.fromEntries(units.map((item) => [item.value, item.row?.unitName]));
+        }
+      }
+    }),
+  );
 }
 
 function startRequest(selection) {
@@ -187,15 +246,35 @@ function startRequest(selection) {
   const rootSelection = props.selection;
   const token = getToken();
   const revision = authRevision.value;
-  const current = () => open.value && !closing && !request.signal.aborted && controller === request
-    && getToken() === token && authRevision.value === revision
-    && props.selection === rootSelection && activeSelection.value === selection;
+  const current = () =>
+    open.value &&
+    !closing &&
+    !request.signal.aborted &&
+    controller === request &&
+    getToken() === token &&
+    authRevision.value === revision &&
+    props.selection === rootSelection &&
+    activeSelection.value === selection;
   return { request, token, current };
 }
 
 async function loadReferences(payload, current) {
   await hydrate(payload, current);
-  if (current()) referencesReady = true;
+  if (current()) {
+    referencesReady = true;
+  }
+}
+
+function validateTrace(selection, payload) {
+  if (selection.direction === 'inputs' ? !Array.isArray(payload.materials) : !Array.isArray(payload)) {
+    throw new Error('追溯接口返回了不完整的数据。');
+  }
+  if (
+    selection.productLotId != null &&
+    (!isExactTraceId(payload.productLotId) || String(payload.productLotId) !== String(selection.productLotId))
+  ) {
+    throw new Error('返回的生产批与选中记录不一致，请重新读取。');
+  }
 }
 
 async function load() {
@@ -203,6 +282,7 @@ async function load() {
   referencesReady = false;
   data.value = null;
   names.value = {};
+  batchOrigins.value = {};
   materialUnits.value = {};
   error.value = '';
   if (!open.value || closing || !selection) {
@@ -212,30 +292,30 @@ async function load() {
   state.value = 'loading';
   const { request, token, current } = startRequest(selection);
   try {
-    if (!hasRequestPermission('get', selection.url)) throw new Error('当前账号没有此方向的追溯权限。');
+    if (!hasRequestPermission('get', selection.url)) {
+      throw new Error('当前账号没有此方向的追溯权限。');
+    }
     const response = await getResourceList(selection.url, undefined, {
       signal: request.signal,
       expectedAuthToken: token,
       suppressErrorMessage: true,
     });
-    if (!current()) return;
+    if (!current()) {
+      return;
+    }
     const payload = response?.data;
     if (selection.direction === 'inputs' && !payload) {
       state.value = 'missing';
       return;
     }
-    if (selection.direction === 'inputs' ? !Array.isArray(payload.materials) : !Array.isArray(payload)) {
-      throw new Error('追溯接口返回了不完整的数据。');
-    }
-    if (selection.productLotId != null && (!isExactTraceId(payload.productLotId)
-      || String(payload.productLotId) !== String(selection.productLotId))) {
-      throw new Error('返回的生产批与选中记录不一致，请重新读取。');
-    }
+    validateTrace(selection, payload);
     data.value = payload;
     state.value = 'ready';
     void loadReferences(payload, current);
   } catch (failure) {
-    if (!current()) return;
+    if (!current()) {
+      return;
+    }
     error.value = failure?.displayMessage || failure?.message || '暂时无法读取批次追溯。';
     state.value = 'error';
   }
@@ -247,7 +327,9 @@ function closeRequest() {
 }
 
 watch([open, () => props.selection, authRevision], ([isOpen], [wasOpen]) => {
-  if (isOpen && !wasOpen) closing = false;
+  if (isOpen && !wasOpen) {
+    closing = false;
+  }
   drilldown.value = null;
   sourceView = null;
   void load();
@@ -270,7 +352,7 @@ onBeforeUnmount(() => controller?.abort());
         <span class="trace-heading-icon"><AppIcon name="route" :size="20" /></span>
         <div>
           <h2 ref="title" tabindex="-1">{{ data?.lotNo || activeSelection.label }}</h2>
-          <p>{{ isInputs ? '生产批次 · 直接投入记录' : '物料批次 · 直接使用记录' }}</p>
+          <p>{{ isInputs ? '生产批次 · 用料与终检' : '物料批次 · 直接使用记录' }}</p>
         </div>
       </div>
       <div v-if="drilldown" class="trace-origin">
@@ -285,19 +367,42 @@ onBeforeUnmount(() => controller?.abort());
       <p v-else-if="state === 'missing'" class="trace-feedback" role="status">未找到对应的生产批次。</p>
       <template v-else-if="state === 'ready'">
         <dl v-if="isInputs" class="trace-stats">
-          <div><dt>批次数量</dt><dd>{{ numberText(data.batchQuantity) }}</dd></div>
-          <div><dt>合格数量</dt><dd>{{ numberText(data.qualifiedQuantity) }}</dd></div>
-          <div><dt>不良数量</dt><dd>{{ numberText(data.defectQuantity) }}</dd></div>
-          <div><dt>批次状态</dt><dd>{{ statusLabel || '—' }}</dd></div>
+          <div>
+            <dt>批次数量</dt>
+            <dd>{{ numberText(data.batchQuantity) }}</dd>
+          </div>
+          <div>
+            <dt>合格数量</dt>
+            <dd>{{ numberText(data.qualifiedQuantity) }}</dd>
+          </div>
+          <div>
+            <dt>不良数量</dt>
+            <dd>{{ numberText(data.defectQuantity) }}</dd>
+          </div>
+          <div>
+            <dt>批次状态</dt>
+            <dd>{{ statusLabel || '—' }}</dd>
+          </div>
         </dl>
         <dl v-else class="trace-stats trace-stats-outputs">
-          <div><dt>关联生产批次</dt><dd>{{ affectedLots }}</dd></div>
-          <div><dt>物料使用记录</dt><dd>{{ lines.length }}</dd></div>
+          <div>
+            <dt>关联生产批次</dt>
+            <dd>{{ affectedLots }}</dd>
+          </div>
+          <div>
+            <dt>物料使用记录</dt>
+            <dd>{{ lines.length }}</dd>
+          </div>
         </dl>
         <div v-if="isInputs" class="trace-metadata">
           <div>
             <span>生产工单</span>
-            <el-button v-if="canNavigate('mfg-work-order', data.workOrderId)" link type="primary" @click="goTo('mfg-work-order', data.workOrderId)">
+            <el-button
+              v-if="canNavigate('mfg-work-order', data.workOrderId)"
+              link
+              type="primary"
+              @click="goTo('mfg-work-order', data.workOrderId)"
+            >
               {{ nameFor('mfg-work-order', data.workOrderId, '工单') }}
             </el-button>
             <strong v-else>{{ nameFor('mfg-work-order', data.workOrderId, '工单') }}</strong>
@@ -309,20 +414,40 @@ onBeforeUnmount(() => controller?.abort());
               v-if="canNavigate('qms-inspection-order', data.inspection?.inspectionId)"
               link
               type="primary"
-              @click="goTo('qms-inspection-order', data.inspection.inspectionId, { focus: data.inspection.inspectionId, productLotId: data.productLotId, inspectionType: 'FINAL' })"
-            >{{ nameFor('qms-inspection-order', data.inspection.inspectionId, '检验单') }}</el-button>
+              @click="
+                goTo('qms-inspection-order', data.inspection.inspectionId, {
+                  focus: data.inspection.inspectionId,
+                  productLotId: data.productLotId,
+                  inspectionType: 'FINAL',
+                })
+              "
+              >{{ nameFor('qms-inspection-order', data.inspection.inspectionId, '检验单') }}</el-button
+            >
           </div>
         </div>
+        <ProductLotRelations
+          v-if="canShowRelations"
+          :lot-no="data.lotNo"
+          :batch-origins="batchOrigins"
+          :verdict="verdict"
+        />
         <section class="trace-records">
-          <h3>{{ isInputs ? '投入物料' : '使用该批次的生产记录' }}</h3>
-          <p v-if="drilldown && !matchedUsage" class="trace-feedback" role="status">当前生产批中未找到原用料记录。请返回去向重新核对。</p>
+          <h3>{{ isInputs ? '本批直接投料' : '使用该批次的生产记录' }}</h3>
+          <p v-if="drilldown && !matchedUsage" class="trace-feedback" role="status">
+            当前生产批中未找到原用料记录。请返回去向重新核对。
+          </p>
           <el-table v-if="lines.length" :data="lines" :row-class-name="traceRowClass" size="small" class="trace-table">
             <el-table-column v-if="isInputs" label="物料" min-width="150">
               <template #default="{ row }">{{ nameFor('mdm-material', row.materialId, '物料') }}</template>
             </el-table-column>
             <el-table-column v-if="isInputs" label="物料批次" min-width="175">
               <template #default="{ row }">
-                <el-button v-if="canNavigate('wms-material-batch', row.batchId)" link type="primary" @click="goTo('wms-material-batch', row.batchId)">
+                <el-button
+                  v-if="canNavigate('wms-material-batch', row.batchId)"
+                  link
+                  type="primary"
+                  @click="goTo('wms-material-batch', row.batchId)"
+                >
                   {{ nameFor('wms-material-batch', row.batchId, '批次') }}
                 </el-button>
                 <span v-else>{{ nameFor('wms-material-batch', row.batchId, '批次') }}</span>
@@ -330,19 +455,35 @@ onBeforeUnmount(() => controller?.abort());
             </el-table-column>
             <el-table-column v-if="!isInputs" label="生产批次" min-width="160">
               <template #default="{ row }">
-                <el-button v-if="canNavigate('trace-product-lot', row.productLotId)" link type="primary" @click="goTo('trace-product-lot', row.productLotId)">
+                <el-button
+                  v-if="canNavigate('trace-product-lot', row.productLotId)"
+                  link
+                  type="primary"
+                  @click="goTo('trace-product-lot', row.productLotId)"
+                >
                   {{ nameFor('trace-product-lot', row.productLotId, '生产批次') }}
                 </el-button>
                 <span v-else>{{ nameFor('trace-product-lot', row.productLotId, '生产批次') }}</span>
-                <el-button v-if="canVerifyOutput(row)" class="trace-check" link type="primary"
-                  :data-trace-check="row.usageId" @click="verifyOutput(row)">
+                <el-button
+                  v-if="canVerifyOutput(row)"
+                  class="trace-check"
+                  link
+                  type="primary"
+                  :data-trace-check="row.usageId"
+                  @click="verifyOutput(row)"
+                >
                   核对用料与终检
                 </el-button>
               </template>
             </el-table-column>
             <el-table-column v-if="!isInputs" label="生产工单" min-width="148">
               <template #default="{ row }">
-                <el-button v-if="canNavigate('mfg-work-order', row.workOrderId)" link type="primary" @click="goTo('mfg-work-order', row.workOrderId)">
+                <el-button
+                  v-if="canNavigate('mfg-work-order', row.workOrderId)"
+                  link
+                  type="primary"
+                  @click="goTo('mfg-work-order', row.workOrderId)"
+                >
                   {{ nameFor('mfg-work-order', row.workOrderId, '工单') }}
                 </el-button>
                 <span v-else>{{ nameFor('mfg-work-order', row.workOrderId, '工单') }}</span>
@@ -358,7 +499,12 @@ onBeforeUnmount(() => controller?.abort());
             </el-table-column>
             <el-table-column v-if="!isInputs" label="报工单" min-width="148">
               <template #default="{ row }">
-                <el-button v-if="canNavigate('mfg-work-report', row.reportId)" link type="primary" @click="goTo('mfg-work-report', row.reportId)">
+                <el-button
+                  v-if="canNavigate('mfg-work-report', row.reportId)"
+                  link
+                  type="primary"
+                  @click="goTo('mfg-work-report', row.reportId)"
+                >
                   {{ nameFor('mfg-work-report', row.reportId, '报工单') }}
                 </el-button>
                 <span v-else>{{ nameFor('mfg-work-report', row.reportId, '报工单') }}</span>
@@ -366,35 +512,69 @@ onBeforeUnmount(() => controller?.abort());
             </el-table-column>
           </el-table>
           <ul v-if="lines.length" class="trace-record-list">
-            <li v-for="(row, index) in lines" :key="row.usageId || index" :class="{ 'trace-matched-row': isSourceUsage(row) }">
+            <li
+              v-for="(row, index) in lines"
+              :key="row.usageId || index"
+              :class="{ 'trace-matched-row': isSourceUsage(row) }"
+            >
               <div class="trace-row-heading">
-                <strong>{{ isInputs ? nameFor('mdm-material', row.materialId, '物料') : nameFor('trace-product-lot', row.productLotId, '生产批次') }}</strong>
+                <strong>{{
+                  isInputs
+                    ? nameFor('mdm-material', row.materialId, '物料')
+                    : nameFor('trace-product-lot', row.productLotId, '生产批次')
+                }}</strong>
                 <span>{{ quantityText(row) }}</span>
               </div>
-              <el-button v-if="isInputs && canNavigate('wms-material-batch', row.batchId)" link type="primary" @click="goTo('wms-material-batch', row.batchId)">
+              <el-button
+                v-if="isInputs && canNavigate('wms-material-batch', row.batchId)"
+                link
+                type="primary"
+                @click="goTo('wms-material-batch', row.batchId)"
+              >
                 {{ nameFor('wms-material-batch', row.batchId, '批次') }}
               </el-button>
               <span v-else-if="isInputs">{{ nameFor('wms-material-batch', row.batchId, '批次') }}</span>
               <template v-else>
                 <div class="trace-mobile-links">
                   <span>工单</span>
-                  <el-button v-if="canNavigate('mfg-work-order', row.workOrderId)" link type="primary" @click="goTo('mfg-work-order', row.workOrderId)">
+                  <el-button
+                    v-if="canNavigate('mfg-work-order', row.workOrderId)"
+                    link
+                    type="primary"
+                    @click="goTo('mfg-work-order', row.workOrderId)"
+                  >
                     {{ nameFor('mfg-work-order', row.workOrderId, '工单') }}
                   </el-button>
                   <span v-else>{{ nameFor('mfg-work-order', row.workOrderId, '工单') }}</span>
                 </div>
                 <div class="trace-mobile-links">
                   <span>报工</span>
-                  <el-button v-if="canNavigate('mfg-work-report', row.reportId)" link type="primary" @click="goTo('mfg-work-report', row.reportId)">
+                  <el-button
+                    v-if="canNavigate('mfg-work-report', row.reportId)"
+                    link
+                    type="primary"
+                    @click="goTo('mfg-work-report', row.reportId)"
+                  >
                     {{ nameFor('mfg-work-report', row.reportId, '报工') }}
                   </el-button>
                   <span v-else>{{ nameFor('mfg-work-report', row.reportId, '报工') }}</span>
                 </div>
-                <el-button v-if="canNavigate('trace-product-lot', row.productLotId)" link type="primary" @click="goTo('trace-product-lot', row.productLotId)">
+                <el-button
+                  v-if="canNavigate('trace-product-lot', row.productLotId)"
+                  link
+                  type="primary"
+                  @click="goTo('trace-product-lot', row.productLotId)"
+                >
                   查看生产批次
                 </el-button>
-                <el-button v-if="canVerifyOutput(row)" class="trace-check" link type="primary"
-                  :data-trace-check="row.usageId" @click="verifyOutput(row)">
+                <el-button
+                  v-if="canVerifyOutput(row)"
+                  class="trace-check"
+                  link
+                  type="primary"
+                  :data-trace-check="row.usageId"
+                  @click="verifyOutput(row)"
+                >
                   核对用料与终检
                 </el-button>
               </template>
@@ -403,7 +583,10 @@ onBeforeUnmount(() => controller?.abort());
               </span>
             </li>
           </ul>
-          <p v-else class="trace-feedback" role="status">当前批次暂无{{ isInputs ? '投入物料' : '直接使用' }}记录。</p>
+          <p v-else class="trace-feedback" role="status">
+            {{ isInputs ? '本成品批次暂无直接投料记录。' : '当前物料批次暂无直接使用记录。' }}
+            <template v-if="canShowRelations">前序工序的用料请核对上方的关系图或最新批次记录。</template>
+          </p>
         </section>
       </template>
     </div>

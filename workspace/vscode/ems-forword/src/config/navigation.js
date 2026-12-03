@@ -4,6 +4,8 @@
  */
 // navigation.js根据资源配置和当前账号权限生成侧边菜单，而不是把80个菜单逐项写死。
 import { domainDefinitions, getDomainResources } from '@/config/resources';
+import { operationsEnabled } from '@/config/operations';
+import { isFrameworkPreview } from '@/utils/auth';
 import { hasPermission, resourcePermission } from '@/utils/permission';
 
 const mfgNavigationOrder = new Map(
@@ -36,6 +38,24 @@ function orderedDomainResources(domain) {
 // 各业务域独有的特殊页面入口；未列出的域视为没有特殊入口。
 const SPECIAL_DOMAIN_ENTRIES = {
   mfg: [
+    ...(operationsEnabled ? [
+      {
+        label: '班次生产看板',
+        icon: 'activity',
+        path: '/mfg/shift-output',
+        requiresBackend: true,
+        description: '按日期、工位和班次查看产量、审核报工',
+        permission: 'dashboard:summary:view',
+      },
+      {
+        label: '车间工位',
+        icon: 'route',
+        path: '/mfg/shopfloor',
+        requiresBackend: true,
+        description: '查看车间、产线和各工位的运行状态',
+        permission: 'dashboard:big-screen:view',
+      },
+    ] : []),
     {
       label: '智能排产工作台',
       icon: 'route',
@@ -147,7 +167,23 @@ moduleCatalog.ai = {
 // 侧边栏菜单的业务分组顺序，最终还会经过filterItem递归权限过滤。
 export const navigationGroups = [
   {
-    label: 'AI 与阶段二核心',
+    label: '运营中心',
+    items: [
+      { label: '首页', icon: 'dashboard', path: '/dashboard', permission: 'dashboard:summary:view' },
+      {
+        label: '生产运营大屏',
+        icon: 'monitor',
+        path: '/big-screen/production',
+        featured: true,
+        permission: 'dashboard:big-screen:view',
+      },
+      moduleEntry('mfg'),
+      moduleEntry('wms'),
+      moduleEntry('qms'),
+    ],
+  },
+  {
+    label: 'AI 工作台',
     items: [
       {
         label: 'AI 智能对话',
@@ -184,26 +220,10 @@ export const navigationGroups = [
         icon: 'activity',
         path: '/ai/dify',
         featured: true,
-        description: '课堂质检预设、编排执行报告与真实节点轨迹',
+        description: '质检记录核对、流程执行报告与节点轨迹',
         permission: 'ai:assistant:use',
       },
       { label: '预警中心', icon: 'bell', path: '/ai/alert', permission: 'ai:assistant:use' },
-      {
-        label: '可视化大屏',
-        icon: 'monitor',
-        path: '/big-screen/production',
-        featured: true,
-        permission: 'dashboard:big-screen:view',
-      },
-    ],
-  },
-  {
-    label: '运营中心',
-    items: [
-      { label: '首页', icon: 'dashboard', path: '/dashboard', permission: 'dashboard:summary:view' },
-      moduleEntry('mfg'),
-      moduleEntry('wms'),
-      moduleEntry('qms'),
     ],
   },
   {
@@ -221,7 +241,7 @@ export function getModuleDefinition(moduleKey) {
   const definition = moduleCatalog[moduleKey] || moduleCatalog.sys;
   return {
     ...definition,
-    entries: (definition.entries || []).filter((item) => !item.permission || hasPermission(item.permission)),
+    entries: (definition.entries || []).map(filterItem).filter(Boolean),
   };
 }
 
@@ -288,6 +308,7 @@ export function getNavigationGroups() {
 
 // 权限过滤的核心：无权限菜单直接移除；父菜单没有任何可见子项时也不显示。
 function filterItem(item) {
+  if (item.requiresBackend && isFrameworkPreview()) return null;
   if (item.permission && !hasPermission(item.permission)) {
     return null;
   }

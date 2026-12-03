@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
+import { materialBatchOrigin } from '../src/utils/material-batch-origin.js';
 
 const component = readFileSync(new URL('../src/components/business/LotTraceDrawer.vue', import.meta.url), 'utf8');
 const script = component.split('<script setup>')[1].split('</script>')[0].replace(/^import .+;\r?$/gm, '');
@@ -107,4 +108,118 @@ test('父页面先关闭且组件稍后发出 close，下一次打开仍可重�
   assert.equal(request.url, source.url);
   assert.equal(drawer.state.value, 'ready');
   assert.equal(drawer.data.value[0].usageId, second.usageId);
+});
+
+const relationsComponent = readFileSync(new URL('../src/components/business/ProductLotRelations.vue', import.meta.url), 'utf8');
+const relationsScript = relationsComponent.split('<script setup>')[1].split('</script>')[0].replace(/^import .+;\r?$/gm, '');
+
+function createRelations(overrides = {}) {
+  const props = { lotNo: 'A', batchOrigins: {} };
+  const pending = [];
+  const context = {
+    AbortController,
+    defineProps: () => props,
+    ref: (value) => ({ value }),
+    computed: (get) => ({ get value() { return get(); } }),
+    watch: () => {},
+    onBeforeUnmount: () => {},
+    hasRequestPermission: () => false,
+    materialBatchOrigin,
+    getCourseTrace: (lotNo, method, signal) => new Promise((resolve, reject) => pending.push({ lotNo, method, signal, resolve, reject })),
+    ...overrides,
+  };
+  vm.runInNewContext(relationsScript + '\nglobalThis.relations = { readRelations, graph, record, busy, failed, recordsAgree, originLabel };', context);
+  return { ...context.relations, props, pending };
+}
+
+test('前序用料按确切批号识别自制组件和已确认采购入库，草稿与供应商号误匹配不当作来源', async () => {
+  const orders = new Map([
+    ['/api/wms/inbound-order/103', { inboundId: 103, auditStatus: 'APPROVED', inboundType: 'PURCHASE' }],
+    ['/api/wms/inbound-order/104', { inboundId: 104, auditStatus: 'DRAFT', inboundType: 'PURCHASE' }],
+  ]);
+  const relations = createRelations({
+    hasRequestPermission: () => true,
+    getResourcePage: async (url, parameters) => {
+      if (url.endsWith('/material-batch')) {
+        const rows = {
+          produced: [{ batchNo: 'produced', batchId: 1, sourceOrderType: 'PRODUCT_LOT' }],
+          purchased: [{ batchNo: 'other', supplierBatchNo: 'purchased', supplierId: 20 }, { batchNo: 'purchased', batchId: 3 }],
+          draft: [{ batchNo: 'draft', batchId: 4 }],
+          unrelated: [{ batchNo: 'other', supplierBatchNo: 'unrelated', supplierId: 20 }],
+        };
+        return { data: { records: rows[parameters.keyword] } };
+      }
+      assert.ok(url.endsWith('/inbound-detail'));
+      return { data: { records: [{ batchId: parameters.batchId, inboundId: 100 + parameters.batchId }] } };
+    },
+    getResourceList: async (url) => ({ data: orders.get(url) }),
+  });
+  const read = relations.readRelations();
+  const materials = ['produced', 'purchased', 'draft', 'unrelated'].map((batchNo) => ({ batchNo }));
+  for (const request of relations.pending) request.resolve({ data: { lotNo: 'A', materials } });
+  await read;
+  assert.equal(relations.originLabel('produced'), '自制组件');
+  assert.equal(relations.originLabel('purchased'), '外购入料');
+  assert.equal(relations.originLabel('draft'), '来源未核对');
+  assert.equal(relations.originLabel('unrelated'), '来源未核对');
+});
+
+test('批次切换取消旧请求，源记录先到可读，关系图故障后可重新查询', async () => {
+  const relations = createRelations();
+  const firstRead = relations.readRelations();
+  relations.props.lotNo = 'B';
+  const secondRead = relations.readRelations();
+  const [oldRecord, oldGraph, newRecord, newGraph] = relations.pending;
+  assert.equal(oldGraph.signal.aborted, true);
+  assert.equal(newGraph.lotNo, 'B');
+  newRecord.resolve({ data: { lotNo: 'B', materials: [] } });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(relations.record.value.lotNo, 'B');
+  assert.equal(relations.busy.value, true);
+  newGraph.reject(new Error('graph unavailable'));
+  await secondRead;
+  oldGraph.resolve({ data: { lotNo: 'A' } });
+  oldRecord.resolve({ data: { lotNo: 'A' } });
+  await firstRead;
+  assert.equal(relations.failed.value, true);
+  assert.equal(relations.record.value.lotNo, 'B');
+  assert.equal(relations.graph.value, null);
+  const retry = relations.readRelations();
+  const trace = { lotNo: 'B', qualifiedQuantity: 8, materials: [] };
+  for (const request of relations.pending.slice(4)) request.resolve({ data: trace });
+  await retry;
+  assert.equal(relations.failed.value, false);
+  assert.equal(relations.recordsAgree.value, true);
+});
+
+test('重试期间保留同一批次的可读图谱，失败和不同批次响应均不参与一致性确认', async () => {
+  const relations = createRelations();
+  const firstRead = relations.readRelations();
+  const verified = { lotNo: 'A', qualifiedQuantity: 10, materials: [] };
+  for (const request of relations.pending.slice(0, 2)) request.resolve({ data: verified });
+  await firstRead;
+  assert.equal(relations.recordsAgree.value, true);
+
+  const retry = relations.readRelations();
+  assert.equal(relations.graph.value, verified);
+  assert.equal(relations.recordsAgree.value, null);
+  relations.pending[2].resolve({ data: { ...verified, qualifiedQuantity: 12 } });
+  relations.pending[3].resolve({ data: { ...verified, lotNo: 'B' } });
+  await retry;
+  assert.equal(relations.failed.value, true);
+  assert.equal(relations.graph.value, verified);
+  assert.equal(relations.record.value.qualifiedQuantity, 12);
+  assert.equal(relations.recordsAgree.value, null);
+});
+
+test('关系核对接受行序和数字格式差异，并识别同一物料批次重复用料的数量变化', () => {
+  const relations = createRelations();
+  const base = { lotNo: 'C', workOrderNo: 'W', status: 'STORED', qualifiedQuantity: 12 };
+  const line = { batchNo: 'MAT', usedQuantity: '1.0000', source: 'APPROVED_REPORT' };
+  relations.record.value = { ...base, materials: [line, { ...line, usedQuantity: 3 }] };
+  relations.graph.value = { ...base, materials: [{ ...line, usedQuantity: 3 }, { ...line, usedQuantity: 1 }] };
+  assert.equal(relations.recordsAgree.value, true);
+  relations.graph.value.materials[1].usedQuantity = 2;
+  assert.equal(relations.recordsAgree.value, false);
+  assert.equal(relations.record.value.materials[0].usedQuantity, '1.0000');
 });
