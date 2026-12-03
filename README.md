@@ -1,10 +1,15 @@
 # AI-MES Copilot
 
+[打开台灯 MES](http://127.0.0.1:5181/) · [本轮收口验收](docs/STAGE2_COURSE_FINAL_ACCEPTANCE.md) · [从业务菜单现场演示](docs/COURSE_TEACHER_LIVE_DEMO.md) · [逐项核对](docs/TEACHER_REQUIREMENTS_CHECKLIST.md)
+
+
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 **在智能台灯制造场景里，用自然语言查库存和工单、查有出处的工艺资料，并把建议带到可确认的业务预览。**
 
 [按演示指南试用](docs/TEACHER_DEMO.md) · [配置与启动](docs/SETUP.md) · [功能目录](docs/FEATURES.md) · [验证记录](docs/VERIFICATION.md) · [English](README.en.md)
+
+[项目情况与当前进度（2026-11-29）](PROJECT_STATUS.md) · [课程逐项验收](docs/TEACHER_REQUIREMENTS_CHECKLIST.md) · [教师现场流程](docs/COURSE_TEACHER_WALKTHROUGH.md) · [课程独立演练环境](services/course-demo/README.md)
 
 | 第一次体验 | 你会看到什么 |
 | --- | --- |
