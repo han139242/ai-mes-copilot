@@ -6,12 +6,17 @@ import com.neuedu.ems.entity.qms.QmsNonconformingDetail;
 import com.neuedu.ems.entity.qms.QmsNonconformingOrder;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.util.List;
 
 /**
  * 不合格品处理单 Service 接口。
  */
 public interface QmsNonconformingOrderService extends IService<QmsNonconformingOrder> {
+    ClosureStatistics getClosureStatistics(LocalDate beginDate, LocalDate endDate);
+
+    record ClosureStatistics(long total, long closed, BigDecimal rate, long openCount) { }
+
 
     /**
      * 分页查询不合格品处理单，支持单号、检验单、产品批次、处理方式、审批状态和状态筛选。

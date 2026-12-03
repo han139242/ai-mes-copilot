@@ -1,5 +1,6 @@
 package com.neuedu.ems.controller.mfg;
 
+import com.neuedu.ems.course.CourseReportWorkbook;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.neuedu.ems.common.ResultCode;
 import com.neuedu.ems.common.ResultData;
@@ -35,6 +36,9 @@ public class MfgWorkReportController {
 
     @Autowired
     private ExcelExportUtil excelExportUtil;
+
+    @Autowired(required = false)
+    private CourseReportWorkbook courseReportWorkbook;
 
     @Autowired
     private com.neuedu.ems.service.mfg.WorkReportPreparationService preparation;
@@ -190,6 +194,10 @@ public class MfgWorkReportController {
                       @RequestParam(required = false) Long stationId,
                       @RequestParam(required = false) String auditStatus) {
         List<MfgWorkReport> reports = mfgWorkReportService.listWorkReports(keyword, taskId, operatorId, stationId, auditStatus);
+        if (courseReportWorkbook != null) {
+            courseReportWorkbook.export(response, reports);
+            return;
+        }
         excelExportUtil.exportExcel(response, reports, MfgWorkReport.class, "生产报工列表", "生产报工列表");
     }
 

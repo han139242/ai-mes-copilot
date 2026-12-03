@@ -14,6 +14,7 @@ import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.Set;
+import java.util.HashSet;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.Mockito.mock;
@@ -28,6 +29,18 @@ class JwtAuthenticationFilterTest {
     private JwtUtil jwtUtil;
     private PermissionService permissionService;
     private TokenRevocationService tokenRevocationService;
+
+    @Test
+    void rapidSignInsProduceIndependentTokensForTheSameAccount() throws Exception {
+        JwtUtil issuer = new JwtUtil();
+        Set<String> tokenIds = new HashSet<>();
+        for (int attempt = 0; attempt < 10; attempt++) {
+            String token = issuer.generateToken(1L, "admin");
+            assertEquals(1L, issuer.getUserIdFromToken(token));
+            tokenIds.add(issuer.parseToken(token).getId());
+        }
+        assertEquals(10, tokenIds.size());
+    }
 
     @Test void onlyLoginGuidanceIsAnonymousAndEnrollmentGuidanceStaysProtected() throws Exception {
         var openRequest=new MockHttpServletRequest("POST","/api/auth/face/frame");

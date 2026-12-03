@@ -3,9 +3,11 @@ package com.neuedu.ems.service.impl.eam;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
+import com.neuedu.ems.course.CourseDashboardChanges;
 import com.neuedu.ems.entity.eam.EamEquipment;
 import com.neuedu.ems.mapper.eam.EamEquipmentMapper;
 import com.neuedu.ems.service.eam.EamEquipmentService;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
@@ -16,6 +18,8 @@ import java.util.List;
  */
 @Service
 public class EamEquipmentServiceImpl extends ServiceImpl<EamEquipmentMapper, EamEquipment> implements EamEquipmentService {
+    @Autowired(required = false)
+    private CourseDashboardChanges courseDashboardChanges;
 
     /**
      * 分页查询设备列表，支持关键字搜索、状态筛选和分类筛选。
@@ -69,7 +73,11 @@ public class EamEquipmentServiceImpl extends ServiceImpl<EamEquipmentMapper, Eam
             return false;
         }
         equipment.setDeletedFlag(null);
-        return baseMapper.updateById(equipment) > 0;
+        boolean updated = baseMapper.updateById(equipment) > 0;
+        if (updated && equipment.getStatus() != null && courseDashboardChanges != null) {
+            courseDashboardChanges.equipmentUpdated(equipment.getEquipmentId());
+        }
+        return updated;
     }
 
     /**

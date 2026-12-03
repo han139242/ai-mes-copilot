@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
+           xmlns:tns="urn:ai-mes:course:batch-trace:v1"
+           targetNamespace="urn:ai-mes:course:batch-trace:v1" elementFormDefault="qualified">
+    <xs:element name="GetBatchTraceRequest">
+        <xs:complexType>
+            <xs:sequence>
+                <xs:element name="lotNo" type="tns:LotNumber"/>
+            </xs:sequence>
+        </xs:complexType>
+    </xs:element>
+    <xs:simpleType name="LotNumber">
+        <xs:restriction base="xs:string">
+            <xs:minLength value="1"/>
+            <xs:maxLength value="64"/>
+        </xs:restriction>
+    </xs:simpleType>
+    <xs:element name="GetBatchTraceResponse">
+        <xs:complexType>
+            <xs:sequence>
+                <xs:element name="lotNo" type="tns:LotNumber"/>
+                <xs:element name="workOrderNo" type="xs:string"/>
+                <xs:element name="productName" type="xs:string"/>
+                <xs:element name="status" type="xs:string"/>
+                <xs:element name="qualifiedQuantity" type="xs:decimal"/>
+                <xs:element name="material" type="tns:Material" minOccurs="0" maxOccurs="unbounded"/>
+            </xs:sequence>
+        </xs:complexType>
+    </xs:element>
+    <xs:complexType name="Material">
+        <xs:sequence>
+            <xs:element name="batchNo" type="xs:string"/>
+            <xs:element name="materialName" type="xs:string"/>
+            <xs:element name="usedQuantity" type="xs:decimal"/>
+            <xs:element name="source" type="xs:string"/>
+        </xs:sequence>
+    </xs:complexType>
+</xs:schema>

@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.neuedu.ems.common.AuthorizationContext;
 import com.neuedu.ems.common.ResultCode;
 import com.neuedu.ems.common.ResultData;
+import com.neuedu.ems.course.CourseReplicaReads;
 import com.neuedu.ems.entity.trace.TraceProductLot;
 import com.neuedu.ems.exception.DataScopeAccessDeniedException;
 import com.neuedu.ems.service.trace.TraceProductLotService;
@@ -37,6 +38,9 @@ public class TraceProductLotController {
     @Autowired
     private ExcelExportUtil excelExportUtil;
 
+    @Autowired
+    private CourseReplicaReads courseReplicaReads;
+
     /**
      * 分页查询产品批次，支持关键字、产品、工单和状态筛选。
      * @param current 当前页码，默认1
@@ -53,8 +57,10 @@ public class TraceProductLotController {
                            @RequestParam(required = false) String keyword,
                            @RequestParam(required = false) Long productId,
                            @RequestParam(required = false) Long workOrderId,
-                           @RequestParam(required = false) String status) {
-        Page<TraceProductLot> result = traceProductLotService.pageProductLots(current, size, keyword, productId, workOrderId, status);
+                           @RequestParam(required = false) String status,
+                           @RequestParam(defaultValue = "false") boolean consistentRead) {
+        Page<TraceProductLot> result = courseReplicaReads.readPage("trace-page", consistentRead, () ->
+                traceProductLotService.pageProductLots(current, size, keyword, productId, workOrderId, status));
         return ResultData.success(ResultCode.SUCCESS, result);
     }
 

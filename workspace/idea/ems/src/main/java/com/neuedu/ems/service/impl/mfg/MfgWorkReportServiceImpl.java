@@ -18,6 +18,7 @@ import com.neuedu.ems.entity.qms.QmsInspectionScheme;
 import com.neuedu.ems.entity.sys.SysOperationLog;
 import com.neuedu.ems.entity.sys.SysStatusChangeLog;
 import com.neuedu.ems.entity.mdm.MdmProduct;
+import com.neuedu.ems.course.CourseReportOutbox;
 import com.neuedu.ems.entity.trace.TraceMaterialUsage;
 import com.neuedu.ems.entity.trace.TraceProductLot;
 import com.neuedu.ems.entity.wms.WmsInventory;
@@ -132,6 +133,9 @@ public class MfgWorkReportServiceImpl extends ServiceImpl<MfgWorkReportMapper, M
 
     @Autowired
     private TraceMaterialUsageMapper traceMaterialUsageMapper;
+
+    @Autowired(required = false)
+    private CourseReportOutbox courseReportOutbox;
 
     @Autowired
     private QmsInspectionSchemeMapper qmsInspectionSchemeMapper;
@@ -441,6 +445,9 @@ public class MfgWorkReportServiceImpl extends ServiceImpl<MfgWorkReportMapper, M
         if (workOrder != null) {
             consumeLineSideMaterials(existing, workOrder, operatorId, now);
             generateQualityChain(existing, workOrder, operatorId, now);
+            if (courseReportOutbox != null) {
+                courseReportOutbox.recordApproval(reportId, existing.getReportNo(), workOrder.getWorkOrderId());
+            }
             outputLineSideProducts(existing, workOrder, operatorId, now);
             aggregateWorkOrder(workOrder, operatorId, now);
             finishTaskIfReportedComplete(existing.getTaskId(), operatorId, now);

@@ -45,6 +45,12 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
 
     // 放行的路径（无需鉴权的接口，如登录、注册、静态资源）
+    @org.springframework.beans.factory.annotation.Value("${mes.course.rpc.server:false}")
+    private boolean courseRpcServer;
+
+    @org.springframework.beans.factory.annotation.Value("${mes.course.live.enabled:false}")
+    private boolean courseLiveEnabled;
+
     private static final String[] EXCLUDE_PATHS = {
             "/api/auth/login",
             "/api/auth/face/challenge",
@@ -151,6 +157,16 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         // 1. 放行OPTIONS预检请求
         if ("OPTIONS".equalsIgnoreCase(request.getMethod())) {
             response.setStatus(HttpServletResponse.SC_OK);
+            return true;
+        }
+        String path = request.getRequestURI();
+        if (courseRpcServer && ("GET".equals(request.getMethod()) && "/course-soap/batch-trace.wsdl".equals(path)
+                || "POST".equals(request.getMethod()) && "/course-soap/".equals(path)
+                    && request.getHeader("X-Course-Service-Key") != null)) {
+            return true;
+        }
+        if (courseLiveEnabled && "GET".equals(request.getMethod()) && "/api/dashboard/course-live".equals(path)
+                && "websocket".equalsIgnoreCase(request.getHeader("Upgrade"))) {
             return true;
         }
         if (isExcludePath(request.getRequestURI())) {

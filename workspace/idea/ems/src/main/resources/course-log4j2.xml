@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Configuration status="WARN">
+    <Properties>
+        <Property name="instance">${env:MES_COURSE_INSTANCE:-mes}</Property>
+        <Property name="directory">${env:COURSE_LOG_DIR:-/srv/mes/uploads/logs}</Property>
+        <Property name="layout">%d{ISO8601} %-5level instance=%X{instance} request=%X{requestId} %c{1.} - %m%n%throwable</Property>
+    </Properties>
+    <Appenders>
+        <Console name="Console" target="SYSTEM_OUT">
+            <PatternLayout pattern="${layout}"/>
+        </Console>
+        <RollingFile name="Rolling" fileName="${directory}/${instance}.log"
+                     filePattern="${directory}/${instance}-%d{yyyy-MM-dd}-%i.log.gz">
+            <PatternLayout pattern="${layout}"/>
+            <Policies>
+                <TimeBasedTriggeringPolicy/>
+                <SizeBasedTriggeringPolicy size="8 MB"/>
+            </Policies>
+            <DefaultRolloverStrategy max="4">
+                <Delete basePath="${directory}" maxDepth="1">
+                    <IfFileName glob="${instance}-*.log.gz"/>
+                    <IfLastModified age="7d"/>
+                </Delete>
+            </DefaultRolloverStrategy>
+        </RollingFile>
+    </Appenders>
+    <Loggers>
+        <Root level="INFO">
+            <AppenderRef ref="Console"/>
+            <AppenderRef ref="Rolling"/>
+        </Root>
+    </Loggers>
+</Configuration>

@@ -2,6 +2,7 @@ package com.neuedu.ems.service.impl.sys;
 
 import com.neuedu.ems.util.RedisUtil;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import java.nio.charset.StandardCharsets;
@@ -31,6 +32,9 @@ public class TokenRevocationService {
     private final ReentrantLock redisCheckLock = new ReentrantLock();
     private volatile long redisRetryAfterNanos;
 
+    @Value("${mes.course.auth.require-shared-revocation:false}")
+    private boolean requireSharedRevocation;
+
     public TokenRevocationService(RedisUtil redisUtil) {
         this.redisUtil = redisUtil;
     }
@@ -41,13 +45,21 @@ public class TokenRevocationService {
         }
         String fingerprint = fingerprint(token);
         long expirationMillis = expiration.getTime();
-        localRevokedTokens.put(fingerprint, expirationMillis);
+
         long ttlSeconds = Math.max(1, expiration.toInstant().getEpochSecond() - Instant.now().getEpochSecond());
         try {
             redisUtil.set(KEY_PREFIX + fingerprint, Boolean.TRUE, ttlSeconds, TimeUnit.SECONDS);
         } catch (RuntimeException e) {
+            if (requireSharedRevocation) {
+                throw sharedRevocationUnavailable();
+            }
             log.warn("Redis unavailable while revoking token; using local blacklist: {}", e.getMessage());
         }
+        rememberLocalRevocation(fingerprint, expirationMillis);
+    }
+
+    private void rememberLocalRevocation(String fingerprint, long expirationMillis) {
+        localRevokedTokens.put(fingerprint, expirationMillis);
     }
 
     public boolean isRevoked(String token) {
@@ -79,7 +91,7 @@ public class TokenRevocationService {
         // 一次失败后短暂冷却，避免并发鉴权在 Lettuce 共享连接锁前逐个重连。
         // 本机已注销令牌在进入此方法前已拦截；JWT 和权限校验仍照常执行。
         if (cooldownActive()) {
-            return false;
+            return unavailableRevocationResult();
         }
         boolean locked = false;
         try {
@@ -110,7 +122,7 @@ public class TokenRevocationService {
     /** 拿到锁后再查一次冷却与 Redis；等锁期间可能已被其它线程标记为不可用。 */
     private boolean existsUnderLock(String fingerprint) {
         if (cooldownActive()) {
-            return false;
+            return unavailableRevocationResult();
         }
         return redisUtil.exists(KEY_PREFIX + fingerprint);
     }
@@ -119,7 +131,18 @@ public class TokenRevocationService {
     private boolean markRedisUnavailable(RuntimeException e) {
         redisRetryAfterNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
         log.debug("Redis unavailable while checking revoked token: {}", e.getMessage());
+        return unavailableRevocationResult();
+    }
+
+    private boolean unavailableRevocationResult() {
+        if (requireSharedRevocation) {
+            throw sharedRevocationUnavailable();
+        }
         return false;
+    }
+
+    private ResponseStatusException sharedRevocationUnavailable() {
+        return new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "共享登录状态暂不可用，请稍后重试");
     }
 
     private String fingerprint(String token) {

@@ -13,6 +13,7 @@ import javax.crypto.SecretKey;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.UUID;
 
 /**
  * JWT工具类：生成token、解析token、验证token有效性
@@ -48,8 +49,8 @@ public class JwtUtil {
         return Jwts.builder()
                 // 设置自定义声明
                 .setClaims(claims)
-                // 设置JWT ID（可选，唯一标识token）
-                .setId(String.valueOf(userId))
+                // 同一账号连续登录也拥有独立会话，退出时只注销当前令牌。
+                .setId(UUID.randomUUID().toString())
                 // 设置签发时间
                 .setIssuedAt(new Date())
                 // 设置过期时间（当前时间 + 过期秒数）

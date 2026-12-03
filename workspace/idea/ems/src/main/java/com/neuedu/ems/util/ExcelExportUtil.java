@@ -46,7 +46,10 @@ public class ExcelExportUtil {
     public void exportExcel(HttpServletResponse response, List<?> data, Class<?> clazz,
                            String fileName, String sheetName) {
         // 1. 先在内存里把 Excel 写完。此时还没有动过 response，失败也不会污染响应头。
-        byte[] bytes = writeToBytes(data, clazz, sheetName);
+        writeDownload(response, writeToBytes(data, clazz, sheetName), fileName);
+    }
+
+    public void writeDownload(HttpServletResponse response, byte[] bytes, String fileName) {
 
         // 2. 写入成功后才设置下载响应头，避免异常响应被 xlsx 的 Content-Type 卡住
         try {

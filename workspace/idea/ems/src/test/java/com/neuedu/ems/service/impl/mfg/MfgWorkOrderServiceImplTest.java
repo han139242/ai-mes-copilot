@@ -14,6 +14,7 @@ import com.neuedu.ems.entity.mfg.MfgTask;
 import com.neuedu.ems.entity.sys.SysOperationLog;
 import com.neuedu.ems.entity.sys.SysStatusChangeLog;
 import com.neuedu.ems.entity.wms.WmsInventory;
+import com.neuedu.ems.entity.wms.WmsWarehouse;
 import com.neuedu.ems.exception.BusinessException;
 import com.neuedu.ems.mapper.mfg.MfgProductionOrderMapper;
 import com.neuedu.ems.mapper.mfg.MfgProductionPlanMapper;
@@ -27,6 +28,7 @@ import com.neuedu.ems.mapper.mfg.MfgTaskMapper;
 import com.neuedu.ems.mapper.sys.SysOperationLogMapper;
 import com.neuedu.ems.mapper.sys.SysStatusChangeLogMapper;
 import com.neuedu.ems.mapper.wms.WmsInventoryMapper;
+import com.neuedu.ems.mapper.wms.WmsWarehouseMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -41,6 +43,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -176,6 +179,41 @@ class MfgWorkOrderServiceImplTest {
         assertEquals(new BigDecimal("206.0000"), reserved.getValue().getShortageQuantity());
         assertEquals(new BigDecimal("0.0000"), reserved.getValue().getReservedQuantity());
         assertEquals("WAIT_READY", reserved.getValue().getStatus());
+    }
+
+    @Test
+    void generateCanExplicitlySupplyAnAssemblyFromQualifiedComponentStock() {
+        stubProductionDefinition();
+        when(planMapper.selectOne(any())).thenReturn(plan());
+        when(workOrderMapper.selectCount(any())).thenReturn(0L);
+        when(orderMapper.selectOne(any())).thenReturn(order());
+        when(workOrderMapper.insert(any(MfgWorkOrder.class))).thenAnswer(invocation -> {
+            invocation.<MfgWorkOrder>getArgument(0).setWorkOrderId(5L);
+            return 1;
+        });
+        var semi = new WmsWarehouse();
+        semi.setStatus("ENABLE");
+        semi.setDeletedFlag(0);
+        semi.setWarehouseType("SEMI_FINISHED");
+        var warehouses = (WmsWarehouseMapper) ReflectionTestUtils.getField(service, "warehouseMapper");
+        when(warehouses.selectById(8L)).thenReturn(semi);
+        MdmBomItem component = bomItem();
+        component.setChildBomId(99L);
+        when(bomItemMapper.selectList(any())).thenReturn(List.of(component));
+        when(supplyAllocations.reserve(any(), any(), any(), any(), any(), eq(8L))).thenAnswer(invocation -> {
+            BigDecimal required = invocation.getArgument(1);
+            return new com.neuedu.ems.service.mfg.SupplyAllocationService.Reservation(required, BigDecimal.ZERO, List.of());
+        });
+        MfgWorkOrder command = request("100");
+        command.setComponentStockWarehouseId(8L);
+
+        assertEquals(5L, service.generateWorkOrder(2L, command, 9L).getWorkOrderId());
+
+        var inserted = ArgumentCaptor.forClass(MfgWorkOrderMaterial.class);
+        verify(materialMapper).insert(inserted.capture());
+        assertEquals("STOCK", inserted.getValue().getSupplyType());
+        verify(supplyAllocations).reserve(any(), eq(new BigDecimal("206.0000")), any(), eq(9L), any(), eq(8L));
+        verify(supplyAllocations, never()).reserve(any(), any(), any(), any(), any());
     }
 
     @Test

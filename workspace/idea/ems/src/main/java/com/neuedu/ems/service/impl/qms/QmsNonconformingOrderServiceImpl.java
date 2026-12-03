@@ -34,6 +34,8 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
 
@@ -82,6 +84,17 @@ public class QmsNonconformingOrderServiceImpl extends ServiceImpl<QmsNonconformi
     @Autowired
     private MfgWorkReportService mfgWorkReportService;
     @Autowired(required = false) private org.springframework.context.ApplicationEventPublisher componentEvents;
+
+    @Override
+    public ClosureStatistics getClosureStatistics(LocalDate beginDate, LocalDate endDate) {
+        if (beginDate.isAfter(endDate)) {
+            throw new BusinessException(ResultCode.PARAM_ERROR.getCode(), "开始日期不能晚于结束日期");
+        }
+        var counts = baseMapper.countClosure(beginDate.atStartOfDay(), endDate.plusDays(1).atStartOfDay());
+        BigDecimal rate = counts.total() == 0 ? null : BigDecimal.valueOf(counts.closed()).multiply(BigDecimal.valueOf(100))
+                .divide(BigDecimal.valueOf(counts.total()), 2, RoundingMode.HALF_UP);
+        return new ClosureStatistics(counts.total(), counts.closed(), rate, counts.openCount());
+    }
 
     /**
      * 分页查询不合格品处理单，支持单号、检验单、产品批次、处理方式、审批状态和状态筛选。

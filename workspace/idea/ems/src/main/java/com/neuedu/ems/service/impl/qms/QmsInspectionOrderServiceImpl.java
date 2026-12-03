@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.neuedu.ems.common.BusinessStatus;
 import com.neuedu.ems.common.ResultCode;
+import com.neuedu.ems.course.CourseDashboardChanges;
 import com.neuedu.ems.entity.qms.QmsInspectionOrder;
 import com.neuedu.ems.entity.qms.QmsInspectionResult;
 import com.neuedu.ems.entity.qms.QmsInspectionSchemeItem;
@@ -44,6 +45,8 @@ import java.util.Set;
  */
 @Service
 public class QmsInspectionOrderServiceImpl extends ServiceImpl<QmsInspectionOrderMapper, QmsInspectionOrder> implements QmsInspectionOrderService {
+    @Autowired(required = false)
+    private CourseDashboardChanges courseDashboardChanges;
     @org.springframework.beans.factory.annotation.Autowired
     private com.neuedu.ems.service.sys.BusinessNumberService numbers;
 
@@ -557,6 +560,9 @@ public class QmsInspectionOrderServiceImpl extends ServiceImpl<QmsInspectionOrde
                 sampleQuantity, qualifiedQuantity, unqualifiedQuantity, inspectionTime);
         propagateSubmittedResult(existing, targets.batch(), targets.productLot(), normalizedInspectionResult,
                 operatorId, inspectionTime);
+        if (courseDashboardChanges != null) {
+            courseDashboardChanges.qualityCompleted(inspectionId);
+        }
         return true;
     }
 

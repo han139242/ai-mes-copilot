@@ -108,6 +108,9 @@ public class PermissionCodeResolver {
             rule("GET", "/api/trace/barcode/scan/[^/]+", "trace:barcode:scan"),
             rule("GET", "/api/trace/product-lot/lot-no/[^/]+", "trace:product-lot:trace"),
             rule("GET", "/api/trace/product-lot/[^/]+/trace", "trace:product-lot:trace"),
+            rule("GET", "/api/trace/product-lot/[^/]+/course-(graph|soap)", "trace:product-lot:trace"),
+            rule("POST", "/api/dashboard/course-live-ticket", "dashboard:big-screen:view"),
+            rule("GET", "/api/dashboard/course-shopfloor", "dashboard:big-screen:view"),
             rule("GET", "/api/trace/material-usage/batch/[^/]+", "trace:material-usage:reverse-trace")
     );
 

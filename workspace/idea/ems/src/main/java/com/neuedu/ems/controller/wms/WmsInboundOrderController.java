@@ -3,6 +3,7 @@ package com.neuedu.ems.controller.wms;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.neuedu.ems.common.ResultCode;
 import com.neuedu.ems.common.ResultData;
+import com.neuedu.ems.course.CourseReplicaReads;
 import com.neuedu.ems.entity.wms.WmsInboundDetail;
 import com.neuedu.ems.entity.wms.WmsInboundOrder;
 import com.neuedu.ems.service.wms.WmsInboundOrderService;
@@ -36,6 +37,9 @@ public class WmsInboundOrderController {
     @Autowired
     private ExcelExportUtil excelExportUtil;
 
+    @Autowired
+    private CourseReplicaReads courseReplicaReads;
+
     /**
      * 分页查询入库单列表，支持入库单号、类型、仓库、来源单据和审核状态筛选。
      * @param current 当前页码，默认1
@@ -56,9 +60,10 @@ public class WmsInboundOrderController {
                            @RequestParam(required = false) Long warehouseId,
                            @RequestParam(required = false) String sourceOrderType,
                            @RequestParam(required = false) Long sourceOrderId,
-                           @RequestParam(required = false) String auditStatus) {
-        Page<WmsInboundOrder> result = wmsInboundOrderService.pageInboundOrders(
-                current, size, keyword, inboundType, warehouseId, sourceOrderType, sourceOrderId, auditStatus);
+                           @RequestParam(required = false) String auditStatus,
+                           @RequestParam(defaultValue = "false") boolean consistentRead) {
+        Page<WmsInboundOrder> result = courseReplicaReads.readPage("inbound-order-page", consistentRead, () ->
+                wmsInboundOrderService.pageInboundOrders(current, size, keyword, inboundType, warehouseId, sourceOrderType, sourceOrderId, auditStatus));
         return ResultData.success(ResultCode.SUCCESS, result);
     }
 

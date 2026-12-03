@@ -27,6 +27,7 @@ import org.mockito.ArgumentCaptor;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -89,6 +90,34 @@ class QmsNonconformingOrderServiceImplTest {
         when(statusChangeLogMapper.insert(any(SysStatusChangeLog.class))).thenReturn(1);
         when(operationLogMapper.insert(any(SysOperationLog.class))).thenReturn(1);
         when(detailMapper.insert(any(QmsNonconformingDetail.class))).thenReturn(1);
+    }
+
+    @Test
+    void closureUsesAllOpenOrdersAndASeparateInclusiveDayRange() {
+        LocalDate start = LocalDate.of(2026, 11, 1);
+        LocalDate end = start.plusDays(6);
+        when(orderMapper.countClosure(start.atStartOfDay(), end.plusDays(1).atStartOfDay()))
+                .thenReturn(new QmsNonconformingOrderMapper.ClosureCounts(260, 104, 330));
+
+        var result = service.getClosureStatistics(start, end);
+
+        assertEquals(260, result.total());
+        assertEquals(104, result.closed());
+        assertEquals(new BigDecimal("40.00"), result.rate());
+        assertEquals(330, result.openCount());
+    }
+
+    @Test
+    void closureWithNoOrdersInThePeriodHasNoRate() {
+        LocalDate day = LocalDate.of(2026, 11, 1);
+        when(orderMapper.countClosure(day.atStartOfDay(), day.plusDays(1).atStartOfDay()))
+                .thenReturn(new QmsNonconformingOrderMapper.ClosureCounts(0, 0, 12));
+
+        var result = service.getClosureStatistics(day, day);
+
+        assertEquals(0, result.total());
+        assertNull(result.rate());
+        assertEquals(12, result.openCount());
     }
 
     @Test

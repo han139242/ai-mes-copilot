@@ -107,8 +107,15 @@ public class WorkOrderSnapshotService {
     /** 冻结检验方案及其检验标准项目，逐条校验项目、产品与工序的一致性。 */
     private void freezeInspectionSchemes(ObjectNode root,MfgWorkOrder order) {
         ArrayNode frozenSchemes=root.putArray("inspectionSchemes");
-        for(QmsInspectionScheme scheme:schemes.selectList(new QueryWrapper<QmsInspectionScheme>()
-                .eq("product_id",order.getProductId()).eq("status","RELEASED").eq("deleted_flag",0).orderByAsc("scheme_id").last("FOR UPDATE"))) {
+        List<QmsInspectionScheme> released=schemes.selectList(new QueryWrapper<QmsInspectionScheme>()
+                .eq("product_id",order.getProductId()).eq("status","RELEASED").eq("deleted_flag",0).orderByAsc("scheme_id").last("FOR UPDATE"));
+        var steps=root.path("routeItems");
+        long outputOperation=steps.path(steps.size()-1).path("operationId").asLong();
+        boolean usesBoundFinal=outputOperation>0 && released.stream().anyMatch(scheme ->
+                "FINAL".equals(scheme.getInspectionType()) && Objects.equals(scheme.getOperationId(),outputOperation));
+        for(QmsInspectionScheme scheme:released) {
+            // A route-bound final overrides its historical product-level fallback. The frozen policy still rejects ambiguity.
+            if(usesBoundFinal && "FINAL".equals(scheme.getInspectionType()) && scheme.getOperationId()==null) continue;
             ObjectNode frozen=json.valueToTree(scheme);
             ArrayNode frozenStandards=frozen.putArray("standards");
             for(QmsInspectionSchemeItem item:schemeItems.selectList(new QueryWrapper<QmsInspectionSchemeItem>()

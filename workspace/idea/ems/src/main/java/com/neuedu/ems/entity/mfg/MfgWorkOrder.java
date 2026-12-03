@@ -58,6 +58,10 @@ public class MfgWorkOrder {
      */
     @TableField(exist = false)
     private String requestKey;
+
+    /** 生成工单时显式指定半成品仓，组件由足量合格库存供给。 */
+    @TableField(exist = false)
+    private Long componentStockWarehouseId;
     @Version
     private Integer version;
     private Long createdBy;

@@ -22,6 +22,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -62,6 +63,11 @@ public class QmsNonconformingOrderController {
         Page<QmsNonconformingOrder> result = qmsNonconformingOrderService.pageNonconformingOrders(
                 current, size, keyword, inspectionId, productLotId, dispositionType, approvalStatus, status);
         return ResultData.success(ResultCode.SUCCESS, result);
+    }
+
+    @GetMapping("/closure-statistics")
+    public ResultData closureStatistics(@RequestParam LocalDate beginDate, @RequestParam LocalDate endDate) {
+        return ResultData.success(ResultCode.SUCCESS, qmsNonconformingOrderService.getClosureStatistics(beginDate, endDate));
     }
 
     /**

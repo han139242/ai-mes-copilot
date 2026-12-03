@@ -555,10 +555,12 @@ public class MfgWorkOrderServiceImpl extends ServiceImpl<MfgWorkOrderMapper, Mfg
         ProcessRoute route = resolveReleasedRoute(order.getProductId(), plan.getLineId());
         List<MfgWorkOrderMaterial> materialRequirements = buildMaterialRequirements(
                 bom, plan.getPlannedQuantity());
+        Long componentWarehouseId = command.getComponentStockWarehouseId();
+        Set<Long> stockComponents = selectComponentStockWarehouse(componentWarehouseId, materialRequirements);
         LocalDateTime now = LocalDateTime.now();
         MfgWorkOrder workOrder = createRootWorkOrder(planId, plan, order, bom, route, command, operatorId, now);
         saveMaterialRequirements(workOrder, bom, materialRequirements, operatorId, now);
-        reserveRequirements(materialRequirements, requestKey, operatorId, now);
+        reserveRequirements(materialRequirements, requestKey, operatorId, now, componentWarehouseId, stockComponents);
         // 多层组件：每层先按本级需求预留，再按预留后缺口逐层展开子组件，直到没有组件缺口或触底。
         createComponentWorkOrders(workOrder, workOrder, plan, order, bom.getBomId(), materialRequirements,
                 requestKey, operatorId, now, new java.util.LinkedHashSet<>(List.of(bom.getBomId())));
@@ -687,8 +689,28 @@ public class MfgWorkOrderServiceImpl extends ServiceImpl<MfgWorkOrderMapper, Mfg
      * 半成品仓有没有货，只影响组件工单开工时"领半成品还是领原材料"，不影响要不要建这张工单；
      * 生成阶段就把半成品预留走，会让补产工单凭空消失，也会让并列的组件工单抢同一份库存。</p>
      */
+    private Set<Long> selectComponentStockWarehouse(Long warehouseId, List<MfgWorkOrderMaterial> requirements) {
+        if (warehouseId == null) return Set.of();
+        var warehouse = warehouseMapper.selectById(warehouseId);
+        if (warehouse == null || !Integer.valueOf(0).equals(warehouse.getDeletedFlag())
+                || !"ENABLE".equals(warehouse.getStatus())
+                || !("SEMI".equals(warehouse.getWarehouseType()) || "SEMI_FINISHED".equals(warehouse.getWarehouseType()))) {
+            throw business(ResultCode.PARAM_ERROR, "组件库存供给需要指定启用的半成品仓");
+        }
+        Set<Long> materials = new java.util.LinkedHashSet<>();
+        for (var requirement : requirements) {
+            if ("COMPONENT_WORK_ORDER".equals(requirement.getSupplyType())) {
+                materials.add(requirement.getMaterialId());
+                requirement.setSupplyType("STOCK");
+            }
+        }
+        if (materials.isEmpty()) throw business(ResultCode.PARAM_ERROR, "当前物料清单没有可指定库存供给的组件");
+        return materials;
+    }
+
     private void reserveRequirements(List<MfgWorkOrderMaterial> requirements, String requestKey,
-                                     Long operatorId, LocalDateTime now) {
+                                     Long operatorId, LocalDateTime now, Long componentWarehouseId,
+                                     Set<Long> stockComponents) {
         if (requirements == null || requirements.isEmpty()) return;
         for (MfgWorkOrderMaterial requirement : requirements) {
             if ("COMPONENT_WORK_ORDER".equals(requirement.getSupplyType())) {
@@ -698,8 +720,13 @@ public class MfgWorkOrderServiceImpl extends ServiceImpl<MfgWorkOrderMapper, Mfg
             String key = requestKey == null
                     ? "GEN-" + requirement.getRequirementId()
                     : requestKey + "-" + requirement.getRequirementId();
-            var reservation = supplyAllocations.reserve(requirement,
-                    requirement.getRequiredQuantity(), key, operatorId, now);
+            boolean fromComponentWarehouse = stockComponents.contains(requirement.getMaterialId());
+            var reservation = fromComponentWarehouse
+                    ? supplyAllocations.reserve(requirement, requirement.getRequiredQuantity(), key, operatorId, now, componentWarehouseId)
+                    : supplyAllocations.reserve(requirement, requirement.getRequiredQuantity(), key, operatorId, now);
+            if (fromComponentWarehouse && reservation.shortage().signum() > 0) {
+                throw business(ResultCode.BUSINESS_ERROR, "所选半成品仓合格库存不足，组件物料 " + requirement.getMaterialId());
+            }
             MfgWorkOrderMaterial update = new MfgWorkOrderMaterial();
             update.setRequirementId(requirement.getRequirementId());
             update.setVersion(requirement.getVersion());
@@ -765,6 +792,9 @@ public class MfgWorkOrderServiceImpl extends ServiceImpl<MfgWorkOrderMapper, Mfg
                 + ";quantity=" + (plan.getPlannedQuantity() == null ? "" : plan.getPlannedQuantity().stripTrailingZeros().toPlainString())
                 + ";line=" + plan.getLineId()
                 + ";remark=" + (command.getRemark() == null ? "" : command.getRemark());
+        if (command.getComponentStockWarehouseId() != null) {
+            summary += ";componentStockWarehouse=" + command.getComponentStockWarehouseId();
+        }
         return sha256(summary);
     }
 
@@ -988,7 +1018,7 @@ public class MfgWorkOrderServiceImpl extends ServiceImpl<MfgWorkOrderMapper, Mfg
         saveMaterialRequirements(componentWorkOrder, componentBom, componentRequirements, operatorId, now);
         // 组件工单自身的用料也要先预留：否则下一层缺口仍按"可用量"计算，
         // 同一份库存会被根需求与组件需求各算一次供给。
-        reserveRequirements(componentRequirements, requestKey, operatorId, now);
+        reserveRequirements(componentRequirements, requestKey, operatorId, now, null, Set.of());
         // 每条供给来源单独登记：一条需求可以有多张补产单，单一 source_work_order_id 表达不了。
         saveSupplySource(requirement, parentPlan.getPlanId(), componentWorkOrder, produced, sequence,
                 requestKey, operatorId, now);

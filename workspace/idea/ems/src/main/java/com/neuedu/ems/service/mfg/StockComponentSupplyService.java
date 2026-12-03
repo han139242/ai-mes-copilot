@@ -165,6 +165,11 @@ public class StockComponentSupplyService {
             SELECT s.scheme_id FROM qms_inspection_scheme s JOIN mdm_product p ON p.product_id=s.product_id
             WHERE p.material_id=? AND p.deleted_flag=0 AND p.status='ENABLE'
               AND s.inspection_type='FINAL' AND s.status='RELEASED' AND s.deleted_flag=0
+              AND (s.operation_id IS NOT NULL OR NOT EXISTS (
+                  SELECT 1 FROM qms_inspection_scheme bound
+                  WHERE bound.product_id=p.product_id AND bound.inspection_type='FINAL'
+                    AND bound.status='RELEASED' AND bound.deleted_flag=0 AND bound.operation_id IS NOT NULL
+              ))
             """, Long.class, material);
         if (ids.size() != 1)
             throw invalid("库存组件缺少唯一有效的终检标准，无法生成领用复验，请先维护组件检验方案");

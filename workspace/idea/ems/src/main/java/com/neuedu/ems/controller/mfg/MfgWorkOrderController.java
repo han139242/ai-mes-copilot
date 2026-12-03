@@ -3,6 +3,7 @@ package com.neuedu.ems.controller.mfg;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.neuedu.ems.common.ResultCode;
 import com.neuedu.ems.common.ResultData;
+import com.neuedu.ems.course.CourseReplicaReads;
 import com.neuedu.ems.entity.mfg.MfgWorkOrder;
 import com.neuedu.ems.entity.wms.WmsOutboundOrder;
 import com.neuedu.ems.service.mfg.MfgWorkOrderService;
@@ -51,6 +52,9 @@ public class MfgWorkOrderController {
     @Autowired
     private ExcelExportUtil excelExportUtil;
 
+    @Autowired
+    private CourseReplicaReads courseReplicaReads;
+
     /**
      * 分页查询生产工单列表，支持关键字搜索、状态筛选、生产计划筛选和产品筛选。
      * @param current 当前页码，默认为1
@@ -67,8 +71,10 @@ public class MfgWorkOrderController {
                            @RequestParam(required = false) String keyword,
                            @RequestParam(required = false) String status,
                            @RequestParam(required = false) Long planId,
-                           @RequestParam(required = false) Long productId) {
-        Page<MfgWorkOrder> result = mfgWorkOrderService.pageWorkOrders(current, size, keyword, status, planId, productId);
+                           @RequestParam(required = false) Long productId,
+                           @RequestParam(defaultValue = "false") boolean consistentRead) {
+        Page<MfgWorkOrder> result = courseReplicaReads.readPage("work-order-page", consistentRead, () ->
+                mfgWorkOrderService.pageWorkOrders(current, size, keyword, status, planId, productId));
         return ResultData.success(ResultCode.SUCCESS, result);
     }
 
