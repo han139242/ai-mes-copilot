@@ -1,0 +1,179 @@
+name: stage2-mes-production
+
+x-app-env: &app-env
+  TZ: Asia/Shanghai
+  SERVER_PORT: "8088"
+  SERVER_FORWARD_HEADERS_STRATEGY: framework
+  DB_URL: ${DB_URL:?verified native source required}
+  DB_USERNAME: ${DB_USERNAME:?required}
+  DB_PASSWORD: ${DB_PASSWORD:?required}
+  DB_POOL_MIN_IDLE: "0"
+  DB_POOL_MAX_SIZE: "5"
+  JWT_SECRET: ${JWT_SECRET:?existing signing key required}
+  CACHE_NAMESPACE: ${CACHE_NAMESPACE:?original MES scope required}
+  MES_COURSE_AUTH_REQUIRE_SHARED_REVOCATION: "true"
+  SPRING_DATA_REDIS_HOST: redis
+  MES_COURSE_CACHE_ENABLED: "true"
+  MES_COURSE_CACHE_HOST: memcached
+  MES_COURSE_EVENTS_ENABLED: "true"
+  MES_COURSE_RPC_ENABLED: "true"
+  MES_COURSE_RPC_SECRET: ${MES_COURSE_RPC_SECRET:?required}
+  MES_COURSE_RMI_HOST: worker
+  MES_COURSE_SOAP_URL: http://worker:8088/course-soap/
+  MES_COURSE_GRAPH_ENABLED: "true"
+  MES_COURSE_GRAPH_URL: http://neo4j:7474
+  MES_COURSE_GRAPH_PASSWORD: ${MES_COURSE_GRAPH_PASSWORD:?required}
+  MES_COURSE_EXPORT_ENABLED: "true"
+  SPRING_RABBITMQ_HOST: rabbitmq
+  SPRING_RABBITMQ_USERNAME: stage2_ops
+  SPRING_RABBITMQ_PASSWORD: ${SPRING_RABBITMQ_PASSWORD:?required}
+  SPRING_RABBITMQ_PUBLISHER_CONFIRM_TYPE: correlated
+  SPRING_RABBITMQ_PUBLISHER_RETURNS: "true"
+  SPRING_RABBITMQ_TEMPLATE_MANDATORY: "true"
+  SPRING_RABBITMQ_CONNECTION_TIMEOUT: 2s
+  SPRING_RABBITMQ_LISTENER_SIMPLE_DEFAULT_REQUEUE_REJECTED: "false"
+  SPRING_RABBITMQ_LISTENER_SIMPLE_RETRY_ENABLED: "true"
+  SPRING_RABBITMQ_LISTENER_SIMPLE_RETRY_MAX_ATTEMPTS: "3"
+  MES_COURSE_REPLICA_ENABLED: "true"
+  MES_COURSE_REPLICA_MODE: native
+  MES_COURSE_REPLICA_URL: ${MES_COURSE_REPLICA_URL:?verified native reader required}
+  MES_COURSE_REPLICA_USERNAME: ${MES_COURSE_REPLICA_USERNAME:?required}
+  MES_COURSE_REPLICA_PASSWORD: ${MES_COURSE_REPLICA_PASSWORD:?required}
+  MES_COURSE_REPLICA_SOURCE_UUID: ${MES_COURSE_REPLICA_SOURCE_UUID:?verified source UUID required}
+  MES_COURSE_REPLICA_EXPECTED_SERVER_ID: ${MES_COURSE_REPLICA_EXPECTED_SERVER_ID:?verified replica identity required}
+  MES_NOTIFICATION_SCHEDULING_ENABLED: "false"
+  MES_ALERT_SCHEDULING_ENABLED: "false"
+  MES_ANOMALY_SCHEDULING_ENABLED: "false"
+  MES_AUTOMATION_SCHEDULING_ENABLED: "false"
+  MES_TASK_SCHEDULING_ENABLED: "false"
+  FILE_UPLOAD_ROOT: /srv/mes/uploads/
+  FILE_UPLOAD_TEMP_ROOT: /srv/mes/temp/
+  COURSE_LOG_DIR: /srv/mes/logs
+  LOGGING_CONFIG: classpath:course-log4j2.xml
+  PRIVATE_ASSISTANT_ENABLED: "true"
+  PRIVATE_ASSISTANT_URL: ${PRIVATE_ASSISTANT_URL:?original protected assistant required}
+  PRIVATE_ASSISTANT_SECRET: ${PRIVATE_ASSISTANT_SECRET:?original assistant HMAC required}
+  AI_ENABLED: ${AI_ENABLED:-false}
+  AI_API_URL: ${AI_API_URL:-}
+  AI_API_KEY: ${AI_API_KEY:-}
+  AI_MODEL: ${AI_MODEL:-}
+  JAVA_TOOL_OPTIONS: "-Xms48m -Xmx230m -XX:MaxMetaspaceSize=160m -XX:ActiveProcessorCount=2"
+
+x-app: &app
+  image: ${MES_BACKEND_IMAGE:?immutable local tag required}
+  restart: unless-stopped
+  mem_limit: 560m
+  networks: [default, source]
+  volumes:
+    - uploads:/srv/mes/uploads
+    - temp:/srv/mes/temp
+    - logs:/srv/mes/logs
+  depends_on:
+    rabbitmq: {condition: service_healthy}
+    redis: {condition: service_healthy}
+    memcached: {condition: service_started}
+    neo4j: {condition: service_started}
+  healthcheck:
+    test: ["CMD-SHELL", "bash -ec 'exec 3<>/dev/tcp/127.0.0.1/8088; printf \"GET /api/auth/info HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n\" >&3; read -r status <&3; [[ \"$$status\" == *\" 401 \"* ]]'"]
+    interval: 10s
+    timeout: 4s
+    start_period: 90s
+    retries: 6
+
+services:
+  app-a:
+    <<: *app
+    environment:
+      <<: *app-env
+      MES_COURSE_INSTANCE: app-a
+      MES_COURSE_LIVE_ENABLED: "true"
+  app-b:
+    <<: *app
+    environment:
+      <<: *app-env
+      MES_COURSE_INSTANCE: app-b
+      MES_COURSE_LIVE_ENABLED: "true"
+  worker:
+    <<: *app
+    environment:
+      <<: *app-env
+      MES_COURSE_INSTANCE: worker
+      MES_COURSE_EVENTS_WORKER: "true"
+      MES_COURSE_RPC_SERVER: "true"
+      MES_COURSE_GRAPH_SYNC: "true"
+      MES_COURSE_REPLICA_ENABLED: "false"
+      JAVA_TOOL_OPTIONS: "-Xms48m -Xmx230m -XX:MaxMetaspaceSize=160m -XX:ActiveProcessorCount=2 -Djava.rmi.server.hostname=worker -Djava.rmi.server.useCodebaseOnly=true"
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    mem_limit: 96m
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes: ["redis:/data"]
+    healthcheck: {test: ["CMD", "redis-cli", "ping"], interval: 5s, timeout: 3s, retries: 10}
+  memcached:
+    image: memcached:1.6-alpine
+    restart: unless-stopped
+    command: ["memcached", "-m", "24", "-U", "0"]
+    mem_limit: 64m
+  rabbitmq:
+    image: rabbitmq:4.1-management-alpine
+    restart: unless-stopped
+    hostname: stage2-native-rabbit
+    mem_limit: 410m
+    ports: ["127.0.0.1:${MES_RABBIT_ADMIN_PORT:-15673}:15672"]
+    environment:
+      RABBITMQ_DEFAULT_USER: stage2_ops
+      RABBITMQ_DEFAULT_PASS: ${SPRING_RABBITMQ_PASSWORD:?required}
+    volumes: ["rabbit:/var/lib/rabbitmq"]
+    healthcheck: {test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"], interval: 8s, timeout: 6s, retries: 16}
+  neo4j:
+    image: neo4j:5.26.24
+    restart: unless-stopped
+    mem_limit: 650m
+    ports:
+      - "127.0.0.1:${MES_NEO_HTTP_PORT:-17474}:7474"
+      - "127.0.0.1:${MES_NEO_BOLT_PORT:-17687}:7687"
+    environment:
+      NEO4J_AUTH: neo4j/${MES_COURSE_GRAPH_PASSWORD:?required}
+      NEO4J_server_memory_heap_initial__size: 128m
+      NEO4J_server_memory_heap_max__size: 256m
+      NEO4J_server_memory_pagecache_size: 64m
+      NEO4J_server_bolt_advertised__address: ${MES_NEO_ADVERTISED_HOST:-localhost}:${MES_NEO_BOLT_PORT:-17687}
+    volumes: ["neo:/data"]
+  gateway:
+    image: ${MES_WEB_IMAGE:?immutable static build required}
+    restart: unless-stopped
+    mem_limit: 80m
+    ports: ["127.0.0.1:${MES_HTTP_PORT:-5418}:8080"]
+    environment:
+      MES_SITE_HOST: ${MES_SITE_HOST:-localhost}
+      DIFY_API_UPSTREAM: ${DIFY_API_UPSTREAM:-host.docker.internal:8297}
+      DIFY_PUBLIC_AUTHORITY: ${DIFY_PUBLIC_AUTHORITY:-dify.localhost:8296}
+      DIFY_PUBLIC_ORIGIN: ${DIFY_PUBLIC_ORIGIN:-http://dify.localhost:8296}
+      NGINX_ENVSUBST_FILTER: "^(MES_SITE_HOST|DIFY_API_UPSTREAM|DIFY_PUBLIC_AUTHORITY|DIFY_PUBLIC_ORIGIN)$$"
+    depends_on:
+      app-a: {condition: service_healthy}
+      app-b: {condition: service_healthy}
+      worker: {condition: service_healthy}
+    healthcheck: {test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8080/_gateway-ready"], interval: 5s, timeout: 3s, retries: 8}
+  https:
+    image: caddy:2.10.2-alpine
+    restart: unless-stopped
+    mem_limit: 100m
+    ports: ["127.0.0.1:${MES_HTTPS_PORT:-15443}:443"]
+    volumes:
+      - ../Caddyfile:/etc/caddy/Caddyfile:ro
+      - tls:/data
+    depends_on: {gateway: {condition: service_healthy}}
+volumes:
+  uploads: {}
+  temp: {}
+  logs: {}
+  redis: {}
+  rabbit: {}
+  neo: {}
+  tls: {}
+networks:
+  source:
+    external: true
+    name: ${MYSQL_NATIVE_NETWORK:-stage2-native-mysql-net}

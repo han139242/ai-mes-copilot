@@ -1,0 +1,12 @@
+.root {
+    -fx-font-family: 'Microsoft YaHei UI';
+    -fx-font-size: 14px;
+    -fx-background-color: #f3f6fa;
+}
+.viewer-title { -fx-font-size: 40px; -fx-font-weight: bold; -fx-text-fill: #13223b; }
+.viewer-note { -fx-text-fill: #4b607d; }
+.chart { -fx-background-color: white; -fx-background-radius: 12px; }
+.chart-plot-background { -fx-background-color: white; }
+.default-color0.chart-bar { -fx-bar-fill: #235bb4; }
+.primary-action { -fx-background-color: #235bb4; -fx-text-fill: white; }
+.button { -fx-cursor: hand; }

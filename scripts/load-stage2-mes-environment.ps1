@@ -1,4 +1,5 @@
-param([string]$RuntimeDirectory='D:\AI-MES-Stage2',[switch]$NoCloud)
+param([string]$RuntimeDirectory='D:\AI-MES-Stage2',[switch]$NoCloud,
+    [ValidateSet('app-a','app-b','worker')][string]$OperationsNode)
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'load-stage2-environment.ps1') -RuntimeDirectory $RuntimeDirectory -NoCloud:$NoCloud
 $statePath=Join-Path $RuntimeDirectory 'mes-runtime.clixml'
@@ -38,3 +39,6 @@ if($NoCloud -or -not $env:PRIVATE_LLM_KEY) {
 $env:JAVA_HOME='C:\Program Files\Java\jdk-21'
 if(-not (Test-Path -LiteralPath (Join-Path $env:JAVA_HOME 'bin\java.exe'))) { throw 'JDK 21 is required. Select its installed location.' }
 $env:Path=(Join-Path $env:JAVA_HOME 'bin') + ';' + $env:Path
+if ($OperationsNode) {
+    & (Join-Path $PSScriptRoot 'load-stage2-operations.ps1') -Node $OperationsNode -RuntimeDirectory $RuntimeDirectory
+}

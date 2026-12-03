@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import time
 import urllib.error
 import urllib.request
 from cli_output import write_json
@@ -27,10 +28,25 @@ ROOT = Path(__file__).resolve().parents[1]
 NOTE = "课程演练输入，非实物测量或真实到货；老化及排产工时以当前配置演练，非最终业务确认"
 
 
+class CourseApprovalReady(Exception):
+    """The normal report submission succeeded and an evaluator can now approve it."""
+
+
+class RehearsalBusinessError(RuntimeError):
+    def __init__(self, method, path, result):
+        details = result.get("data") or {}
+        self.code = result.get("code")
+        self.reason = details.get("message") if isinstance(details, dict) else None
+        super().__init__(f"{method} {path}: " + json.dumps(result, ensure_ascii=False))
+
+
 class Rehearsal:
     def __init__(self, args):
         self.args = args
-        self.directory = ROOT / "tmp" / args.run_key
+        self.stage2_demo = getattr(args, "stage2_demo", False)
+        state_directory = getattr(args, "state_directory", None)
+        runtime = Path(state_directory).resolve() if state_directory else ROOT / "tmp"
+        self.directory = runtime / args.run_key
         self.directory.mkdir(parents=True, exist_ok=True)
         self.file = self.directory / "result.json"
         self.state = (
@@ -51,9 +67,12 @@ class Rehearsal:
         ]
         self.token = None
         self.api_base = args.api_base.rstrip("/")
+        self.column_cache = {}
 
     def save(self):
-        self.file.write_text(json.dumps(self.state, ensure_ascii=False, indent=2), encoding="utf-8")
+        pending = self.file.with_suffix(".pending")
+        pending.write_text(json.dumps(self.state, ensure_ascii=False, indent=2), encoding="utf-8")
+        pending.replace(self.file)
 
     def sql(self, text):
         result = subprocess.run(
@@ -78,11 +97,12 @@ class Rehearsal:
     def rows(self, table, where="1=1"):
         if not re.fullmatch("[a-z_]+", table):
             raise ValueError(table)
-        columns = self.sql(
-            "SELECT column_name FROM information_schema.columns "
-            "WHERE table_schema=DATABASE() "
-            f"AND table_name='{table}' ORDER BY ordinal_position"
-        ).splitlines()
+        columns = self.column_cache.get(table)
+        if columns is None:
+            columns = [row.split("\t", 1)[0] for row in self.sql(f"SHOW COLUMNS FROM `{table}`").splitlines()]
+            if not columns or not all(re.fullmatch(r"[A-Za-z0-9_]+", column) for column in columns):
+                raise RuntimeError(f"无法核对演练表 {table} 的列定义")
+            self.column_cache[table] = columns
         fields = ",".join("'" + c + "',`" + c + "`" for c in columns)
         payload = self.sql(f"SELECT JSON_OBJECT({fields}) FROM `{table}` WHERE {where}")
         return [json.loads(line) for line in payload.splitlines()]
@@ -116,10 +136,17 @@ class Rehearsal:
         try:
             with urllib.request.urlopen(request, timeout=120) as response:
                 result = json.load(response)
+                database_server = response.headers.get("X-Course-DB-Server")
         except urllib.error.HTTPError as error:
-            result = json.loads(error.read().decode("utf-8"))
+            try:
+                result = json.loads(error.read().decode("utf-8"))
+            except (UnicodeError, ValueError):
+                raise RuntimeError(f"{method} {path}: 网关 HTTP {error.code}，请检查服务状态") from error
         if result.get("code") != 200:
-            raise RuntimeError(f"{method} {path}: " + json.dumps(result, ensure_ascii=False))
+            raise RehearsalBusinessError(method, path, result)
+        if self.stage2_demo and path == "/api/trace/product-lot/page?current=1&size=1&consistentRead=true":
+            if database_server != "351":
+                raise RuntimeError("演练网关的强一致查询未连接指定主库 351")
         if path.endswith("/login"):
             self.token = result["token"]
             return result.get("data")
@@ -131,6 +158,8 @@ class Rehearsal:
         return result
 
     def login(self):
+        if self.token:
+            return
         self.api(
             "POST",
             "/api/auth/login",
@@ -159,7 +188,7 @@ class Rehearsal:
         if result.returncode or b"-- Dump completed" not in backup.read_bytes()[-500:]:
             raise RuntimeError("备份未完成")
         self.state["backup"] = {
-            "path": str(backup.relative_to(ROOT)),
+            "path": str(backup.resolve()) if self.stage2_demo else str(backup.relative_to(ROOT)),
             "sha256": hashlib.sha256(backup.read_bytes()).hexdigest(),
         }
         self.save()
@@ -216,6 +245,8 @@ class Rehearsal:
     def purchase(self):
         if "prepared" not in self.state["stages"]:
             raise RuntimeError("先完成prepare")
+        if self.stage2_demo and "purchased" in self.state["stages"]:
+            return
         self.login()
         demand = {}
 
@@ -228,15 +259,20 @@ class Rehearsal:
                     demand[item["material_id"]] = demand.get(item["material_id"], Decimal(0)) + amount
 
         expand(self.state["rootBomId"], Decimal(10))
-        warehouse = self.one("wms_warehouse", "warehouse_type='RAW' AND deleted_flag=0")
+        warehouse = self.raw_warehouse()
         location = self.rows("wms_location", f"warehouse_id={warehouse['warehouse_id']} AND deleted_flag=0")[0]
         for mid, amount in demand.items():
-            code = f"LAMP-REH-20261025-M{mid}"
+            code = (
+                f"{self.args.run_key.removeprefix('lamp-order-rehearsal-').upper()}-M{mid}"
+                if self.stage2_demo
+                else f"LAMP-REH-20261025-M{mid}"
+            )
             if not self.rows("wms_material_batch", f"batch_no='{code}'"):
                 self.api(
                     "POST",
                     "/api/wms/material-batch",
-                    {"batchNo": code, "materialId": mid, "receivedDate": "2026-10-25", "remark": NOTE},
+                    {"batchNo": code, "materialId": mid, "receivedDate": local_now().date().isoformat()
+                      if self.stage2_demo else "2026-10-25", "remark": NOTE},
                     key=f"batch-{mid}",
                 )
             batch = self.one("wms_material_batch", f"batch_no='{code}'")
@@ -299,6 +335,14 @@ class Rehearsal:
     def production(self):
         if "purchased" not in self.state["stages"]:
             raise RuntimeError("先完成purchase")
+        if self.stage2_demo and "produced" in self.state["stages"]:
+            return
+        if self.stage2_demo and self.args.pause_before_final_audit and self.state.get("pendingCourseReport"):
+            report_id = int(self.state["pendingCourseReport"]["reportId"])
+            report = self.one("mfg_work_report", f"report_id={report_id} AND deleted_flag=0")
+            if report["audit_status"] != "SUBMITTED":
+                raise RuntimeError(f"本次留场报工 {report['report_no']} 已不是待审核，请核对现场操作记录")
+            raise CourseApprovalReady(report["report_no"])
         self.login()
         code = "LAMP-REH-CUSTOMER"
         if not self.rows("mdm_customer", f"customer_code='{code}' AND deleted_flag=0"):
@@ -309,81 +353,24 @@ class Rehearsal:
                 key="customer",
             )
         customer = self.one("mdm_customer", f"customer_code='{code}' AND deleted_flag=0")
-        product = self.one("mdm_product", "product_code='LAMP-L200' AND deleted_flag=0")
-        tag = NOTE + "；" + self.args.run_key
-        if not self.rows("mfg_production_order", f"remark='{tag}' AND deleted_flag=0"):
-            self.api(
-                "POST",
-                "/api/mfg/production-order",
-                {
-                    "customerId": customer["customer_id"],
-                    "productId": product["product_id"],
-                    "orderQuantity": 10,
-                    "deliveryDate": (local_now().date() + timedelta(days=10)).isoformat(),
-                    "sourceType": "MANUAL",
-                    "remark": tag,
-                },
-                key="production-order",
-            )
-        order = self.one("mfg_production_order", f"remark='{tag}' AND deleted_flag=0")
-        self.state["productionOrderId"] = order["production_order_id"]
-        self.save()
-        oid = order["production_order_id"]
-        if not self.rows("mfg_production_plan", f"production_order_id={oid} AND deleted_flag=0"):
-            draft = self.api("POST", "/api/mfg/schedule-scenario/manual-draft/open")
-            choices = self.api("GET", f"/api/mfg/schedule-scenario/{draft['scenarioId']}/orders/{oid}/eligible-lines")
-            if not choices:
-                raise RuntimeError("演练订单没有候选产线")
-            item = self.api(
-                "POST",
-                f"/api/mfg/schedule-scenario/{draft['scenarioId']}/items",
-                {"scenarioVersion": draft["version"], "productionOrderId": oid, "lineId": choices[0]["lineId"]},
-                key="schedule-item",
-            )
-            item = self.align_schedule_window(draft["scenarioId"], item, choices[0]["lineId"])
-            current = self.api("GET", f"/api/mfg/schedule-scenario/{draft['scenarioId']}")
-            self.api(
-                "PUT",
-                f"/api/mfg/schedule-scenario/{draft['scenarioId']}" f"/items/{item['scheduleItemId']}/confirm",
-                {"scenarioVersion": current["version"], "itemVersion": item["version"], "remark": NOTE},
-                key="schedule-confirm",
-            )
-        plan = self.one("mfg_production_plan", f"production_order_id={oid} AND plan_type='ROOT' AND deleted_flag=0")
-        self.state["planId"] = plan["plan_id"]
-        self.save()
-        self.ensure_schedules(plan["planned_start_time"][:10])
-        if not self.rows("mfg_work_order", f"plan_id={plan['plan_id']} AND deleted_flag=0"):
-            route = self.one(
-                "process_route", f"product_id={product['product_id']} AND status='RELEASED' AND deleted_flag=0"
-            )
-            self.api(
-                "POST",
-                f"/api/mfg/work-order/generate/{plan['plan_id']}",
-                {
-                    "bomId": self.state["rootBomId"],
-                    "routeId": route["route_id"],
-                    "remark": NOTE,
-                    "requestKey": self.args.run_key + "-generate",
-                },
-                key="generate-work-orders",
-            )
-        root = self.one("mfg_work_order", f"plan_id={plan['plan_id']} AND work_order_type='ROOT' AND deleted_flag=0")
-        self.state["rootWorkOrderId"] = root["work_order_id"]
-        self.save()
-        children = self.rows(
-            "mfg_work_order",
-            f"root_work_order_id={root['work_order_id']}" " AND work_order_type='COMPONENT' AND deleted_flag=0",
-        )
         user = self.one("sys_user", "username='admin' AND deleted_flag=0")
         if "originalAdminEmployeeId" not in self.state:
             self.state["originalAdminEmployeeId"] = user["employee_id"]
             self.save()
-        # 整机工单预留一小批防滑脚垫不投料，留出可退回的余量。
-        cushion = self.one("mdm_material", "material_code='LAMP-M17' AND deleted_flag=0")
-        reserve = {cushion["material_id"]: 8}
-        self.state["reservedForReturn"] = {str(key): float(value) for key, value in reserve.items()}
-        self.save()
         try:
+            if self.stage2_demo:
+                self.produce_stage2_components(customer["customer_id"])
+            root = self.generate_rehearsal_order("LAMP-L200", self.state["rootBomId"], customer["customer_id"])
+            self.state["rootWorkOrderId"] = root["work_order_id"]
+            self.save()
+            children = self.rows(
+                "mfg_work_order",
+                f"root_work_order_id={root['work_order_id']}" " AND work_order_type='COMPONENT' AND deleted_flag=0",
+            )
+            cushion = self.one("mdm_material", "material_code='LAMP-M17' AND deleted_flag=0")
+            reserve = {cushion["material_id"]: 8}
+            self.state["reservedForReturn"] = {str(key): float(value) for key, value in reserve.items()}
+            self.save()
             for work in [*children, root]:
                 leave = reserve if work["work_order_id"] == root["work_order_id"] else None
                 self.execute_work_order(work["work_order_id"], leave_back=leave)
@@ -394,8 +381,105 @@ class Rehearsal:
                 f"{'NULL' if previous is None else int(previous)}"
                 f" WHERE user_id={user['user_id']}"
             )
-        self.state["stages"].append("produced") if "produced" not in self.state["stages"] else None
+        if "produced" not in self.state["stages"]:
+            self.state["stages"].append("produced")
         self.save()
+
+    def produce_stage2_components(self, customer_id):
+        """Plan each component on its own enabled line and receive its manufactured batch before L200 allocation."""
+        executed = self.state.setdefault("prebuiltComponents", {})
+        for code in ("LAMP-HEAD", "LAMP-ARM", "LAMP-BASE-L200"):
+            if code in executed:
+                continue
+            product = self.one("mdm_product", f"product_code='{code}' AND deleted_flag=0")
+            bom = self.one("mdm_bom", f"product_id={product['product_id']} AND bom_version='REH-20261025' "
+                           "AND status='RELEASED' AND deleted_flag=0")
+            work = self.generate_rehearsal_order(code, bom["bom_id"], customer_id, component=True)
+            self.execute_work_order(work["work_order_id"], is_prebuilt_component=True)
+            executed[code] = work["work_order_id"]
+            self.save()
+
+    def generate_rehearsal_order(self, product_code, bom_id, customer_id, component=False):
+        product = self.one("mdm_product", f"product_code='{product_code}' AND deleted_flag=0")
+        tag = NOTE + "；" + self.args.run_key + ("-" + product_code if component else "")
+        key_suffix = "-" + product_code if component else ""
+        if not self.rows("mfg_production_order", f"remark='{tag}' AND deleted_flag=0"):
+            self.api(
+                "POST",
+                "/api/mfg/production-order",
+                {
+                    "customerId": customer_id,
+                    "productId": product["product_id"],
+                    "orderQuantity": 10,
+                    "deliveryDate": (local_now().date() + timedelta(days=10)).isoformat(),
+                    "sourceType": "MANUAL",
+                    "remark": tag,
+                },
+                key="production-order" + key_suffix,
+            )
+        order = self.one("mfg_production_order", f"remark='{tag}' AND deleted_flag=0")
+        oid = order["production_order_id"]
+        if not component:
+            self.state["productionOrderId"] = oid
+            self.save()
+        if not self.rows("mfg_production_plan", f"production_order_id={oid} AND deleted_flag=0"):
+            draft = self.api("POST", "/api/mfg/schedule-scenario/manual-draft/open")
+            choices = self.api("GET", f"/api/mfg/schedule-scenario/{draft['scenarioId']}/orders/{oid}/eligible-lines")
+            if not choices:
+                raise RuntimeError("演练订单没有候选产线")
+            line_id = choices[0]["lineId"]
+            if self.stage2_demo:
+                line_code = {"LAMP-L200": "FINAL", "LAMP-HEAD": "HEAD", "LAMP-ARM": "ARM", "LAMP-BASE-L200": "BASE"}[product_code]
+                line = self.one("factory_line", f"line_code='LAMP-LINE-{line_code}' AND deleted_flag=0")
+                line_id = line["line_id"]
+                if not any(choice["lineId"] == line_id for choice in choices):
+                    raise RuntimeError(f"{product_code} 的专用产线 {line_code} 当前不可排产")
+            item = self.api(
+                "POST",
+                f"/api/mfg/schedule-scenario/{draft['scenarioId']}/items",
+                {"scenarioVersion": draft["version"], "productionOrderId": oid, "lineId": line_id},
+                key="schedule-item" + key_suffix,
+            )
+            occupied = []
+            if self.stage2_demo:
+                live_plans = self.rows("mfg_production_plan", f"line_id={line_id} AND deleted_flag=0 "
+                                       "AND status NOT IN ('CLOSED','CANCELLED') AND planned_start_time IS NOT NULL "
+                                       "AND planned_end_time >= NOW()")
+                occupied = [(datetime.fromisoformat(p["planned_start_time"]), datetime.fromisoformat(p["planned_end_time"]))
+                            for p in live_plans]
+            item = self.align_schedule_window(draft["scenarioId"], item, line_id, avoid=occupied)
+            current = self.api("GET", f"/api/mfg/schedule-scenario/{draft['scenarioId']}")
+            self.api(
+                "PUT",
+                f"/api/mfg/schedule-scenario/{draft['scenarioId']}" f"/items/{item['scheduleItemId']}/confirm",
+                {"scenarioVersion": current["version"], "itemVersion": item["version"], "remark": NOTE},
+                key="schedule-confirm" + key_suffix,
+            )
+        plan = self.one("mfg_production_plan", f"production_order_id={oid} AND plan_type='ROOT' AND deleted_flag=0")
+        if not component:
+            self.state["planId"] = plan["plan_id"]
+            self.save()
+        self.ensure_schedules(plan["planned_start_time"][:10])
+        if not self.rows("mfg_work_order", f"plan_id={plan['plan_id']} AND deleted_flag=0"):
+            route = self.one(
+                "process_route", f"product_id={product['product_id']} AND status='RELEASED' AND deleted_flag=0"
+            )
+            source = {}
+            if self.stage2_demo and not component:
+                source["componentStockWarehouseId"] = self.component_warehouse()["warehouse_id"]
+            self.api(
+                "POST",
+                f"/api/mfg/work-order/generate/{plan['plan_id']}",
+                {
+                    "bomId": bom_id,
+                    "routeId": route["route_id"],
+                    "remark": NOTE,
+                    "requestKey": self.args.run_key + "-generate" + key_suffix,
+                    **source,
+                },
+                key="generate-work-orders" + key_suffix,
+            )
+        return self.one("mfg_work_order", f"plan_id={plan['plan_id']} AND work_order_type='ROOT' AND deleted_flag=0")
 
     def align_schedule_window(self, scenario_id, item, line_id, lead_hours=0, avoid=None):
         """把排程草案条目挪到下一段班次窗口里。
@@ -437,18 +521,24 @@ class Rehearsal:
             if any(start < b and a < datetime.strptime(planned_end, "%Y-%m-%dT%H:%M:%S") for a, b in blocked):
                 continue
             current = self.api("GET", f"/api/mfg/schedule-scenario/{scenario_id}")
-            placed = self.api(
-                "PUT",
-                f"/api/mfg/schedule-scenario/{scenario_id}" f"/items/{item['scheduleItemId']}/placement",
-                {
-                    "scenarioVersion": current["version"],
-                    "itemVersion": item["version"],
-                    "lineId": line_id,
-                    "plannedStartTime": payload,
-                    "plannedEndTime": planned_end,
-                    "remark": NOTE,
-                },
-            )
+            try:
+                placed = self.api(
+                    "PUT",
+                    f"/api/mfg/schedule-scenario/{scenario_id}/items/{item['scheduleItemId']}/placement",
+                    {
+                        "scenarioVersion": current["version"],
+                        "itemVersion": item["version"],
+                        "lineId": line_id,
+                        "plannedStartTime": payload,
+                        "plannedEndTime": planned_end,
+                        "remark": NOTE,
+                    },
+                )
+            except RehearsalBusinessError as error:
+                if error.reason != "计划时间与已有生产计划重叠（含草稿与在制）":
+                    raise
+                last_error = error
+                continue
             LOGGER.info("%s", "排程窗口对齐：" + payload + " ~ " + planned_end)
             return placed
         raise RuntimeError("排程窗口无法对齐到未来班次：" + str(last_error))
@@ -487,11 +577,16 @@ class Rehearsal:
                         key=f"schedule-release-{schedule['schedule_id']}",
                     )
 
-    def execute_work_order(self, wid, leave_back=None):
+    def execute_work_order(self, wid, leave_back=None, is_prebuilt_component=False):
         """执行一张工单；leave_back 指定「领了但先不投料」的物料数量，用于制造可退回的余量。"""
         leave_back = leave_back or {}
         work = self.one("mfg_work_order", f"work_order_id={wid}")
         plan = self.one("mfg_production_plan", f"plan_id={work['plan_id']}")
+        if self.stage2_demo and work["status"] == "FINISHED" and self.rows(
+            "wms_inbound_order", "source_order_type='PRODUCT_LOT' AND audit_status='APPROVED' AND deleted_flag=0 "
+            f"AND source_order_id IN (SELECT product_lot_id FROM trace_product_lot WHERE work_order_id={wid} AND deleted_flag=0)",
+        ):
+            return
         self.ensure_schedules(plan["planned_start_time"][:10])
         if plan["status"] == "DRAFT":
             self.api(
@@ -502,7 +597,19 @@ class Rehearsal:
             )
         if work["status"] in ["DRAFT", "APPROVED"]:
             self.api("PUT", f"/api/mfg/work-order/{wid}/release", {"remark": NOTE}, key=f"work-release-{wid}")
-        warehouse = self.one("wms_warehouse", "warehouse_type='RAW' AND deleted_flag=0")
+        if work["status"] != "FINISHED":
+            self.issue_rehearsal_material(wid, self.raw_warehouse())
+        line = self.one("factory_line", f"line_id={plan['line_id']}")
+        suffix = line["line_code"].replace("LAMP-LINE-", "")
+        employee = self.one("org_employee", f"employee_no='LAMP-REH-EMP-{suffix}'")
+        self.sql(
+            "UPDATE sys_user SET employee_id=" f"{employee['employee_id']} WHERE username='admin' AND deleted_flag=0"
+        )
+        if work["status"] != "FINISHED":
+            self.dispatch_rehearsal_work(wid, plan, suffix)
+        return self.run_rehearsal_tasks(work, plan, employee, leave_back, is_prebuilt_component)
+
+    def issue_rehearsal_material(self, wid, warehouse):
         issue = self.api(
             "POST",
             f"/api/mfg/work-order/{wid}/generate-material-issue",
@@ -513,7 +620,14 @@ class Rehearsal:
             },
             key=f"issue-{wid}",
         )
-        line_side = self.one("wms_warehouse", "warehouse_type='LINE_SIDE' AND deleted_flag=0")
+        oid = issue["outboundId"]
+        if self.stage2_demo:
+            for line in self.rows("wms_outbound_detail", f"outbound_id={oid} AND inspection_id IS NOT NULL AND deleted_flag=0"):
+                self.finish_inspection(line["inspection_id"])
+        line_clause = "warehouse_type='LINE_SIDE' AND deleted_flag=0"
+        if self.stage2_demo:
+            line_clause += " AND warehouse_code='C5181-REH-LINE'"
+        line_side = self.one("wms_warehouse", line_clause)
         line_location = self.rows("wms_location", f"warehouse_id={line_side['warehouse_id']} AND deleted_flag=0")[0]
         self.api(
             "PUT",
@@ -525,12 +639,8 @@ class Rehearsal:
             },
             key=f"transfer-{wid}",
         )
-        line = self.one("factory_line", f"line_id={plan['line_id']}")
-        suffix = line["line_code"].replace("LAMP-LINE-", "")
-        employee = self.one("org_employee", f"employee_no='LAMP-REH-EMP-{suffix}'")
-        self.sql(
-            "UPDATE sys_user SET employee_id=" f"{employee['employee_id']} WHERE username='admin' AND deleted_flag=0"
-        )
+
+    def dispatch_rehearsal_work(self, wid, plan, suffix):
         dispatch = self.api(
             "POST",
             f"/api/mfg/dispatch-order/generate/{wid}",
@@ -547,6 +657,9 @@ class Rehearsal:
             {"remark": NOTE},
             key=f"dispatch-release-{wid}",
         )
+
+    def run_rehearsal_tasks(self, work, plan, employee, leave_back, is_prebuilt_component):
+        wid = work["work_order_id"]
         steps = self.rows("process_route_item", f"route_id={work['route_id']} AND deleted_flag=0 ORDER BY sequence_no")
         for step in steps:
             task = self.one(
@@ -555,6 +668,15 @@ class Rehearsal:
             tid = task["task_id"]
             if task["status"] == "FINISHED":
                 continue
+            pending = (self.args.pause_before_final_audit and not is_prebuilt_component
+                       and work["work_order_type"] == "ROOT" and step == steps[-1])
+            if self.stage2_demo:
+                submitted = self.rows("mfg_work_report", f"task_id={tid} AND audit_status='SUBMITTED' AND deleted_flag=0")
+                if submitted:
+                    if len(submitted) != 1 or submitted[0]["remark"] != NOTE:
+                        raise RuntimeError(f"工序任务 {tid} 含其他来源的待审报工，停止自动执行")
+                    self.approve_rehearsal_report(submitted[0]["report_id"], pending)
+                    continue
             bindings = self.rows(
                 "factory_station_operation",
                 f"operation_id={step['operation_id']}" " AND deleted_flag=0 AND status='ENABLE'",
@@ -569,7 +691,12 @@ class Rehearsal:
             )
             if station is None:
                 raise RuntimeError(f'工单{wid}工序{step["operation_id"]}在本线没有可用工位')
-            self.api("PUT", f"/api/mfg/task/{tid}/start", {"stationId": station["station_id"]}, key=f"task-start-{tid}")
+            if not self.stage2_demo or task["status"] != "RUNNING":
+                self.api("PUT", f"/api/mfg/task/{tid}/start", {"stationId": station["station_id"]}, key=f"task-start-{tid}")
+            else:
+                station = next((candidate for candidate in candidates if candidate["station_id"] == task["station_id"]), None)
+                if station is None:
+                    raise RuntimeError(f"运行中的任务 {tid} 的工位已不属于本路线")
             materials = []
             for item in self.rows(
                 "mdm_bom_item",
@@ -619,25 +746,27 @@ class Rehearsal:
                 },
                 key=f"report-{tid}",
             )
-            self.api(
-                "PUT",
-                f"/api/mfg/work-report/{report['reportId']}/audit",
-                {"auditResult": "APPROVED", "auditComment": NOTE},
-                key=f"report-audit-{tid}",
-            )
-            for inspection in self.rows("qms_inspection_order", f"report_id={report['reportId']} AND deleted_flag=0"):
-                self.finish_inspection(inspection["inspection_id"])
+            self.approve_rehearsal_report(report["reportId"], pending)
         for inspection in self.rows(
             "qms_inspection_order", f"work_order_id={wid} AND deleted_flag=0 AND status='DRAFT'"
         ):
             self.finish_inspection(inspection["inspection_id"])
         for lot in self.rows("trace_product_lot", f"work_order_id={wid} AND deleted_flag=0"):
-            warehouse = self.one(
-                "wms_warehouse",
-                "warehouse_type='"
-                + ("FINISHED" if work["work_order_type"] == "ROOT" else "SEMI_FINISHED")
-                + "' AND deleted_flag=0",
-            )
+            lot_id = lot["product_lot_id"]
+            if (self.args.database == "mes_lamp_course" or self.stage2_demo) and work["work_order_type"] == "COMPONENT":
+                trace = self.api("GET", f"/api/trace/product-lot/{lot_id}")
+                handed_over = Decimal(str(trace.get("handedOverQuantity") or 0))
+                qualified = Decimal(str(lot.get("qualified_quantity") or 0))
+                if qualified > 0 and handed_over >= qualified:
+                    LOGGER.info("组件批次 %s 已全量直接交接，跳过重复入库", lot["lot_no"])
+                    continue
+            component = is_prebuilt_component or work["work_order_type"] == "COMPONENT"
+            inbound_kind = "SEMI_FINISHED" if component else "FINISHED"
+            warehouse_clause = f"warehouse_type='{inbound_kind}' AND deleted_flag=0"
+            if self.stage2_demo:
+                warehouse_code = "C5181-REH-SEMI" if component else "C5181-REH-FINISH"
+                warehouse_clause += f" AND warehouse_code='{warehouse_code}'"
+            warehouse = self.one("wms_warehouse", warehouse_clause)
             location = self.rows("wms_location", f"warehouse_id={warehouse['warehouse_id']} AND deleted_flag=0")[0]
             inbound = self.api(
                 "POST",
@@ -651,6 +780,18 @@ class Rehearsal:
                 {"remark": NOTE},
                 key=f"production-inbound-confirm-{lot['product_lot_id']}",
             )
+
+    def approve_rehearsal_report(self, report_id, pause):
+        if pause:
+            report = self.one("mfg_work_report", f"report_id={int(report_id)} AND deleted_flag=0")
+            if report["audit_status"] == "SUBMITTED":
+                self.state["pendingCourseReport"] = {"reportId": report["report_id"], "reportNo": report["report_no"]}
+                self.save()
+                raise CourseApprovalReady(report["report_no"])
+        self.api("PUT", f"/api/mfg/work-report/{report_id}/audit", {"auditResult": "APPROVED", "auditComment": NOTE},
+                 key=f"report-audit-{report_id}")
+        for inspection in self.rows("qms_inspection_order", f"report_id={int(report_id)} AND deleted_flag=0"):
+            self.finish_inspection(inspection["inspection_id"])
 
     def ship(self):
         if "produced" not in self.state["stages"]:
@@ -987,6 +1128,19 @@ class Rehearsal:
                     },
                     key=f"scheme-{scheme['scheme_id']}",
                 )
+        if self.args.database == "mes_lamp_course" or self.stage2_demo:
+            # 课程库从源码初始化，原有工艺路线在与演练参数对齐后按正式接口发布。
+            for product in products:
+                route = self.one("process_route",
+                                 f"product_id={product['product_id']} AND deleted_flag=0 AND status IN ('DRAFT','RELEASED')")
+                if route["status"] == "DRAFT":
+                    self.api("PUT", "/api/process/route",
+                             {"routeId": route["route_id"], "status": "RELEASED"},
+                             key=f"course-route-release-{route['route_id']}")
+            if not self.stage2_demo:
+                migrations = ROOT / "workspace/idea/ems/src/main/resources/db"
+                for script in ("lamp_station_operation_v1.sql", "lamp_single_line_v1.sql"):
+                    self.sql((migrations / script).read_text(encoding="utf-8-sig"))
         # 冻结执行依据要求终检显式对应唯一产出工序；为演练另建版本，不改发布版本内容。
         for scheme in schemes:
             if scheme["inspection_type"] != "FINAL" or scheme["operation_id"] is not None:
@@ -1038,7 +1192,7 @@ class Rehearsal:
                     key=f"final-scheme-release-{scheme['scheme_id']}",
                 )
             old = self.one("qms_inspection_scheme", f"scheme_id={scheme['scheme_id']}")
-            if old["status"] == "RELEASED":
+            if old["status"] == "RELEASED" and not self.stage2_demo:
                 self.api(
                     "PUT",
                     "/api/qms/inspection-scheme",
@@ -1183,6 +1337,12 @@ class Rehearsal:
                 )
             teams[suffix] = team["team_id"]
         self.state["teams"] = teams
+        if self.stage2_demo:
+            self.prepare_rehearsal_stock()
+            if "prepared" not in self.state["stages"]:
+                self.state["stages"].append("prepared")
+            self.save()
+            return
         self.sql(
             "UPDATE factory_station SET status='RUNNING',version=version+1,"
             "updated_time=NOW() WHERE deleted_flag=0 AND (station_code LIKE 'LAMP-%'"
@@ -1213,6 +1373,35 @@ class Rehearsal:
         self.state["stages"].append("prepared") if "prepared" not in self.state["stages"] else None
         self.save()
 
+    def raw_warehouse(self):
+        clause = "warehouse_type='RAW' AND deleted_flag=0"
+        if self.stage2_demo:
+            clause += " AND warehouse_code='C5181-REH-RAW'"
+        return self.one("wms_warehouse", clause)
+
+    def component_warehouse(self):
+        return self.one("wms_warehouse", "warehouse_code='C5181-REH-SEMI' AND deleted_flag=0")
+
+    def prepare_rehearsal_stock(self):
+        self.prepare_warehouse("C5181-REH-RAW", "课程演练原料仓", "RAW")
+        self.prepare_warehouse("C5181-REH-SEMI", "课程演练组件仓", "SEMI_FINISHED")
+        self.prepare_warehouse("C5181-REH-LINE", "课程演练线边仓", "LINE_SIDE")
+        self.prepare_warehouse("C5181-REH-FINISH", "课程演练成品仓", "FINISHED")
+
+    def prepare_warehouse(self, code, name, kind):
+        clause = f"warehouse_code='{code}' AND deleted_flag=0"
+        if not self.rows("wms_warehouse", clause):
+            self.api("POST", "/api/wms/warehouse", {
+                "warehouseCode": code, "warehouseName": name,
+                "warehouseType": kind, "status": "ENABLE", "remark": NOTE,
+            }, key=f"stage2-rehearsal-warehouse-{code}")
+        warehouse = self.one("wms_warehouse", clause)
+        if not self.rows("wms_location", f"warehouse_id={warehouse['warehouse_id']} AND deleted_flag=0"):
+            self.api("POST", "/api/wms/location", {
+                "warehouseId": warehouse["warehouse_id"], "locationCode": code + "-01",
+                "locationName": "课程演练入库位", "locationType": "NORMAL", "status": "IDLE", "remark": NOTE,
+            }, key=f"stage2-rehearsal-location-{code}")
+
 
 def root_lot_is_ten(lots, root_work_order_id):
     """整机工单应恰好有一条合格数量为 10 的根批次。"""
@@ -1228,7 +1417,7 @@ def root_lot_is_ten(lots, root_work_order_id):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--database", required=True)
-    parser.add_argument("--port", type=int, choices=[3307, 3310, 3311], default=3310)
+    parser.add_argument("--port", type=int, choices=[3307, 3310, 3311, 3337, 3357], default=3310)
     parser.add_argument("--api-base", default="http://127.0.0.1:8089")
     parser.add_argument("--run-key", default="lamp-order-rehearsal-20261025")
     parser.add_argument(
@@ -1236,21 +1425,82 @@ def main():
         choices=["prepare", "purchase", "production", "ship", "returns", "repair_links", "audit"],
         default="prepare",
     )
+    parser.add_argument("--reuse-preparation", help="Course-only: copy the preparation references from a prior rehearsal.")
+    parser.add_argument("--pause-before-final-audit", action="store_true")
+    parser.add_argument("--stage2-demo", action="store_true")
+    parser.add_argument("--state-directory", help="Stage 2 private rehearsal directory")
     parser.add_argument("--apply", action="store_true")
     args = parser.parse_args()
-    if not re.fullmatch("mes_lamp_clean_[A-Za-z0-9_]+", args.database) or not re.fullmatch(
-        "lamp-order-rehearsal-[A-Za-z0-9_-]+", args.run_key
-    ):
+    course = args.port == 3337
+    if args.stage2_demo:
+        valid_database = (
+            args.database == "mes_lamp_stage2_20261108" and args.port == 3357
+            and args.api_base in {"http://127.0.0.1:5181", "http://127.0.0.1:5418"}
+            and re.fullmatch(r"lamp-order-rehearsal-5181-\d{8}-(baseline|proof|teacher)", args.run_key)
+            and args.state_directory
+            and args.stage in {"prepare", "purchase", "production"}
+        )
+    elif course:
+        valid_database = args.database == "mes_lamp_course" and args.api_base.rstrip("/") == "http://127.0.0.1:5281"
+    else:
+        valid_database = re.fullmatch("mes_lamp_clean_[A-Za-z0-9_]+", args.database)
+    if not valid_database or not re.fullmatch("lamp-order-rehearsal-[A-Za-z0-9_-]+", args.run_key):
         parser.error("仅允许本机纯台灯演练库及受保护的演练记录目录")
+    if (args.reuse_preparation or args.pause_before_final_audit) and not (course or args.stage2_demo):
+        parser.error("课程准备复用和审核停点只允许在独立课程库运行")
+    if args.reuse_preparation and not re.fullmatch("lamp-order-rehearsal-[A-Za-z0-9_-]+", args.reuse_preparation):
+        parser.error("来源演练编号格式错误")
     if not args.apply:
         write_json(
                 {"database": args.database, "stage": args.stage, "preview": True, "remark": NOTE}, ensure_ascii=False
             )
         return
     run = Rehearsal(args)
-    if run.sql('SELECT CONCAT(DATABASE(),":",@@port)') != args.database + ":" + str(args.port):
+    if args.stage2_demo:
+        identity = run.sql('SELECT CONCAT(DATABASE(),":",@@server_id,":",@@read_only,":",@@gtid_mode)')
+        if identity != "mes_lamp_stage2_20261108:351:0:ON":
+            raise RuntimeError("仅允许已隔离校验的 GTID 演练写库 351")
+    elif course:
+        if run.sql('SELECT CONCAT(DATABASE(),":",@@server_id,":",@@read_only)') != "mes_lamp_course:101:0":
+            raise RuntimeError("课程演练必须使用 Compose 的教学主库")
+    elif run.sql('SELECT CONCAT(DATABASE(),":",@@port)') != args.database + ":" + str(args.port):
         raise RuntimeError("数据库身份不匹配")
-    getattr(run, args.stage)()
+    try:
+        if args.stage2_demo:
+            for attempt in range(2):
+                run.login()
+                try:
+                    run.api("GET", "/api/trace/product-lot/page?current=1&size=1&consistentRead=true")
+                    break
+                except RehearsalBusinessError as error:
+                    if error.code != 1002 or attempt == 1:
+                        raise
+                    run.token = None
+                    time.sleep(1.1)
+        if args.reuse_preparation and "prepared" not in run.state["stages"]:
+            original_path = run.directory.parent / args.reuse_preparation / "result.json"
+            original = json.loads(original_path.read_text(encoding="utf-8"))
+            if original["database"] != args.database or "prepared" not in original["stages"]:
+                raise RuntimeError("来源必须是已完成准备的同一课程库演练")
+            run.backup()
+            for key in ("rootBomId", "teams"):
+                run.state[key] = original[key]
+            run.state["stages"].append("prepared")
+            run.save()
+        if args.stage == "prepare" and args.stage2_demo and "prepared" in run.state["stages"]:
+            run.prepare_rehearsal_stock()
+        elif args.stage != "prepare" or "prepared" not in run.state["stages"]:
+            getattr(run, args.stage)()
+    except CourseApprovalReady as ready:
+        LOGGER.info("待现场审核报工：%s", ready)
+        return
+    finally:
+        if args.stage2_demo and run.token:
+            try:
+                run.api("POST", "/api/auth/logout", {})
+            except RehearsalBusinessError as error:
+                if error.code != 1002:
+                    raise
     LOGGER.info("%s", "演练阶段完成：" + args.stage)
 
 

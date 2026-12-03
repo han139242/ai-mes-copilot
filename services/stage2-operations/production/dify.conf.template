@@ -1,0 +1,10 @@
+set $stage2_dify ${DIFY_API_UPSTREAM};
+rewrite ^/dify-api/(.*)$ /api/$1 break;
+gzip off;
+proxy_pass http://$stage2_dify;
+proxy_set_header Host ${DIFY_PUBLIC_AUTHORITY};
+proxy_set_header Origin ${DIFY_PUBLIC_ORIGIN};
+proxy_set_header Referer ${DIFY_PUBLIC_ORIGIN}/;
+proxy_set_header Cookie "";
+proxy_set_header Authorization "";
+proxy_hide_header Set-Cookie;

@@ -1,0 +1,6 @@
+{
+    email {$TLS_CONTACT}
+}
+{$MES_SITE_HOST} {
+    reverse_proxy gateway:8081
+}

@@ -1,0 +1,34 @@
+# Apply after ../compose.yaml. Use the same immutable images tested on Windows.
+x-phone: &phone
+  env_file:
+    - path: ${MES_PHONE_ENV_FILE:?supply a private file containing only the original phone keys}
+  networks: [default, source, assistant]
+services:
+  app-a: *phone
+  app-b: *phone
+  worker:
+    <<: *phone
+    environment:
+      MES_NOTIFICATION_SCHEDULING_ENABLED: ${MES_NATIVE_SCHEDULING_ENABLED:-false}
+      MES_ALERT_SCHEDULING_ENABLED: ${MES_NATIVE_SCHEDULING_ENABLED:-false}
+      MES_ANOMALY_SCHEDULING_ENABLED: ${MES_NATIVE_SCHEDULING_ENABLED:-false}
+      MES_AUTOMATION_SCHEDULING_ENABLED: ${MES_NATIVE_SCHEDULING_ENABLED:-false}
+      MES_TASK_SCHEDULING_ENABLED: ${MES_NATIVE_SCHEDULING_ENABLED:-false}
+  gateway:
+    networks: [default, dify]
+  https:
+    environment:
+      MES_SITE_HOST: ${MES_SITE_HOST:?supply the Linux FQDN}
+      TLS_CONTACT: ${TLS_CONTACT:?supply ACME operator email}
+    ports: !override
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./linux/Caddyfile:/etc/caddy/Caddyfile:ro
+networks:
+  assistant:
+    external: true
+    name: ${MES_ASSISTANT_NETWORK:?protected assistant network required}
+  dify:
+    external: true
+    name: ${MES_DIFY_NETWORK:?Dify API network required}

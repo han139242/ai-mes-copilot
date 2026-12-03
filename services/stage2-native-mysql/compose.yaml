@@ -1,0 +1,46 @@
+name: stage2-native-mysql
+x-database: &database
+  image: mysql:8.0@sha256:64756cc92f707eb504496d774353990bcb0f6999ddf598b6ad188f2da66bd000
+  restart: unless-stopped
+  mem_limit: 480m
+  healthcheck:
+    test: ["CMD-SHELL", "grep -qx mysqld /proc/1/comm && MYSQL_PWD=$$MYSQL_ROOT_PASSWORD mysql --protocol=SOCKET -uroot -NBe 'SELECT 1' | grep -qx 1"]
+    interval: 3s
+    timeout: 3s
+    retries: 35
+    start_period: 15s
+services:
+  source:
+    <<: *database
+    container_name: stage2-native-mysql-source
+    environment:
+      MYSQL_ROOT_PASSWORD: ${STAGE2_NATIVE_SOURCE_ROOT:?local DPAPI credentials required}
+      MYSQL_ROOT_HOST: localhost
+      TZ: Asia/Shanghai
+    command: ["--server-id=351","--lower-case-table-names=1","--character-set-server=utf8mb4","--collation-server=utf8mb4_general_ci","--gtid-mode=ON","--enforce-gtid-consistency=ON","--log-bin=stage2-bin","--binlog-format=ROW","--binlog-do-db=mes_lamp_stage2_20261108","--binlog-expire-logs-seconds=604800","--max-binlog-size=64M","--innodb-buffer-pool-size=64M","--innodb-log-buffer-size=4M","--max-connections=60","--performance-schema-digests-size=4096"]
+    ports: ["127.0.0.1:3357:3306"]
+    volumes: ["source:/var/lib/mysql"]
+    networks:
+      native:
+        aliases: [mysql-source]
+  replica:
+    <<: *database
+    container_name: stage2-native-mysql-replica
+    environment:
+      MYSQL_ROOT_PASSWORD: ${STAGE2_NATIVE_REPLICA_ROOT:?local DPAPI credentials required}
+      MYSQL_ROOT_HOST: localhost
+      TZ: Asia/Shanghai
+    command: ["--server-id=352","--lower-case-table-names=1","--character-set-server=utf8mb4","--collation-server=utf8mb4_general_ci","--gtid-mode=ON","--enforce-gtid-consistency=ON","--log-bin=stage2-replica-bin","--log-replica-updates=ON","--relay-log=stage2-relay","--relay-log-recovery=ON","--replicate-do-db=mes_lamp_stage2_20261108","--read-only=ON","--binlog-expire-logs-seconds=604800","--innodb-buffer-pool-size=64M","--innodb-log-buffer-size=4M","--max-connections=40","--performance-schema-digests-size=250"]
+    ports: ["127.0.0.1:3358:3306"]
+    volumes: ["replica:/var/lib/mysql"]
+    networks:
+      native:
+        aliases: [mysql-replica]
+networks:
+  native:
+    name: stage2-native-mysql-net
+volumes:
+  source:
+    name: stage2-native-mysql-source-data
+  replica:
+    name: stage2-native-mysql-replica-data
