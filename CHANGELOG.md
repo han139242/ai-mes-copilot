@@ -1,5 +1,13 @@
 # 版本记录
 
+## v2.0.0 — 2026-12-04
+
+- **Stage 2 分布式生产容器架构落地**：Caddy (`5443`) + Nginx (`5181`) 负载均衡转发 `app-a` / `app-b` 双 Spring Boot 实例，接入 MySQL 8.0 GTID 主从读写分离（`351` 主 / `352` 从）、Memcached + Redis 缓存、RabbitMQ 异步事件与 Worker 投影、Neo4j 批次用料图谱、SOAP 追溯、RMI 班次统计 + JavaFX 独立客户端及 Dify 11 节点质检工作流。
+- **全局架构实况透视 HUD**：新增 `ArchitectureHud`（顶栏入口及快捷键 `Alt+Shift+A`），直接采集真实 `X-MES-Instance`、`X-Course-DB-Route`/`Server`、`X-Course-Cache`、`X-Request-ID` 响应头与 WebSocket 心跳状态，内置 4 次只读负载均衡验证探针并保持追踪流水全单行对齐。
+- **控制室大屏、工位数字孪生与血缘交互**：升级生产大屏 `ScreenMetric` 平滑跃迁与深/浅双色呈现；新增 `ShopfloorTopology`（组件线汇入总装线动态流向）与工位侧滑检视抽屉；强化 `ProductLotRelations` 用料路径高亮、`自制组件` vs `外购入料` 语义区分及 Neo4j ↔ SOAP 一致性核对。
+- **1440px 宽表与首页驾驶舱精修**：首页 6 项 KPI 支持穿透跳转；修复 `生产报工` 宽表在 1440px 下固定 `操作` 列遮挡 `审核状态` 及首行删除图标裁切问题。
+- **门面与架构交付物焕新**：新增源码溯源离线交互架构图 `docs/architecture/mes-architecture-interactive.html`，更新中英文首页文档与 `2026-12-04` 实机高清截图（`npm test` 319/319 全部通过）。
+
 ## 2026-11-12 — 私有知识、研判工作单与 AI 展示整合
 
 - 整合五格式关联资料、文档 RAG、LightRAG / AGE 图谱及融合问答的本地完善，保留逐版本原文与每用户隔离。
