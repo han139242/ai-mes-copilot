@@ -192,23 +192,23 @@ onBeforeUnmount(() => {
             <tbody>
               <tr v-for="row in requestTrace" :key="row.key">
                 <td class="hud-path"><b>{{ row.method }}</b><span>{{ row.path }}</span></td>
-                <td data-label="HTTP">{{ row.status }}</td>
-                <td data-label="实例">{{ row.instance || '—' }}</td>
-                <td data-label="数据库">
+                <td class="hud-nowrap" data-label="HTTP">{{ row.status }}</td>
+                <td class="hud-nowrap" data-label="实例">{{ row.instance || '—' }}</td>
+                <td class="hud-nowrap" data-label="数据库">
                   {{ row.route || '—' }}<template v-if="row.server"> / {{ row.server }}</template>
                 </td>
-                <td data-label="缓存">
+                <td class="hud-nowrap" data-label="缓存">
                   {{ row.cache || '—' }}<template v-if="row.revision"> / {{ row.revision }}</template>
                 </td>
-                <td data-label="耗时">{{ ms(row.elapsedMs) }}</td>
+                <td class="hud-nowrap" data-label="耗时">{{ ms(row.elapsedMs) }}</td>
                 <td class="hud-id" data-label="请求 ID">
-                  <template v-if="row.requestId">
-                    <span>{{ row.requestId }}</span>
+                  <span v-if="row.requestId" class="hud-id-row">
+                    <span class="hud-id-text" :title="row.requestId">{{ row.requestId }}</span>
                     <button type="button" :aria-label="'复制请求 ID ' + row.requestId" title="复制请求 ID"
                       @click="copyRequest(row.requestId)">
                       <AppIcon name="clipboard" :size="15" />
                     </button>
-                  </template>
+                  </span>
                   <template v-else>—</template>
                 </td>
               </tr>
@@ -311,16 +311,23 @@ onBeforeUnmount(() => {
   border-block-start: 1px solid var(--mes-border-subtle);
   font-family: var(--mes-font-mono); font-size: var(--mes-font-small);
 }
+.hud-nowrap { white-space: nowrap; }
 .hud-path { width: 32%; overflow-wrap: anywhere; }
 .hud-path b {
   margin-inline-end: var(--mes-space-2);
   color: var(--mes-primary);
   font-size: var(--mes-font-small);
 }
-.hud-id { overflow-wrap: anywhere; }
+.hud-id { white-space: nowrap; }
+.hud-id-row {
+  display: inline-flex; align-items: center; gap: 4px; max-width: 100%;
+}
+.hud-id-text {
+  display: inline-block; max-width: 156px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
 .hud-id button {
   display: inline-flex; align-items: center; justify-content: center;
-  min-width: 28px; min-height: 28px; margin-inline-start: 4px; vertical-align: middle;
+  min-width: 28px; min-height: 28px; vertical-align: middle;
   border: 0; border-radius: var(--mes-radius-sm); color: var(--mes-primary);
   background: var(--mes-primary-soft); cursor: pointer;
 }
@@ -347,6 +354,10 @@ onBeforeUnmount(() => {
   }
   .hud-table td { display: block; padding: 0; border: 0; }
   .hud-path, .hud-id { width: 100%; }
+  .hud-id { white-space: normal; }
+  .hud-id-text {
+    max-width: none; overflow: visible; text-overflow: clip; white-space: normal; overflow-wrap: anywhere;
+  }
   .hud-table td::before {
     content: attr(data-label) ' '; color: var(--mes-text-secondary); font-family: var(--mes-font);
   }
