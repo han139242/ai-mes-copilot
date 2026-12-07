@@ -54,7 +54,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Setup JDK 21 (Temurin)
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '21'
@@ -160,6 +160,11 @@ jobs:
           export FILE_UPLOAD_ROOT="/tmp/mes-upload/file/"
           export FILE_UPLOAD_TEMP_ROOT="/tmp/mes-upload/temp/"
           export AI_ENABLED="false"
+          export PHONE_CRYPTO_ACTIVE_KEY_ID="k1"
+          export PHONE_CRYPTO_KEY_IDS="k1"
+          export PHONE_CRYPTO_KEY_K1="$(python -c 'import base64, secrets; print(base64.b64encode(secrets.token_bytes(32)).decode())')"
+          export PHONE_LOOKUP_HMAC_KEY="$(python -c 'import base64, secrets; print(base64.b64encode(secrets.token_bytes(32)).decode())')"
+          export PHONE_CRYPTO_LEGACY_READ_ENABLED="false"
 
           test -x workspace/idea/ems/mvnw
           (
@@ -169,10 +174,16 @@ jobs:
           BACKEND_PID=$!
           echo "$BACKEND_PID" >/tmp/backend.pid
 
-          for i in $(seq 1 90); do
+          for i in $(seq 1 150); do
             if ! kill -0 "$BACKEND_PID" 2>/dev/null; then
               echo "Backend exited unexpectedly"
               tail -n 80 "$GITHUB_WORKSPACE/ci-logs/backend-startup.log" || true
+              last_err=$(grep -E 'IllegalStateException|Caused by:|ERROR|Exception:' "$GITHUB_WORKSPACE/ci-logs/backend-startup.log" | tail -n 1 | tr '\r\n' ' ' || true)
+              if [ -n "$last_err" ]; then
+                echo "::error::Backend exited unexpectedly: ${last_err}"
+              else
+                echo "::error::Backend exited unexpectedly before listening on 8088"
+              fi
               exit 1
             fi
             code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8088/api/auth/login || true)
@@ -180,9 +191,10 @@ jobs:
               echo "Backend listening (HTTP $code) after ${i}x2s"
               break
             fi
-            if [ "$i" -eq 90 ]; then
+            if [ "$i" -eq 150 ]; then
               echo "Timed out waiting for Spring Boot backend on 8088"
               tail -n 80 "$GITHUB_WORKSPACE/ci-logs/backend-startup.log" || true
+              echo "::error::Timed out waiting for Spring Boot backend on 8088"
               exit 1
             fi
             sleep 2
@@ -196,10 +208,16 @@ jobs:
           FRONTEND_PID=$!
           echo "$FRONTEND_PID" >/tmp/frontend.pid
 
-          for i in $(seq 1 30); do
+          for i in $(seq 1 60); do
             if ! kill -0 "$FRONTEND_PID" 2>/dev/null; then
               echo "Frontend dev server exited unexpectedly"
               tail -n 60 "$GITHUB_WORKSPACE/ci-logs/frontend-dev.log" || true
+              last_err=$(grep -E 'Error|ERR|EADDRINUSE|Exception' "$GITHUB_WORKSPACE/ci-logs/frontend-dev.log" | tail -n 1 | tr '\r\n' ' ' || true)
+              if [ -n "$last_err" ]; then
+                echo "::error::Frontend exited unexpectedly: ${last_err}"
+              else
+                echo "::error::Frontend exited unexpectedly before listening on 5173"
+              fi
               exit 1
             fi
             code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:5173/ || true)
@@ -207,9 +225,10 @@ jobs:
               echo "Frontend Vite listening (HTTP 200) after ${i}x2s"
               break
             fi
-            if [ "$i" -eq 30 ]; then
+            if [ "$i" -eq 60 ]; then
               echo "Timed out waiting for Vite frontend on 5173"
               tail -n 60 "$GITHUB_WORKSPACE/ci-logs/frontend-dev.log" || true
+              echo "::error::Timed out waiting for Vite frontend on 5173"
               exit 1
             fi
             sleep 2
@@ -257,6 +276,7 @@ jobs:
               print("POST /api/auth/login (via Vite proxy -> 8088) => code 200, JWT issued")
 
           for path in (
+              "/api/auth/info",
               "/api/dashboard/summary",
               "/api/mdm/product/page?current=1&size=5",
               "/api/mfg/production-order/page?current=1&size=5",

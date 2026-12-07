@@ -78,7 +78,18 @@ $env:JWT_SECRET = "<自己生成的至少32字节随机密钥>"
 $env:SERVER_PORT = "8088"
 $env:FILE_UPLOAD_ROOT = "<自己的上传目录>"
 $env:FILE_UPLOAD_TEMP_ROOT = "<自己的上传临时目录>"
+$env:PHONE_CRYPTO_ACTIVE_KEY_ID = "k1"
+$env:PHONE_CRYPTO_KEY_IDS = "k1"
+$env:PHONE_CRYPTO_KEY_K1 = "<自己生成的32字节Base64 AES密钥>"
+$env:PHONE_LOOKUP_HMAC_KEY = "<自己生成的至少32字节Base64 HMAC密钥>"
+$env:PHONE_CRYPTO_LEGACY_READ_ENABLED = "false"
 ```
+
+> **电话字段加密密钥必填说明**：[PhoneCryptoKeyProvider.java](../workspace/idea/ems/src/main/java/com/neuedu/ems/security/phone/PhoneCryptoKeyProvider.java) 会在 Spring Boot 每次启动时强制校验 `PHONE_CRYPTO_ACTIVE_KEY_ID`、`PHONE_CRYPTO_KEY_IDS`、对应的 `PHONE_CRYPTO_KEY_<ID大写>`（解码后须为 32 字节 Base64）以及 `PHONE_LOOKUP_HMAC_KEY`（解码后须至少 32 字节 Base64）。在 Windows 上若进程环境变量缺失，会自动回退读取用户级环境变量（`HKCU\Environment`）；在全新独立环境（尤其 Linux/macOS）未配置时会直接报 `IllegalStateException: PHONE_CRYPTO_ACTIVE_KEY_ID is required for telephone encryption`。可在本地分别执行一次下面命令生成两个随机 32 字节 Base64 密钥：
+>
+> ```bash
+> python -c "import base64,secrets; print(base64.b64encode(secrets.token_bytes(32)).decode())"
+> ```
 
 使用 AI 时，设置 `AI_ENABLED=true`、`AI_API_KEY`、`AI_API_URL` 和 `AI_MODEL`，值以自己的模型服务配置为准。后端支持 OpenAI 兼容的模型服务请求格式。暂不配置模型服务时设置 `AI_ENABLED=false`，先运行普通业务模块。
 

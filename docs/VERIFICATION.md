@@ -5,11 +5,13 @@
 - **Issue #2（GitHub Actions CI）**：新增 [`.github/workflows/ci.yml`](../.github/workflows/ci.yml)（最小 `contents: read` 权限，失败自动保存日志到 `ci-logs-*` 产物）。
   - `frontend-and-portable-tools`（Ubuntu + Node 24 + Python 3.12）：运行 `npm ci`、`npm test`、`npm run build`、`scripts/ai-decision-preflight.test.mjs` 与 `scripts/test_cli_tools.py`。
   - `windows-runtime-tools`（Windows + Node 24）：运行依赖 Windows 进程/互斥锁语义的 `scripts/local-runtime.test.mjs`。
+  - **GitHub Actions 实测记录**：提交 `2cc4c9d` 触发的 `CI` 运行 [`47770748986`](https://github.com/han139242/ai-mes-copilot/actions/runs/47770748986) 上 `Frontend & Portable Tools (Ubuntu)` 与 `Windows Runtime Supervisor Tools` 双作业均实测通过；同期 `Fresh Setup Verify` 运行 [`47770749012`](https://github.com/han139242/ai-mes-copilot/actions/runs/47770749012) 在第 9 步真实失败时成功打包并上传 `fresh-setup-logs`（25.1 KB）产物，验证了 CI 失败日志留存链路。
   - 未纳入默认 CI 的项明确列于 [`CONTRIBUTING.md`](../CONTRIBUTING.md)：后端全量 `./mvnw -B package` 接库回归、私有知识库（PostgreSQL/pgvector/AGE）测试、`scripts/test_stage2_projection.py`（依赖 `pymysql` 与投影库）及真机人脸/浏览器检查。
 - **Issue #3（全新环境初始化核验）**：
-  - 核查并修复真实阻断项：`workspace/idea/ems/mvnw` 在 Git 中原为 `100644` 且含 CRLF 行尾，会导致干净 Linux/macOS 环境执行 `./mvnw` 报 `/bin/sh^M` 或 `Permission denied`；已通过 `workspace/idea/ems/.gitattributes` 锁定 LF 并设可执行位 `100755`。
-  - 新增 [`.github/workflows/fresh-setup-verify.yml`](../.github/workflows/fresh-setup-verify.yml)（Ubuntu + Temurin JDK 21 + Node 24 + MySQL 8.0 服务容器），严格按 [`SETUP.md`](SETUP.md) 顺序执行 `schema.sql` + `CLEAN_BASELINE_MIGRATIONS` + `lamp_demo_seed_v1.sql`，以 `AI_ENABLED=false` 启动后端 `8088` 与 Vite 代理 `5173` 并完成登录及核心业务接口冒烟验证。
-  - 更新 [`SETUP.md`](SETUP.md) 与 [`SETUP.en.md`](SETUP.en.md)，补充 5 个演练账号映射、本地 PBKDF2-SHA256 口令摘要生成命令、迁移顺序说明（`lamp_foundation_v1.sql` 早于 `lamp_rbac_v1.sql`）以及三套端口区分。
+  - **核查并修复真实阻断项 1（`./mvnw` 跨平台执行）**：`workspace/idea/ems/mvnw` 在 Git 中原为 `100644` 且含 CRLF 行尾，会导致干净 Linux/macOS 环境执行 `./mvnw` 报 `/bin/sh^M` 或 `Permission denied`；已通过 `workspace/idea/ems/.gitattributes` 锁定 LF 并设可执行位 `100755`。
+  - **核查并修复真实阻断项 2（`PHONE_CRYPTO_*` 启动必填项未入文档）**：`PhoneCryptoKeyProvider.java` 在每次 Spring Boot 启动时强校验 `PHONE_CRYPTO_ACTIVE_KEY_ID`、`PHONE_CRYPTO_KEY_IDS`、`PHONE_CRYPTO_KEY_<ID>`（32 字节 Base64）与 `PHONE_LOOKUP_HMAC_KEY`（至少 32 字节 Base64）；Windows 上因回退读取 `HKCU\Environment` 被掩盖，而在干净 Ubuntu/Linux 容器中会直接启动失败（运行 `47770749012` 第 9 步）。现已在 [`SETUP.md`](SETUP.md)、[`SETUP.en.md`](SETUP.en.md) 与 [`.github/workflows/fresh-setup-verify.yml`](../.github/workflows/fresh-setup-verify.yml) 补全说明与临时随机密钥注入。
+  - 新增 [`.github/workflows/fresh-setup-verify.yml`](../.github/workflows/fresh-setup-verify.yml)（Ubuntu + Temurin JDK 21 + Node 24 + MySQL 8.0 服务容器），严格按 [`SETUP.md`](SETUP.md) 顺序执行 `schema.sql` + `CLEAN_BASELINE_MIGRATIONS`（31 份 SQL）+ `lamp_demo_seed_v1.sql`，以 `AI_ENABLED=false` 启动后端 `8088` 与 Vite 代理 `5173` 并完成登录及 5 个核心业务接口冒烟验证（其中运行 `47770749012` 第 1–8 步建库迁移与种子写入已全数 0 错误通过）。
+  - 更新 [`SETUP.md`](SETUP.md) 与 [`SETUP.en.md`](SETUP.en.md)，补充 5 个演练账号映射、本地 PBKDF2-SHA256 口令摘要生成命令、电话加密 4 项必填环境变量说明、迁移顺序说明（`lamp_foundation_v1.sql` 早于 `lamp_rbac_v1.sql`）以及三套端口区分。
 - **本机复现结果（Windows 11 / Node v24.19.0 / JDK 21.0.7 / Python 3.13.9）**：PC 前端 `319/319` 通过并完成生产构建，`scripts/ai-decision-preflight.test.mjs` + `scripts/local-runtime.test.mjs` `20/20` 通过，`scripts/test_cli_tools.py` `4/4` 通过（`scripts/test_stage2_projection.py` 因本机 Anaconda 缺少 `pymysql` 未通过）。
 
 ## 2026-11-21 阶段 2 三模块打磨

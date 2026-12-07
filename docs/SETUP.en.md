@@ -69,7 +69,18 @@ $env:SERVER_PORT = "8088"
 $env:FILE_UPLOAD_ROOT = "<your-upload-directory>"
 $env:FILE_UPLOAD_TEMP_ROOT = "<your-temporary-upload-directory>"
 $env:AI_ENABLED = "false"
+$env:PHONE_CRYPTO_ACTIVE_KEY_ID = "k1"
+$env:PHONE_CRYPTO_KEY_IDS = "k1"
+$env:PHONE_CRYPTO_KEY_K1 = "<your-32-byte-base64-aes-key>"
+$env:PHONE_LOOKUP_HMAC_KEY = "<your-at-least-32-byte-base64-hmac-key>"
+$env:PHONE_CRYPTO_LEGACY_READ_ENABLED = "false"
 ```
+
+> **Required telephone-encryption keys**: [PhoneCryptoKeyProvider.java](../workspace/idea/ems/src/main/java/com/neuedu/ems/security/phone/PhoneCryptoKeyProvider.java) validates `PHONE_CRYPTO_ACTIVE_KEY_ID`, `PHONE_CRYPTO_KEY_IDS`, `PHONE_CRYPTO_KEY_<UPPER_KEY_ID>` (must decode to 32 Base64 bytes), and `PHONE_LOOKUP_HMAC_KEY` (must decode to at least 32 Base64 bytes) on every Spring Boot startup. On Windows it falls back to user-level environment variables (`HKCU\Environment`), whereas fresh environments (especially Linux/macOS) fail immediately with `IllegalStateException: PHONE_CRYPTO_ACTIVE_KEY_ID is required for telephone encryption` unless set explicitly. Generate two random 32-byte Base64 keys locally:
+>
+> ```bash
+> python -c "import base64,secrets; print(base64.b64encode(secrets.token_bytes(32)).decode())"
+> ```
 
 Create your upload directories before using file uploads. With AI disabled, ordinary business modules can run without a model-service key.
 
@@ -133,6 +144,7 @@ Tests inspect actual database state, inventory conservation, invalid permissions
 ## Common setup problems
 
 - **The backend cannot connect to MySQL:** check the database service, host, port, database name, user privileges, and the environment variables in the terminal that launches Maven.
+- **Backend exits at startup with `PHONE_CRYPTO_*` or `PHONE_LOOKUP_HMAC_KEY` error:** [PhoneCryptoKeyProvider.java](../workspace/idea/ems/src/main/java/com/neuedu/ems/security/phone/PhoneCryptoKeyProvider.java) requires `PHONE_CRYPTO_ACTIVE_KEY_ID`, `PHONE_CRYPTO_KEY_IDS`, the matching 32-byte Base64 `PHONE_CRYPTO_KEY_<ID>`, and `PHONE_LOOKUP_HMAC_KEY` (>=32-byte Base64) on every startup. Set all four in your terminal environment as shown in Section 2.
 - **A table or column is missing:** compare the applied migration sequence with the list above. Read the failing migration and fix the initialization of your isolated database before restarting background tasks.
 - **The frontend opens but requests fail:** verify that the backend is running and that `VITE_API_PROXY_TARGET` matches its port. Restart the frontend after changing its environment.
 - **AI is unavailable:** ordinary modules can run with `AI_ENABLED=false`. For AI use, check the backend's enabled flag, model endpoint, model name, key, and provider response; redact logs before sharing them.
