@@ -46,9 +46,25 @@ work_report_defect_description_v1.sql
 lamp_stock_component_inspection_v1.sql
 ```
 
-所有 SQL 均在 `workspace/idea/ems/src/main/resources/db/`。其中 `lamp_report_alignment_v18.sql` 是产品、工艺与检验主数据对齐脚本，必须在主数据仍为草稿、没有生产和库存交易时执行；它不依赖个人报告文件。
+所有 SQL 均在 `workspace/idea/ems/src/main/resources/db/`。其中 `lamp_report_alignment_v18.sql` 是产品、工艺与检验主数据对齐脚本，必须在主数据仍为草稿、没有生产和库存交易时执行；它不依赖个人报告文件。另外，`CLEAN_BASELINE_MIGRATIONS` 中 `lamp_foundation_v1.sql` 先于 `lamp_rbac_v1.sql` 执行：新库初始 `sys_role` 为空时，`lamp_foundation_v1.sql` 末尾按 `role_code` 对 `mdm:bom:expand` 赋权的 `INSERT ... JOIN sys_role` 会跳过；后续的 `lamp_rbac_v1.sql` 会完整初始化 8 个标准角色、权限菜单与角色授权。
 
-需要演练账号及运行示例时，再显式执行 `lamp_demo_seed_v1.sql`。组件产能和工位映射由 `lamp_single_line_v1.sql`、`lamp_station_operation_v1.sql` 补齐；执行前先按自身演练场景维护工艺路线、产线、工位和排班。库存使用入库、领料、移转等正式单据维护。
+需要演练账号及运行示例时，再显式执行 `lamp_demo_seed_v1.sql`（内置 `mes_lamp_` 前缀隔离守卫）。该脚本会幂等创建或启用以下 5 个演练账号及部门主管账号 `mgr_<employee_id>`：
+
+| 账号 | 绑定角色 | 典型用途 |
+|---|---|---|
+| `admin` | `SUPER_ADMIN` | 系统管理与全业务功能 |
+| `lamp_leader` | `PRODUCTION_SUPERVISOR` | 派工与报工审核 |
+| `lamp_operator` | `PRODUCTION_OPERATOR` | 任务开工与生产报工 |
+| `lamp_quality` | `QUALITY_ENGINEER` | 质量检验与判定 |
+| `lamp_warehouse` | `WAREHOUSE_MANAGER` | 物料与成品仓储收发 |
+
+> **演练密码设置**：`lamp_demo_seed_v1.sql` 仅写入可移植的 PBKDF2-SHA256 摘要占位（格式与后端 [PasswordHasher.java](../workspace/idea/ems/src/main/java/com/neuedu/ems/util/PasswordHasher.java) 一致，仓库内不保存任何明文口令）。在全新独立演示库测试登录时，请在本地生成随机口令的 PBKDF2-SHA256 摘要并更新目标账号的 `sys_user.password_hash`：
+>
+> ```bash
+> python -c "import base64,hashlib,secrets; pw='YourLocalDemoPass!'; s=secrets.token_bytes(16); dk=hashlib.pbkdf2_hmac('sha256',pw.encode(),s,210000,32); print('pbkdf2-sha256\$210000\$'+base64.b64encode(s).decode()+'\$'+base64.b64encode(dk).decode())"
+> ```
+
+组件产能和工位映射由 `lamp_single_line_v1.sql`、`lamp_station_operation_v1.sql` 补齐；执行前先按自身演练场景维护工艺路线、产线、工位和排班。库存使用入库、领料、移转等正式单据维护。
 
 ## 2. 配置后端
 
@@ -72,7 +88,9 @@ Push-Location workspace/idea/ems
 Pop-Location
 ```
 
-Linux / macOS 使用 `./mvnw`。配置定义位于 `src/main/resources/application.properties`，真实密码和密钥通过环境变量提供。
+Linux / macOS 使用 `./mvnw -B spring-boot:run`（仓库已将 `workspace/idea/ems/mvnw` 规范为 LF 行尾与 `100755` 可执行权限；如压缩包下载缺少执行位，先执行 `chmod +x ./mvnw`）。配置定义位于 `src/main/resources/application.properties`，真实密码和密钥通过环境变量提供。
+
+> 核验记录：独立新环境可参考自动化工作流 [`.github/workflows/fresh-setup-verify.yml`](../.github/workflows/fresh-setup-verify.yml)（Ubuntu + JDK 21 + Node 24 + MySQL 8.0），完整执行建库迁移、`lamp_demo_seed_v1.sql`、`AI_ENABLED=false` 后端与 Vite 代理联动登录验证。
 
 ## 3. 启动 PC 前端
 
@@ -88,9 +106,13 @@ Pop-Location
 
 打开 `http://127.0.0.1:5173`。前端代理目标需要与 `SERVER_PORT` 一致。生产构建输出到 `dist`，由静态服务器将 `/api` 转发至后端，或构建时配置 `VITE_API_BASE_URL`。
 
-## 4. 运行监管工具
+## 4. 运行监管工具与端口区分
 
-已有自己维护的数据库服务与环境脚本时，可将 `scripts/local-runtime.example.json` 复制为忽略目录内的 `tmp/local-runtime.json`，填写自己的路径、端口和库名，再使用 `scripts/manage-local.ps1` 起停和查看健康状态。示例配置中的端口与手动启动的默认值分别维护，填写时保持一致。
+- **手动基线开发**：后端 `8088`，Vite 前端 `5173`（上文步骤 2–3）。
+- **监管工具示例（`scripts/local-runtime.example.json`）**：后端 `8089`、冒烟端口 `18089`、Vite 前端 `5173`、独立演练库 `3311`。
+- **Stage 2 容器化演示栈（`services/stage2-operations/`）**：统一网关 HTTP `5181` / HTTPS `5443`，私有助手 `8091`。
+
+已有自己维护的数据库服务与环境脚本时，可将 `scripts/local-runtime.example.json` 复制为忽略目录内的 `tmp/local-runtime.json`，填写自己的路径、端口和库名，再使用 `scripts/manage-local.ps1` 起停和查看健康状态。请保持代理端口与所选方案一致。
 
 ## 5. 后端集成测试
 

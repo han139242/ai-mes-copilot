@@ -21,8 +21,14 @@
 ## 按改动范围验证
 
 - 前端：在 `workspace/vscode/ems-forword` 运行 `npm ci`、`npm test`、`npm run build`；界面交互修改还需实际页面检查。
-- 运行监管与推演工具：在根目录运行 `node --test scripts/local-runtime.test.mjs scripts/ai-decision-preflight.test.mjs`。
-- 后端：按运行说明初始化独立测试库，再在 `workspace/idea/ems` 运行 `./mvnw.cmd -B package`；Linux/macOS 使用 `./mvnw -B package`。
+- 运行监管与推演工具：在根目录运行 `node --test scripts/local-runtime.test.mjs scripts/ai-decision-preflight.test.mjs`（其中 `local-runtime.test.mjs` 依赖 Windows PowerShell/Win32 进程语义，跨平台仅跑 `ai-decision-preflight.test.mjs` 与 `python -m unittest scripts/test_cli_tools.py`）。
+- GitHub Actions 自动检查（见 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) 与 [`.github/workflows/fresh-setup-verify.yml`](.github/workflows/fresh-setup-verify.yml)）：
+  - 使用最小 `contents: read` 权限，不接入私人数据库，不注入外部模型密钥，也不消耗付费模型额度。
+  - **Ubuntu Job** 覆盖：`npm ci` / `npm test` / `npm run build`、`scripts/ai-decision-preflight.test.mjs`、`scripts/test_cli_tools.py`，失败时自动上传 `ci-logs-ubuntu` 日志产物。
+  - **Windows Job** 覆盖：`scripts/local-runtime.test.mjs`，失败时自动上传 `ci-logs-windows` 日志产物。
+  - **全新独立环境核验 Job**：按 `docs/SETUP.md` 使用隔离 MySQL 8.0 服务容器顺序建库、导入 `lamp_demo_seed_v1.sql`，以 `AI_ENABLED=false` 启动 Spring Boot + Vite 开发代理并验证登录与业务接口。
+  - **暂未纳入默认 CI 的检查**（需本地隔离环境执行）：后端完整 `./mvnw -B package` 接库集成测试、`services/private-assistant/`（PostgreSQL + `pgvector` + `Apache AGE` + 本地嵌入模型）、依赖 `pymysql` 及 Stage 2 投影库的 `scripts/test_stage2_projection.py`、以及真机浏览器与真人摄像头验收。
+- 后端：按运行说明初始化独立测试库，再在 `workspace/idea/ems` 运行 `.\mvnw.cmd -B package`；Linux/macOS 使用 `./mvnw -B package`。
 - 文档：检查链接、命令和说明是否与当前源码一致。
 - 阶段2私有服务：按[服务README](services/private-assistant/README.md)准备独立环境。维护者已取消20次验证上限，调用记录保留；自动检查使用`-NoCloud`及模拟模型，不以取消上限为由主动产生收费请求。真人摄像头验收由本人执行。
 
@@ -53,7 +59,8 @@ The repository's local Git hooks require each commit to update `COLLABORATION.md
 ### Verify the affected scope
 
 - **PC frontend:** run `npm ci`, `npm test`, and `npm run build` in `workspace/vscode/ems-forword`. Also check actual pages when changing interactions.
-- **Runtime/preflight tools:** run `node --test scripts/local-runtime.test.mjs scripts/ai-decision-preflight.test.mjs` from the repository root.
+- **Runtime/preflight tools:** run `node --test scripts/local-runtime.test.mjs scripts/ai-decision-preflight.test.mjs` from the repository root (`local-runtime.test.mjs` targets Windows; on Linux/macOS run `scripts/ai-decision-preflight.test.mjs` and `python -m unittest scripts/test_cli_tools.py`).
+- **GitHub Actions CI ([`ci.yml`](.github/workflows/ci.yml) & [`fresh-setup-verify.yml`](.github/workflows/fresh-setup-verify.yml)):** runs with minimal `contents: read` permissions, zero private databases, zero LLM API keys, and automatic failure log artifacts (`ci-logs-*`). Ubuntu runs frontend tests/build + portable preflight/CLI tests; Windows runs `scripts/local-runtime.test.mjs`; `fresh-setup-verify.yml` boots a clean MySQL 8.0 service container following `docs/SETUP.md` (`AI_ENABLED=false`, Vite proxy smoke check). Checks still requiring an isolated local runtime (backend `./mvnw -B package`, `services/private-assistant/` pgvector/AGE suite, `scripts/test_stage2_projection.py` requiring `pymysql`, and live browser/camera checks) remain documented rather than skipped.
 - **Backend:** prepare an isolated test database, then run `.\mvnw.cmd -B package` in `workspace/idea/ems`; use `./mvnw -B package` on Linux/macOS.
 - **Documentation:** verify local links, commands, configuration names, and consistency with the source. Check both language versions when changing shared instructions.
 - **Stage 2 private service:** follow the [isolated setup (Chinese)](services/private-assistant/README.md). The owner removed the local 20-call validation cap; preserve the journal. Use offline/mocked requests for maintenance. Removing the cap does not authorize paid test traffic. Human camera acceptance requires the participant.

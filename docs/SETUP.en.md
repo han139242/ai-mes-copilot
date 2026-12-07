@@ -46,9 +46,15 @@ work_report_defect_description_v1.sql
 lamp_stock_component_inspection_v1.sql
 ```
 
-All SQL files are under `workspace/idea/ems/src/main/resources/db/`. The `lamp_report_alignment_v18.sql` migration aligns product, process, and inspection master data. Apply it while master data is still in draft and before any production or inventory transactions exist; it does not require personal report files.
+All SQL files are under `workspace/idea/ems/src/main/resources/db/`. The `lamp_report_alignment_v18.sql` migration aligns product, process, and inspection master data. Apply it while master data is still in draft and before any production or inventory transactions exist; it does not require personal report files. Note that in `CLEAN_BASELINE_MIGRATIONS`, `lamp_foundation_v1.sql` runs before `lamp_rbac_v1.sql`, so its `mdm:bom:expand` role grant via `JOIN sys_role` is skipped on an empty `sys_role` table; `lamp_rbac_v1.sql` subsequently initializes the 8 standard roles, menu permissions, and role bindings.
 
-If you need rehearsal accounts and sample runtime data, explicitly apply `lamp_demo_seed_v1.sql` afterwards. Component capacity and workstation mappings are supplied by `lamp_single_line_v1.sql` and `lamp_station_operation_v1.sql`. Before applying scenario-dependent seeds, maintain the process routes, lines, workstations, and shifts required by your own demonstration. Use receipt, issue, and transfer documents to maintain inventory.
+If you need rehearsal accounts and sample runtime data, explicitly apply `lamp_demo_seed_v1.sql` afterwards (guarded to `mes_lamp_*` databases). It provisions five demo accounts (`admin` → `SUPER_ADMIN`, `lamp_leader` → `PRODUCTION_SUPERVISOR`, `lamp_operator` → `PRODUCTION_OPERATOR`, `lamp_quality` → `QUALITY_ENGINEER`, `lamp_warehouse` → `WAREHOUSE_MANAGER`) plus department manager accounts (`mgr_<employee_id>`). Because the repository stores no plaintext passwords, set your own local demo password hash matching [PasswordHasher.java](../workspace/idea/ems/src/main/java/com/neuedu/ems/util/PasswordHasher.java) in your isolated database before signing in:
+
+```bash
+python -c "import base64,hashlib,secrets; pw='YourLocalDemoPass!'; s=secrets.token_bytes(16); dk=hashlib.pbkdf2_hmac('sha256',pw.encode(),s,210000,32); print('pbkdf2-sha256\$210000\$'+base64.b64encode(s).decode()+'\$'+base64.b64encode(dk).decode())"
+```
+
+Component capacity and workstation mappings are supplied by `lamp_single_line_v1.sql` and `lamp_station_operation_v1.sql`. Before applying scenario-dependent seeds, maintain the process routes, lines, workstations, and shifts required by your own demonstration. Use receipt, issue, and transfer documents to maintain inventory.
 
 ## 2. Configure the backend
 
@@ -73,7 +79,7 @@ Push-Location workspace/idea/ems
 Pop-Location
 ```
 
-On Linux/macOS, use `./mvnw -B spring-boot:run` from the backend directory and set the equivalent shell environment variables. Configuration definitions are in `workspace/idea/ems/src/main/resources/application.properties`.
+On Linux/macOS, use `./mvnw -B spring-boot:run` from the backend directory and set the equivalent shell environment variables (`workspace/idea/ems/mvnw` uses LF line endings and mode `100755`; run `chmod +x ./mvnw` if extracted from an archive without execute bits). Configuration definitions are in `workspace/idea/ems/src/main/resources/application.properties`. See [`.github/workflows/fresh-setup-verify.yml`](../.github/workflows/fresh-setup-verify.yml) for the automated clean Ubuntu + MySQL 8.0 verification flow.
 
 ## 3. Start the PC frontend
 
@@ -87,7 +93,7 @@ npm run dev
 Pop-Location
 ```
 
-Open `http://127.0.0.1:5173`. The proxy target must match the backend host and `SERVER_PORT`. Sign in with an account provisioned for your demo database; example-account definitions are in `lamp_demo_seed_v1.sql`. The PC interface uses Chinese.
+Open `http://127.0.0.1:5173`. The proxy target must match the backend host and `SERVER_PORT`. Sign in with an account provisioned for your demo database; example-account definitions are in `lamp_demo_seed_v1.sql` (with your locally set PBKDF2-SHA256 hash). The PC interface uses Chinese.
 
 ## 4. Enable the AI workbench
 
@@ -104,11 +110,13 @@ The backend uses an OpenAI-compatible model-service request format. Use the base
 
 Keep `AI_API_KEY` and database credentials on the backend. Frontend variables prefixed with `VITE_` are browser-facing configuration and must not contain model-service keys. See [AI capabilities](FEATURES.en.md) for the catalog, confirmation steps, and business prerequisites.
 
-## 5. Runtime supervision tools
+## 5. Runtime supervision tools & port profiles
 
-If you already maintain a database service and an environment script, copy `scripts/local-runtime.example.json` to the ignored path `tmp/local-runtime.json`, then fill in your own paths, ports, and database name. Use `scripts/manage-local.ps1` to start, stop, and inspect the local runtime.
+- **Manual base setup:** backend `8088`, Vite frontend `5173`.
+- **Runtime supervisor example (`scripts/local-runtime.example.json`):** backend `8089`, smoke port `18089`, Vite frontend `5173`, isolated MySQL `3311`.
+- **Stage 2 container stack (`services/stage2-operations/`):** gateway HTTP `5181` / HTTPS `5443`, private assistant `8091`.
 
-The supervisor example and manual-start defaults have separate port settings. Align them with the backend and frontend configuration you actually use.
+If you already maintain a database service and an environment script, copy `scripts/local-runtime.example.json` to the ignored path `tmp/local-runtime.json`, then fill in your own paths, ports, and database name. Use `scripts/manage-local.ps1` to start, stop, and inspect the local runtime, keeping proxy and backend ports aligned.
 
 ## 6. Production frontend build
 

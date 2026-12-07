@@ -1,5 +1,10 @@
 # 协作入口
 
+## 2026-12-07 接入 GitHub Actions CI 与全新独立环境启动核验（Issue #2 / #3）
+
+- **Issue #2**：新增 [`.github/workflows/ci.yml`](.github/workflows/ci.yml)，在 `ubuntu-latest` 上锁定 Node 24 与 Python 3.12 运行前端测试/构建及跨平台工具测试（`ai-decision-preflight.test.mjs`、`test_cli_tools.py`），在 `windows-latest` 上运行依赖 Win32 进程语义的 `local-runtime.test.mjs`；配置最小 `contents: read` 权限与失败日志产物留存，并在 [`CONTRIBUTING.md`](CONTRIBUTING.md) 说明暂未接入 CI 的接库检查边界。
+- **Issue #3**：修复 Linux/macOS 干净环境执行 `workspace/idea/ems/mvnw` 的 CRLF 行尾与缺失可执行位（`100755`）；新增 [`.github/workflows/fresh-setup-verify.yml`](.github/workflows/fresh-setup-verify.yml) 在隔离 MySQL 8.0 服务容器上自动验证 `schema.sql` → `CLEAN_BASELINE_MIGRATIONS` → `lamp_demo_seed_v1.sql` → `AI_ENABLED=false` 后端/前端联调登录；同步完善 [`docs/SETUP.md`](docs/SETUP.md)、[`docs/SETUP.en.md`](docs/SETUP.en.md) 与 [`docs/VERIFICATION.md`](docs/VERIFICATION.md)。
+
 ## 2026-12-04 Stage 2 架构实况透视、界面精修与 v2.0.0 发布
 
 在统一 `5181` / `5443` Stage 2 双实例生产架构上完成全站交互与视觉终检优化：新增真实 HTTP Header / WebSocket 驱动的「架构透视 HUD」（全单行追踪流水 + 4 次只读探针）、控制室大屏平滑数值跃迁、车间工位产线拓扑与侧滑检视器、Neo4j ↔ SOAP 批次血缘交互高亮，并修复 `1440×900` 生产报工宽表固定列重叠裁切问题；新增离线 Archify 交互架构图并刷新中英文首页文档与实机截图，前端 `319/319` 项单元测试全部通过，本地代码及 `v2.0.0` 版本标签同步推送至 GitHub。

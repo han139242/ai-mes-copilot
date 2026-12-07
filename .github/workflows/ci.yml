@@ -1,0 +1,93 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  frontend-and-portable-tools:
+    name: Frontend & Portable Tools (Ubuntu)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: workspace/vscode/ems-forword/package-lock.json
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install frontend dependencies, test, and build
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$GITHUB_WORKSPACE/ci-logs"
+          cd workspace/vscode/ems-forword
+          npm ci 2>&1 | tee "$GITHUB_WORKSPACE/ci-logs/frontend-install.log"
+          npm test 2>&1 | tee "$GITHUB_WORKSPACE/ci-logs/frontend-test.log"
+          npm run build 2>&1 | tee "$GITHUB_WORKSPACE/ci-logs/frontend-build.log"
+
+      - name: Run portable preflight and CLI tool tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$GITHUB_WORKSPACE/ci-logs"
+          node --test scripts/ai-decision-preflight.test.mjs 2>&1 | tee "$GITHUB_WORKSPACE/ci-logs/preflight-test.log"
+          python -m unittest scripts/test_cli_tools.py 2>&1 | tee "$GITHUB_WORKSPACE/ci-logs/cli-tools-test.log"
+
+      - name: Upload failure logs (Ubuntu)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-logs-ubuntu
+          path: ci-logs/
+          retention-days: 7
+          if-no-files-found: ignore
+
+  windows-runtime-tools:
+    name: Windows Runtime Supervisor Tools
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Run Windows runtime supervisor tests
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path ci-logs -Force | Out-Null
+          node --test scripts/local-runtime.test.mjs 2>&1 | Tee-Object -FilePath ci-logs/local-runtime-windows.log
+          $exitCode = $LASTEXITCODE
+          if ($exitCode -ne 0) { exit $exitCode }
+
+      - name: Upload failure logs (Windows)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-logs-windows
+          path: ci-logs/
+          retention-days: 7
+          if-no-files-found: ignore

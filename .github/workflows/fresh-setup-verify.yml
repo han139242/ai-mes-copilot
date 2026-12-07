@@ -1,0 +1,308 @@
+name: Fresh Setup Verify
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - docs/SETUP.md
+      - docs/SETUP.en.md
+      - scripts/lamp_migrations.py
+      - workspace/idea/ems/mvnw
+      - workspace/idea/ems/.gitattributes
+      - workspace/idea/ems/src/main/resources/db/**
+      - .github/workflows/fresh-setup-verify.yml
+  pull_request:
+    paths:
+      - docs/SETUP.md
+      - docs/SETUP.en.md
+      - scripts/lamp_migrations.py
+      - workspace/idea/ems/mvnw
+      - workspace/idea/ems/.gitattributes
+      - workspace/idea/ems/src/main/resources/db/**
+      - .github/workflows/fresh-setup-verify.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fresh-setup-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify-fresh-setup:
+    name: Fresh Isolated Setup (Ubuntu + MySQL 8)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: ci_ephemeral_root_pw
+          MYSQL_DATABASE: mes_lamp_ci_verify
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -pci_ephemeral_root_pw"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup JDK 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: workspace/vscode/ems-forword/package-lock.json
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Record toolchain and MySQL versions
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$GITHUB_WORKSPACE/ci-logs"
+          if ! command -v mysql >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends mysql-client
+          fi
+          {
+            echo "OS: $(lsb_release -ds 2>/dev/null || uname -srm)"
+            echo "Java: $(java -version 2>&1 | head -n 1)"
+            echo "Node: $(node -v)"
+            echo "npm: $(npm -v)"
+            echo "Python: $(python --version)"
+            echo "MySQL Client: $(mysql --version)"
+            echo "MySQL Server: $(mysql --protocol=tcp -h 127.0.0.1 -P 3306 -uroot -pci_ephemeral_root_pw -N -s -e 'SELECT VERSION();')"
+          } | tee "$GITHUB_WORKSPACE/ci-logs/environment-versions.txt"
+
+      - name: Initialize fresh mes_lamp_ci_verify database and demo seed
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY' | tee "$GITHUB_WORKSPACE/ci-logs/migration-verify.log"
+          import importlib.util
+          import os
+          import subprocess
+          import sys
+          from pathlib import Path
+
+          root = Path(os.environ["GITHUB_WORKSPACE"])
+          db_dir = root / "workspace" / "idea" / "ems" / "src" / "main" / "resources" / "db"
+          spec = importlib.util.spec_from_file_location("lamp_migrations", root / "scripts" / "lamp_migrations.py")
+          mod = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(mod)
+
+          sql_files = [db_dir / "schema.sql"]
+          sql_files.extend(db_dir / name for name in mod.CLEAN_BASELINE_MIGRATIONS)
+          sql_files.append(db_dir / "lamp_demo_seed_v1.sql")
+
+          base_cmd = [
+              "mysql",
+              "--protocol=tcp",
+              "-h", "127.0.0.1",
+              "-P", "3306",
+              "-uroot",
+              "-pci_ephemeral_root_pw",
+              "--default-character-set=utf8mb4",
+              "mes_lamp_ci_verify",
+          ]
+
+          for path in sql_files:
+              if not path.is_file():
+                  raise FileNotFoundError(f"Missing SQL file: {path}")
+              with path.open("rb") as fh:
+                  proc = subprocess.run(base_cmd, stdin=fh, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+              if proc.returncode != 0:
+                  print(proc.stdout.decode("utf-8", errors="replace"), file=sys.stderr)
+                  raise RuntimeError(f"Failed applying SQL: {path.name} (exit {proc.returncode})")
+              print(f"OK {path.name}")
+
+          check = subprocess.run(
+              base_cmd + [
+                  "-N", "-B", "-e",
+                  "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='mes_lamp_ci_verify';"
+                  "SELECT username, status FROM sys_user WHERE deleted_flag=0 ORDER BY user_id;"
+              ],
+              check=True,
+              capture_output=True,
+              text=True,
+          )
+          print(check.stdout.strip())
+          PY
+
+      - name: Start backend (AI_ENABLED=false) and PC Vite frontend, then verify proxy & business APIs
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/mes-upload/file /tmp/mes-upload/temp "$GITHUB_WORKSPACE/ci-logs"
+
+          export DB_URL="jdbc:mysql://127.0.0.1:3306/mes_lamp_ci_verify?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true"
+          export DB_USERNAME="root"
+          export DB_PASSWORD="ci_ephemeral_root_pw"
+          export JWT_SECRET="$(python -c 'import secrets; print(secrets.token_urlsafe(48))')"
+          export SERVER_PORT="8088"
+          export FILE_UPLOAD_ROOT="/tmp/mes-upload/file/"
+          export FILE_UPLOAD_TEMP_ROOT="/tmp/mes-upload/temp/"
+          export AI_ENABLED="false"
+
+          test -x workspace/idea/ems/mvnw
+          (
+            cd workspace/idea/ems
+            ./mvnw -B spring-boot:run
+          ) >"$GITHUB_WORKSPACE/ci-logs/backend-startup.log" 2>&1 &
+          BACKEND_PID=$!
+          echo "$BACKEND_PID" >/tmp/backend.pid
+
+          for i in $(seq 1 90); do
+            if ! kill -0 "$BACKEND_PID" 2>/dev/null; then
+              echo "Backend exited unexpectedly"
+              tail -n 80 "$GITHUB_WORKSPACE/ci-logs/backend-startup.log" || true
+              exit 1
+            fi
+            code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8088/api/auth/login || true)
+            if [ "$code" != "000" ]; then
+              echo "Backend listening (HTTP $code) after ${i}x2s"
+              break
+            fi
+            if [ "$i" -eq 90 ]; then
+              echo "Timed out waiting for Spring Boot backend on 8088"
+              tail -n 80 "$GITHUB_WORKSPACE/ci-logs/backend-startup.log" || true
+              exit 1
+            fi
+            sleep 2
+          done
+
+          (
+            cd workspace/vscode/ems-forword
+            npm ci
+            VITE_API_PROXY_TARGET="http://127.0.0.1:8088" npm run dev -- --host 127.0.0.1 --port 5173
+          ) >"$GITHUB_WORKSPACE/ci-logs/frontend-dev.log" 2>&1 &
+          FRONTEND_PID=$!
+          echo "$FRONTEND_PID" >/tmp/frontend.pid
+
+          for i in $(seq 1 30); do
+            if ! kill -0 "$FRONTEND_PID" 2>/dev/null; then
+              echo "Frontend dev server exited unexpectedly"
+              tail -n 60 "$GITHUB_WORKSPACE/ci-logs/frontend-dev.log" || true
+              exit 1
+            fi
+            code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:5173/ || true)
+            if [ "$code" = "200" ]; then
+              echo "Frontend Vite listening (HTTP 200) after ${i}x2s"
+              break
+            fi
+            if [ "$i" -eq 30 ]; then
+              echo "Timed out waiting for Vite frontend on 5173"
+              tail -n 60 "$GITHUB_WORKSPACE/ci-logs/frontend-dev.log" || true
+              exit 1
+            fi
+            sleep 2
+          done
+
+          python - <<'PY' | tee "$GITHUB_WORKSPACE/ci-logs/smoke-verify.log"
+          import base64
+          import hashlib
+          import json
+          import os
+          import secrets
+          import subprocess
+          import urllib.request
+
+          raw_pw = secrets.token_urlsafe(18)
+          salt = secrets.token_bytes(16)
+          dk = hashlib.pbkdf2_hmac("sha256", raw_pw.encode("utf-8"), salt, 210_000, dklen=32)
+          encoded_hash = "pbkdf2-sha256$210000$" + base64.b64encode(salt).decode() + "$" + base64.b64encode(dk).decode()
+
+          sql = "UPDATE sys_user SET password_hash=%r, login_fail_count=0, locked_time=NULL WHERE username='admin';" % encoded_hash
+          subprocess.run(
+              [
+                  "mysql", "--protocol=tcp", "-h", "127.0.0.1", "-P", "3306",
+                  "-uroot", "-pci_ephemeral_root_pw", "mes_lamp_ci_verify",
+                  "-e", sql,
+              ],
+              check=True,
+          )
+
+          with urllib.request.urlopen("http://127.0.0.1:5173/", timeout=10) as resp:
+              html = resp.read().decode("utf-8", errors="replace")
+              assert resp.status == 200 and "<div id=\"app\"" in html, f"Unexpected HTML status={resp.status}"
+              print("GET / => HTTP 200 (HTML ok)")
+
+          login_req = urllib.request.Request(
+              "http://127.0.0.1:5173/api/auth/login",
+              data=json.dumps({"username": "admin", "password": raw_pw}).encode("utf-8"),
+              headers={"Content-Type": "application/json"},
+              method="POST",
+          )
+          with urllib.request.urlopen(login_req, timeout=10) as resp:
+              body = json.loads(resp.read().decode("utf-8"))
+              token = body.get("token") or (body.get("data") or {}).get("token")
+              assert body.get("code") == 200 and token, f"Login failed: {body}"
+              print("POST /api/auth/login (via Vite proxy -> 8088) => code 200, JWT issued")
+
+          for path in (
+              "/api/dashboard/summary",
+              "/api/mdm/product/page?current=1&size=5",
+              "/api/mfg/production-order/page?current=1&size=5",
+              "/api/mfg/work-report/page?current=1&size=5",
+          ):
+              req = urllib.request.Request(
+                  f"http://127.0.0.1:5173{path}",
+                  headers={"Authorization": f"Bearer {token}"},
+                  method="GET",
+              )
+              with urllib.request.urlopen(req, timeout=10) as resp:
+                  payload = json.loads(resp.read().decode("utf-8"))
+                  assert resp.status == 200 and payload.get("code") == 200, f"GET {path} failed: {payload}"
+                  print(f"GET {path} => code 200")
+          PY
+
+      - name: Stop background processes
+        if: always()
+        shell: bash
+        run: |
+          for pidfile in /tmp/frontend.pid /tmp/backend.pid; do
+            if [ -f "$pidfile" ]; then
+              pid=$(cat "$pidfile" || true)
+              if [ -n "${pid:-}" ]; then
+                kill "$pid" 2>/dev/null || true
+              fi
+            fi
+          done
+
+      - name: Upload fresh-setup summary
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fresh-setup-summary
+          path: |
+            ci-logs/environment-versions.txt
+            ci-logs/migration-verify.log
+            ci-logs/smoke-verify.log
+          retention-days: 7
+          if-no-files-found: ignore
+
+      - name: Upload failure logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fresh-setup-logs
+          path: ci-logs/
+          retention-days: 7
+          if-no-files-found: ignore
